@@ -13,12 +13,32 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 0. Toolchain + "Hello, pet!" (text, both buttons, buzzer) | ✅ Done |
 | 1. Sprite on screen (orange kitten, `include/sprites.h`) | ✅ Done |
 | 2. Idle animation (bob, hop on A, blink on B) | ✅ Done |
+| 2b. Settings screen (brightness, volume, battery, clock, device info) | ✅ Done |
 | 3. Menu (Feed / Play / Clean / Sleep / Stats) | ⏭️ Next |
 | 4. Stats + decay timers | ⬜ |
 | 5. Save data (Preferences) + RTC catch-up | ⬜ |
 | 6. Deep sleep / battery life | ⬜ |
 | 7. Evolution, jingles, sound clips | ⬜ |
 | 8. Wi-Fi companion web app | ⬜ |
+
+---
+
+## Controls
+
+| Screen | Button | Does |
+|---|---|---|
+| 🐱 Pet | **A** (front), short press | Kitten hops |
+| 🐱 Pet | **B** (right side) | Kitten blinks |
+| 🐱 Pet | **PWR** (left side), click | Squeak |
+| 🐱 Pet | **Hold A** for 1 s | Open ⚙️ Settings |
+| ⚙️ Settings | **B** | Move to the next item |
+| ⚙️ Settings | **A** | Change the selected item (brightness 20–100%, volume Off/Low/Med/High) |
+| ⚙️ Settings | **Hold A** or click **PWR** | Save and return to the kitten |
+| Any | **Hold PWR** ~6 s | Turn off |
+
+The Settings screen also shows live **battery %/voltage, charging state, clock time/date, uptime, free RAM and chip model**.
+The same info prints once a second to `pio device monitor` while Settings is open.
+Brightness and volume are saved to flash and come back after a power-off.
 
 ---
 
@@ -87,8 +107,12 @@ If you can't find the toolbar icons, open the **PlatformIO sidebar** (the ant-he
 Custom-Tamagotchi/
 ├── platformio.ini     # Board, framework, libraries, upload/monitor speed
 ├── src/
-│   └── main.cpp       # Entry point: setup() runs once, loop() runs forever
-├── include/           # Header files (planned: sprites.h, pet.h, config.h)
+│   ├── main.cpp       # Entry point: setup() runs once, loop() runs forever (pet screen)
+│   └── settings.cpp   # Settings screen + saved preferences
+├── include/
+│   ├── sprites.h      # Kitten pixel art + color palette
+│   └── settings.h     # Settings API
+├── assets/            # Preview images
 ├── lib/               # Your own modules/libraries (optional)
 ├── .pio/              # Build output + downloaded libraries (auto-made, git-ignored)
 ├── ARCHITECTURE.md    # Diagrams + hardware specs

@@ -1,5 +1,6 @@
 #include <M5Unified.h>
 #include "sprites.h"
+#include "settings.h"
 
 constexpr int SCALE = 4;                  // each sprite pixel = 4x4 screen pixels
 constexpr int SPR_W = CAT_W * SCALE;      // 128
@@ -40,10 +41,23 @@ void redraw() {
   drawCat(y, now < blinkUntil);
 }
 
+enum Mode { MODE_PET, MODE_SETTINGS };
+Mode mode = MODE_PET;
+
+void enterPet() {
+  mode = MODE_PET;
+  M5.Display.fillScreen(bgColor);   // clear the settings screen around the cat canvas
+  redraw();
+}
+
 void setup() {
   auto cfg = M5.config();
   M5.begin(cfg);
   Serial.begin(115200);
+
+  loadSettings();                               // saved brightness + volume
+  applySettings();
+  M5.BtnA.setHoldThresh(1000);                  // "hold A" = 1 second
 
   M5.Display.setRotation(0);                    // portrait (tall): 135 x 240. Use 2 if upside down
   bgColor = M5.Display.color565(30, 35, 60);    // soft night blue
@@ -55,10 +69,18 @@ void setup() {
   Serial.println("Booted: kitty!");
 }
 
-void loop() {
-  M5.update();
+void petLoop() {
   uint32_t now = millis();
   bool dirty = false;
+
+  // Hold A (1 s): open Settings
+  if (M5.BtnA.wasHold()) {
+    M5.Speaker.tone(1500, 60);
+    mode = MODE_SETTINGS;
+    settingsEnter();
+    Serial.println("Open settings");
+    return;
+  }
 
   // Idle bob every half second
   if (now - lastBob > 500) {
@@ -67,8 +89,8 @@ void loop() {
     dirty = true;
   }
 
-  // A (front): hop with a happy chirp
-  if (M5.BtnA.wasPressed()) {
+  // A (front), short press: hop with a happy chirp
+  if (M5.BtnA.wasClicked()) {
     M5.Speaker.tone(2000, 80);
     hopUntil = now + 200;
     dirty = true;
@@ -96,5 +118,24 @@ void loop() {
   wasAnimating = animating;
 
   if (dirty) redraw();
+}
+
+void loop() {
+  M5.update();
+
+  if (mode == MODE_PET) {
+    petLoop();
+  } else {
+    // Hold A or click PWR: save and go back to the kitten
+    if (M5.BtnA.wasHold() || M5.BtnPWR.wasClicked()) {
+      M5.Speaker.tone(1500, 60);
+      settingsExit();
+      enterPet();
+      Serial.println("Close settings");
+    } else {
+      settingsLoop();
+    }
+  }
+
   delay(10);
 }
