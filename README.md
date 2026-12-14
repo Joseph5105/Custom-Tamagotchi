@@ -14,7 +14,8 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 1. Sprite on screen (orange kitten, `include/sprites.h`) | ✅ Done |
 | 2. Idle animation (bob, hop on A, blink on B) | ✅ Done |
 | 2b. Settings screen (brightness, volume, battery, clock, device info) | ✅ Done |
-| 3. Menu (Feed / Play / Clean / Sleep / Stats) | ⏭️ Next |
+| 3a. Screen interface + one shared screen canvas (no visible change) | ✅ Done |
+| 3b. Action bar (Feed / Play / Clean / Sleep / Stats) | ⏭️ Next |
 | 4. Stats + decay timers | ⬜ |
 | 5. Save data (Preferences) + RTC catch-up | ⬜ |
 | 6. Deep sleep / battery life | ⬜ |
@@ -108,13 +109,19 @@ If you can't find the toolbar icons, open the **PlatformIO sidebar** (the ant-he
 Custom-Tamagotchi/
 ├── platformio.ini     # Board, framework, libraries, upload/monitor speed
 ├── src/
-│   ├── main.cpp       # Entry point: setup() runs once, loop() runs forever (pet screen)
+│   ├── main.cpp       # Entry point: setup() runs once, loop() runs forever. Owns the screen table
+│   ├── display.cpp    # The one full-screen canvas every screen draws into
 │   ├── input.cpp      # Buttons → one InputEvents per loop (+ serial in the test build)
-│   └── settings.cpp   # Settings screen + saved preferences
+│   ├── settings.cpp   # Brightness + volume values, saved to flash
+│   └── screens/
+│       ├── pet_screen.cpp       # The kitten: bob, hop, blink, squeak
+│       └── settings_screen.cpp  # The Settings screen
 ├── include/
 │   ├── sprites.h      # Kitten pixel art + color palette
+│   ├── display.h      # The shared canvas
 │   ├── input.h        # InputEvents
-│   └── settings.h     # Settings API
+│   ├── screen.h       # ScreenId + Screen {enter, update, exit}
+│   └── settings.h     # Settings values + load/save/apply
 ├── .claude/skills/    # verify-tamagotchi: drives the real Stick over serial to prove changes
 ├── assets/            # Preview images
 ├── lib/               # Your own modules/libraries (optional)
