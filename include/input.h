@@ -9,6 +9,7 @@ struct InputEvents {
   bool pwrClick;  // PWR, short press
   bool query;     // test hook only: print a [state] line
   bool timeWarp;  // test hook only: an hour passes for the pet
+  bool newPet;    // test hook only: start a new pet, as a first boot does
 };
 
 InputEvents readInput();  // call once per loop, after M5.update()

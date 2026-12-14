@@ -3,6 +3,7 @@
 #include "input.h"
 #include "screen.h"
 #include "settings.h"
+#include "storage.h"
 
 // True only when the clock chip answered. M5Unified's convenience getter
 // returns -1 in every field on a failed read, which looks like a time.
