@@ -1,6 +1,7 @@
 #include <M5Unified.h>
 #include <Preferences.h>
 #include "settings.h"
+#include "input.h"
 
 // ---- Adjustable values -------------------------------------------------
 static const uint8_t BRIGHTNESS_PCT[] = {20, 40, 60, 80, 100};
@@ -132,6 +133,12 @@ static void printInfo() {
                 (unsigned long)(ESP.getFreeHeap() / 1024));
 }
 
+void printState(const char* mode) {
+  Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s\n", mode,
+                BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
+                selected == ITEM_BRIGHTNESS ? "bright" : "volume");
+}
+
 void settingsEnter() {
   accent = M5.Display.color565(255, 140, 0);
   dim    = M5.Display.color565(150, 150, 170);
@@ -153,16 +160,16 @@ void settingsExit() {
   }
 }
 
-void settingsLoop() {
+void settingsLoop(const InputEvents& in) {
   bool dirty = false;
 
-  if (M5.BtnB.wasPressed()) {  // next item
+  if (in.bPress) {  // next item
     selected = (selected + 1) % NUM_ITEMS;
     M5.Speaker.tone(1200, 30);
     dirty = true;
   }
 
-  if (M5.BtnA.wasClicked()) {  // change value
+  if (in.aClick) {  // change value
     if (selected == ITEM_BRIGHTNESS) {
       settings.brightnessLevel = (settings.brightnessLevel + 1) % NUM_BRIGHTNESS;
     } else {

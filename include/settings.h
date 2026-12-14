@@ -15,4 +15,6 @@ void applySettings();    // push brightness/volume to the hardware
 
 void settingsEnter();    // called when the Settings screen opens
 void settingsExit();     // called when it closes (saves)
-void settingsLoop();     // handle buttons + redraw while open
+struct InputEvents;
+void settingsLoop(const InputEvents& in);  // handle buttons + redraw while open
+void printState(const char* mode);         // one [state] line on serial (test hook)

@@ -1,6 +1,7 @@
 #include <M5Unified.h>
 #include "sprites.h"
 #include "settings.h"
+#include "input.h"
 
 constexpr int SCALE = 4;                  // each sprite pixel = 4x4 screen pixels
 constexpr int SPR_W = CAT_W * SCALE;      // 128
@@ -69,12 +70,12 @@ void setup() {
   Serial.println("Booted: kitty!");
 }
 
-void petLoop() {
+void petLoop(const InputEvents& in) {
   uint32_t now = millis();
   bool dirty = false;
 
   // Hold A (1 s): open Settings
-  if (M5.BtnA.wasHold()) {
+  if (in.aHold) {
     M5.Speaker.tone(1500, 60);
     mode = MODE_SETTINGS;
     settingsEnter();
@@ -90,7 +91,7 @@ void petLoop() {
   }
 
   // A (front), short press: hop with a happy chirp
-  if (M5.BtnA.wasClicked()) {
+  if (in.aClick) {
     M5.Speaker.tone(2000, 80);
     hopUntil = now + 200;
     dirty = true;
@@ -98,7 +99,7 @@ void petLoop() {
   }
 
   // B (side): slow blink
-  if (M5.BtnB.wasPressed()) {
+  if (in.bPress) {
     M5.Speaker.tone(1000, 80);
     blinkUntil = now + 300;
     dirty = true;
@@ -106,7 +107,7 @@ void petLoop() {
   }
 
   // PWR (left side): little squeak
-  if (M5.BtnPWR.wasClicked()) {
+  if (in.pwrClick) {
     M5.Speaker.tone(3000, 60);
     Serial.println("BtnPWR: squeak");
   }
@@ -122,18 +123,21 @@ void petLoop() {
 
 void loop() {
   M5.update();
+  InputEvents in = readInput();
+
+  if (in.query) printState(mode == MODE_PET ? "pet" : "settings");
 
   if (mode == MODE_PET) {
-    petLoop();
+    petLoop(in);
   } else {
     // Hold A or click PWR: save and go back to the kitten
-    if (M5.BtnA.wasHold() || M5.BtnPWR.wasClicked()) {
+    if (in.aHold || in.pwrClick) {
       M5.Speaker.tone(1500, 60);
       settingsExit();
       enterPet();
       Serial.println("Close settings");
     } else {
-      settingsLoop();
+      settingsLoop(in);
     }
   }
 
