@@ -26,12 +26,14 @@ void saveSettings() {
 }
 
 std::optional<PetState> loadPet() {
-  uint8_t data[SAVE_SIZE];
+  uint8_t data[SAVE_SIZE] = {};
   prefs.begin(NAMESPACE, true);
   size_t size = prefs.getBytes("pet", data, sizeof(data));  // 0 for a missing or longer blob
   prefs.end();
   std::optional<PetState> pet = decodeSave(data, size);
-  if (pet) std::copy(data, data + SAVE_SIZE, onFlash.begin());
+  if (pet && size == SAVE_SIZE) std::copy(data, data + SAVE_SIZE, onFlash.begin());
+  // An older save loads in today's layout. The boot's save writes it back that way.
+  if (pet && size != SAVE_SIZE) Serial.printf("Pet: save v%u read as v%u\n", data[4], PET_VERSION);
   return pet;
 }
 

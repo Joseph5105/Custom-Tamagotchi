@@ -4,35 +4,44 @@
 namespace {
 
 constexpr uint8_t MAGIC[4] = {'T', 'A', 'M', 'A'};
-constexpr size_t CRC_AT = SAVE_SIZE - 2;
 
-// Every saved field, in blob order. encodeSave and decodeSave walk this one list.
+// Every saved field, in blob order, as `version` lays them out. `field(value, bytes)` reads or
+// writes one little-endian value. encodeSave writes PET_VERSION. decodeSave also reads 1.
 template <class Pet, class Field>
-constexpr void eachField(Pet& s, Field field) {
-  field(s.version);
-  field(s.stage);
-  field(s.fullness);
-  field(s.happiness);
-  field(s.hygiene);
-  field(s.energy);
-  field(s.poops);
-  field(s.asleep);
-  field(s.sick);
-  field(s.careMistakes);
-  field(s.ageMinutes);
-  field(s.lastTickEpoch);
-  for (auto& m : s.statMinutes) field(m);
-  field(s.poopMinutes);
-  field(s.neglectMinutes);
+constexpr void eachField(Pet& s, uint8_t version, Field&& field) {
+  field(s.version, 1);
+  field(s.stage, 1);
+  if (version >= 2) field(s.form, 1);
+  field(s.fullness, 1);
+  field(s.happiness, 1);
+  field(s.hygiene, 1);
+  field(s.energy, 1);
+  field(s.poops, 1);
+  field(s.asleep, 1);
+  field(s.sick, 1);
+  field(s.careMistakes, 2);
+  field(s.ageMinutes, 4);
+  field(s.lastTickEpoch, 4);
+  for (auto& m : s.statMinutes) field(m, 1);
+  field(s.poopMinutes, 1);
+  field(s.neglectMinutes, version >= 2 ? 2 : 1);  // version 1 only counted to 15
 }
 
-constexpr size_t fieldBytes() {
-  size_t n = 0;
+constexpr size_t blobSize(uint8_t version) {
+  size_t n = sizeof(MAGIC) + 2;  // and the CRC
   PetState s{};
-  eachField(s, [&n](const auto& v) { n += sizeof(v); });
+  eachField(s, version, [&n](const auto&, size_t bytes) { n += bytes; });
   return n;
 }
-static_assert(sizeof(MAGIC) + fieldBytes() + 2 == SAVE_SIZE, "SAVE_SIZE matches the field list");
+static_assert(blobSize(PET_VERSION) == SAVE_SIZE && blobSize(1) == SAVE_V1_SIZE,
+              "the sizes match the field list");
+static_assert(sizeof(PetState::careMistakes) == 2 && sizeof(PetState::ageMinutes) == 4 &&
+              sizeof(PetState::lastTickEpoch) == 4 && sizeof(PetState::neglectMinutes) == 2,
+              "every field fits its bytes");
+
+// A version 1 pet takes the form its stage starts in. No version 1 pet was ever an Adult.
+constexpr Form V1_FORM[] = {Form::Egg, Form::Baby, Form::Child, Form::Teen, Form::Tabby,
+                            Form::Elder, Form::Gone};  // in Stage order
 
 }  // namespace
 
@@ -49,30 +58,38 @@ SaveBlob encodeSave(const PetState& s) {
   SaveBlob blob{};
   size_t at = 0;
   for (uint8_t b : MAGIC) blob[at++] = b;
-  eachField(s, [&](const auto& v) {
+  eachField(s, PET_VERSION, [&](const auto& v, size_t bytes) {
     uint32_t bits = static_cast<uint32_t>(v);
-    for (size_t i = 0; i < sizeof(v); i++) blob[at++] = bits >> (8 * i);
+    for (size_t i = 0; i < bytes; i++) blob[at++] = bits >> (8 * i);
   });
-  uint16_t crc = crc16(blob.data(), CRC_AT);
-  blob[CRC_AT] = crc;
-  blob[CRC_AT + 1] = crc >> 8;
+  uint16_t crc = crc16(blob.data(), at);
+  blob[at] = crc;
+  blob[at + 1] = crc >> 8;
   return blob;
 }
 
 std::optional<PetState> decodeSave(const uint8_t* data, size_t size) {
-  if (size != SAVE_SIZE) return std::nullopt;
+  const uint8_t version = size == SAVE_SIZE ? PET_VERSION : size == SAVE_V1_SIZE ? 1 : 0;
+  if (!version) return std::nullopt;
   for (size_t i = 0; i < sizeof(MAGIC); i++) {
     if (data[i] != MAGIC[i]) return std::nullopt;
   }
-  if (crc16(data, CRC_AT) != (data[CRC_AT] | data[CRC_AT + 1] << 8)) return std::nullopt;
-  if (data[sizeof(MAGIC)] != PET_VERSION) return std::nullopt;  // the version byte comes first
+  const size_t crcAt = size - 2;
+  if (crc16(data, crcAt) != (data[crcAt] | data[crcAt + 1] << 8)) return std::nullopt;
+  if (data[sizeof(MAGIC)] != version) return std::nullopt;  // the version byte comes first
 
   PetState s{};
   size_t at = sizeof(MAGIC);
-  eachField(s, [&](auto& v) {
+  eachField(s, version, [&](auto& v, size_t bytes) {
     uint32_t bits = 0;
-    for (size_t i = 0; i < sizeof(v); i++) bits |= uint32_t(data[at++]) << (8 * i);
+    for (size_t i = 0; i < bytes; i++) bits |= uint32_t(data[at++]) << (8 * i);
     v = static_cast<std::remove_reference_t<decltype(v)>>(bits);
   });
+  if (s.stage > Stage::Gone) return std::nullopt;
+  if (version == 1) {
+    s.version = PET_VERSION;
+    s.form = V1_FORM[static_cast<uint8_t>(s.stage)];
+  }
+  if (s.form > Form::Gone) return std::nullopt;
   return s;
 }
