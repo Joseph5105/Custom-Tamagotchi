@@ -14,7 +14,8 @@ from drive import Session, find_port  # noqa: E402
 
 BRIGHT = [20, 40, 60, 80, 100]
 VOLUME = ["Off", "Low", "Med", "High"]
-STATE = re.compile(r"\[state\] mode=(\w+) bright=(\d+)% vol=(\w+) sel=(\w+)")
+ICONS = ["Feed", "Play", "Clean", "Sleep", "Stats"]  # action bar, left to right
+STATE = re.compile(r"\[state\] (.*)")
 
 
 class Fail(Exception):
@@ -44,7 +45,9 @@ def state(s):
         m = STATE.search(line)
         if m:
             s.pending.clear()
-            return {"mode": m[1], "bright": int(m[2]), "vol": m[3], "sel": m[4]}
+            st = dict(field.split("=", 1) for field in m[1].split())
+            st["bright"] = int(st["bright"].rstrip("%"))
+            return st
     raise Fail("no [state] line")
 
 
@@ -52,13 +55,72 @@ def step(values, current, n=1):
     return values[(values.index(current) + n) % len(values)]
 
 
+def press(s, c, *want, never=()):
+    """Send one button char and check the lines the firmware prints in the next 0.6 s."""
+    s.pending.clear()
+    s.send(c)
+    s.wait(0.2)
+    lines = list(s.pending)
+    s.pending.clear()
+    for text in want:
+        if not any(text in line for line in lines):
+            raise Fail(f"{c!r} never printed {text!r}")
+    for text in never:
+        if any(text in line for line in lines):
+            raise Fail(f"{c!r} printed {text!r}")
+
+
+def bar_is(s, want):
+    got = state(s).get("bar")
+    if got != want:
+        raise Fail(f"bar={got}, want bar={want}")
+
+
 def pet_actions(s):
     boot(s)
-    for c, line in (("a", "BtnA: hop"), ("b", "BtnB: blink"), ("p", "BtnPWR: squeak")):
+    for c, line in (("a", "BtnA: hop"), ("p", "BtnPWR: squeak")):
         s.send(c)
         need(s, line)
-    if state(s)["mode"] != "pet":
-        raise Fail("left the pet screen")
+    st = state(s)
+    if (st["mode"], st.get("bar")) != ("pet", "hidden"):
+        raise Fail(f"want mode=pet bar=hidden, got {st}")
+
+
+def action_bar(s):
+    boot(s)
+    bar_is(s, "hidden")
+    press(s, "b", "Bar: show", never=["BtnB: blink"])
+    bar_is(s, "Feed")
+    for name in ICONS[1:] + ICONS[:1]:  # Play to Stats, then wrap to Feed
+        press(s, "b", f"Bar: {name}")
+    bar_is(s, "Feed")
+    # A does the selected action and hides the bar. B reopens it on the same icon.
+    for i, name in enumerate(ICONS):
+        if i:
+            press(s, "b", "Bar: show")
+            press(s, "b", f"Bar: {name}")
+        press(s, "a", f"Action: {name}", "Bar: hide (action)", never=["BtnA: hop"])
+        bar_is(s, "hidden")
+    press(s, "b", "Bar: show")
+    press(s, "p", "Bar: hide (pwr)", never=["BtnPWR: squeak"])
+    bar_is(s, "hidden")
+    # Hold A still opens Settings, and the bar is gone when the pet screen comes back
+    press(s, "b", "Bar: show")
+    press(s, "A", "Bar: hide (leave)", "Open settings")
+    press(s, "p", "Close settings")
+    st = state(s)
+    if (st["mode"], st.get("bar")) != ("pet", "hidden"):
+        raise Fail(f"after Settings want mode=pet bar=hidden, got {st}")
+
+
+def action_bar_timeout(s):
+    boot(s)
+    press(s, "b", "Bar: show")
+    s.wait(3)
+    press(s, "b", "Bar: Play")  # restarts the 5 s timer
+    s.wait(3)                   # 6.6 s after the show, 3.6 s after the last B
+    bar_is(s, "Play")
+    need(s, "Bar: hide (timeout)", 2)  # due 5 s after the last B, about 1 s from now
 
 
 def settings_cycle(s, start):
@@ -135,6 +197,8 @@ def main():
         s.note("--", f"start {start}")
         results = []
         for name, fn in (("pet-actions", lambda: pet_actions(s)),
+                         ("action-bar", lambda: action_bar(s)),
+                         ("action-bar-timeout", lambda: action_bar_timeout(s)),
                          ("settings", lambda: settings_cycle(s, start)),
                          ("settings-persistence", lambda: persistence(s, start)),
                          ("settings-hold-a-closes", lambda: hold_a_closes(s))):

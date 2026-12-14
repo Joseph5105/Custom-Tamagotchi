@@ -13,7 +13,7 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `A` | A hold | front button held 1 s |
 | `b` | B press | right-side button |
 | `p` | PWR click | left-side button, short press |
-| `?` | print state | prints `[state] mode=<pet\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume>` |
+| `?` | print state | prints `[state] mode=<pet\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume> bar=<hidden\|Feed\|Play\|Clean\|Sleep\|Stats>` |
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
 

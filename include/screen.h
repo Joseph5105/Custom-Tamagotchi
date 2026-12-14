@@ -16,4 +16,6 @@ struct Screen {
 extern const Screen petScreen;       // src/screens/pet_screen.cpp
 extern const Screen settingsScreen;  // src/screens/settings_screen.cpp
 
-void printState(const char* mode);   // test hook: one [state] line (settings_screen.cpp)
+// For the test hook's [state] line, which main.cpp prints
+const char* settingsSelName();       // "bright" or "volume"
+const char* petBarName();            // "hidden", or the selected action-bar icon

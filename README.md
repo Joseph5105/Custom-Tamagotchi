@@ -15,8 +15,8 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 2. Idle animation (bob, hop on A, blink on B) | ✅ Done |
 | 2b. Settings screen (brightness, volume, battery, clock, device info) | ✅ Done |
 | 3a. Screen interface + one shared screen canvas (no visible change) | ✅ Done |
-| 3b. Action bar (Feed / Play / Clean / Sleep / Stats) | ⏭️ Next |
-| 4. Stats + decay timers | ⬜ |
+| 3b. Action bar (Feed / Play / Clean / Sleep / Stats), idle blink | ✅ Done |
+| 4. Stats + decay timers | ⏭️ Next |
 | 5. Save data (Preferences) + RTC catch-up | ⬜ |
 | 6. Deep sleep / battery life | ⬜ |
 | 7. Evolution, jingles, sound clips | ⬜ |
@@ -29,13 +29,20 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | Screen | Button | Does |
 |---|---|---|
 | 🐱 Pet | **A** (front), short press | Kitten hops |
-| 🐱 Pet | **B** (right side) | Kitten blinks |
+| 🐱 Pet | **B** (right side) | Show the action bar |
 | 🐱 Pet | **PWR** (left side), click | Squeak |
-| 🐱 Pet | **Hold A** for 1 s | Open ⚙️ Settings |
+| 🐱 Pet | **Hold A** for 1 s | Open ⚙️ Settings (also with the bar shown) |
+| 🐱 Pet, bar shown | **B** | Select the next icon: Feed, Play, Clean, Sleep, Stats, then back to Feed |
+| 🐱 Pet, bar shown | **A** | Do the selected action, then hide the bar |
+| 🐱 Pet, bar shown | **PWR** | Hide the bar |
 | ⚙️ Settings | **B** | Move to the next item |
 | ⚙️ Settings | **A** | Change the selected item (brightness 20–100%, volume Off/Low/Med/High) |
 | ⚙️ Settings | **Hold A** or click **PWR** | Save and return to the kitten |
 | Any | **Hold PWR** ~6 s | Turn off |
+
+The bar hides by itself after 5 s without a press, and it reopens on the icon you used last.
+Until milestone 4, an action only plays a tone and makes the kitten hop. Stats only logs for now.
+The kitten blinks on its own every 3 to 7 seconds.
 
 The Settings screen also shows live **battery %/voltage, charging state, clock time/date, uptime, free RAM and chip model**.
 The same info prints once a second to `pio device monitor` while Settings is open.
@@ -114,10 +121,11 @@ Custom-Tamagotchi/
 │   ├── input.cpp      # Buttons → one InputEvents per loop (+ serial in the test build)
 │   ├── settings.cpp   # Brightness + volume values, saved to flash
 │   └── screens/
-│       ├── pet_screen.cpp       # The kitten: bob, hop, blink, squeak
+│       ├── pet_screen.cpp       # The kitten (bob, blink, hop, squeak) and the action bar
 │       └── settings_screen.cpp  # The Settings screen
 ├── include/
-│   ├── sprites.h      # Kitten pixel art + color palette
+│   ├── pet.h          # The pet model. For now only the Action enum
+│   ├── sprites.h      # Kitten and action-bar icon pixel art + color palettes
 │   ├── display.h      # The shared canvas
 │   ├── input.h        # InputEvents
 │   ├── screen.h       # ScreenId + Screen {enter, update, exit}
