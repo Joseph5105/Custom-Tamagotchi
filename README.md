@@ -10,7 +10,7 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 
 | Milestone | State |
 |---|---|
-| 0. Toolchain + "Hello, pet!" (text, both buttons, buzzer) | ✅ Done |
+| 0. Toolchain + first upload (text, both buttons, buzzer) | ✅ Done |
 | 1. Sprite on screen (orange kitten, `include/sprites.h`) | ✅ Done |
 | 2. Idle animation (bob, hop on A, blink on B) | ✅ Done |
 | 2b. Settings screen (brightness, volume, battery, clock, device info) | ✅ Done |
@@ -72,7 +72,7 @@ ls /dev/cu.*
 ~/.platformio/penv/bin/pio run -t upload
 ```
 
-Expected result: the screen shows **"Hello, pet!"**. Button A (front) beeps and prints "Beep!". Button B (side) beeps lower and prints "Boop!".
+Expected result: the orange kitten appears and bobs. Press A (front) and it hops, and `pio device monitor` prints `BtnA: hop`.
 
 > **Tip:** to type `pio` instead of the full path, add this line to `~/.zshrc` and open a new terminal:
 > ```bash
@@ -91,11 +91,12 @@ Expected result: the screen shows **"Hello, pet!"**. Button A (front) beeps and 
 | Serial monitor (see `Serial.println`) | `pio device monitor` (Ctrl+C to quit) | 🔌 plug icon |
 | Upload, then watch the monitor | `pio run -t upload && pio device monitor` | |
 | Clean build files | `pio run -t clean` | 🗑️ in Project Tasks |
+| Upload the test build (serial chars act as buttons) | `pio run -e m5stick-c-test -t upload` | |
 | Chip / flash info | `pio pkg exec -p tool-esptoolpy -- esptool.py flash_id` | |
 
 If you can't find the toolbar icons, open the **PlatformIO sidebar** (the ant-head icon) and go to **Project Tasks → m5stick-c → General**.
 
-**Typical loop:** edit `src/main.cpp` → save (Cmd+S) → `pio run -t upload` → look at the Stick, or watch `pio device monitor`.
+**Typical loop:** edit a file in `src/` → save (Cmd+S) → `pio run -t upload` → look at the Stick, or watch `pio device monitor`.
 
 > ⚠️ Close the serial monitor before uploading. Only one program can use the USB port at a time.
 
@@ -108,10 +109,13 @@ Custom-Tamagotchi/
 ├── platformio.ini     # Board, framework, libraries, upload/monitor speed
 ├── src/
 │   ├── main.cpp       # Entry point: setup() runs once, loop() runs forever (pet screen)
+│   ├── input.cpp      # Buttons → one InputEvents per loop (+ serial in the test build)
 │   └── settings.cpp   # Settings screen + saved preferences
 ├── include/
 │   ├── sprites.h      # Kitten pixel art + color palette
+│   ├── input.h        # InputEvents
 │   └── settings.h     # Settings API
+├── .claude/skills/    # verify-tamagotchi: drives the real Stick over serial to prove changes
 ├── assets/            # Preview images
 ├── lib/               # Your own modules/libraries (optional)
 ├── .pio/              # Build output + downloaded libraries (auto-made, git-ignored)
@@ -129,6 +133,10 @@ framework = arduino
 upload_speed = 1500000     # Lower this to 115200 if uploads fail
 monitor_speed = 115200     # Must match Serial.begin() in code
 lib_deps = m5stack/M5Unified   # Pulls in M5GFX as well
+
+[env:m5stick-c-test]           # Test build: serial chars act as buttons (src/input.cpp)
+extends = env:m5stick-c
+build_flags = -DTAMA_TEST_HOOK
 ```
 
 To add a library, append it to `lib_deps`. PlatformIO downloads it on the next build.
@@ -139,7 +147,7 @@ To add a library, append it to `lib_deps`. PlatformIO downloads it on the next b
 
 | Thing | How to use it in code (M5Unified) |
 |---|---|
-| Screen, 240×135 when rotated | `M5.Display.setRotation(1)`, `fillScreen()`, `drawBitmap()`, `println()` |
+| Screen, 135×240 portrait (this project) | `M5.Display.setRotation(0)`, `fillScreen()`, `drawBitmap()`, `println()`. Rotation 1 gives 240×135 landscape |
 | Button A (front) | `M5.BtnA.wasPressed()`, `.isPressed()`, `.wasHold()` |
 | Button B (side) | `M5.BtnB.wasPressed()` |
 | Power button | `M5.BtnPWR.wasClicked()` |
@@ -162,16 +170,11 @@ Full specs and pinout are in [ARCHITECTURE.md § Hardware](ARCHITECTURE.md#4--ha
   static uint32_t last = 0;
   if (millis() - last > 1000) { last = millis(); /* tick stats */ }
   ```
-- **Keep `main.cpp` thin** as the project grows. Planned split:
-  - `include/sprites.h`: bitmap arrays (made with Piskel → image2cpp)
-  - `src/pet.cpp` / `include/pet.h`: stats, state machine, evolution rules
-  - `src/ui.cpp`: drawing and menus
-  - `src/sound.cpp`: tunes and clips
-  - `src/net.cpp`: Wi-Fi web app (later)
-- **Sprites:** draw at 16×16 or 32×32 and scale ×3 when drawing to the screen. Store them as `const` arrays so they live in flash, not RAM.
+- **Keep `main.cpp` thin** as the project grows. The planned modules and who owns what are in [ARCHITECTURE.md § 7](ARCHITECTURE.md#7--module-map).
+- **Sprites:** draw small (the kitten is 32×40) and scale up when drawing (the kitten uses ×4). Make them with Piskel → image2cpp. Store them as `const` arrays so they live in flash, not RAM.
 - **Save sparingly.** Flash wears out with heavy writing, so save pet state every few minutes or on sleep, not every loop.
-- **Watch the budget.** `pio run` prints RAM and flash use. Current usage is 9% RAM and 39% of the program slot.
-- **Commit after each milestone** (`git init` if the repo doesn't exist yet).
+- **Watch the budget.** `pio run` prints RAM and flash use. Current usage is 9% RAM and 41% of the program slot.
+- **Commit after each milestone.** Before committing a firmware change, run the device regression (`.claude/skills/verify-tamagotchi/scripts/regress.py`, test build flashed).
 
 ---
 
