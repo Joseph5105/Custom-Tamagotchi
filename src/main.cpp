@@ -11,10 +11,10 @@ static const Screen& screen(ScreenId id) { return *SCREENS[static_cast<uint8_t>(
 
 // Test hook: one [state] line. Add new fields at the end so older recipes still match.
 static void printState() {
-  Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s\n",
+  Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s\n",
                 current == ScreenId::Pet ? "pet" : "settings",
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
-                settingsSelName());
+                settingsSelName(), petBarName());
 }
 
 void setup() {

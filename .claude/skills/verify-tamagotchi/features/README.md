@@ -30,5 +30,6 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 ## Features
 
 - [Pet actions](./pet-actions.md): hop, squeak, and the idle blink on the pet screen.
+- [Action bar](./action-bar.md): show the bar with B, move through the five icons, do an action with A, hide with PWR or the 5 s timeout.
 - [Settings screen](./settings.md): open and close Settings, move between items, change brightness and volume, see the live info line.
 - [Settings persistence](./settings-persistence.md): brightness and volume survive a reset.

@@ -18,3 +18,4 @@ extern const Screen settingsScreen;  // src/screens/settings_screen.cpp
 
 // For the test hook's [state] line, which main.cpp prints
 const char* settingsSelName();       // "bright" or "volume"
+const char* petBarName();            // "hidden", or the selected action-bar icon
