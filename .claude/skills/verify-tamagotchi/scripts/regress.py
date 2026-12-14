@@ -23,13 +23,14 @@ BRIGHT = [20, 40, 60, 80, 100]
 VOLUME = ["Off", "Low", "Med", "High"]
 ICONS = ["Feed", "Play", "Clean", "Sleep", "Stats"]  # action bar, left to right, healthy pet
 PET_NUMBERS = ("full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age", "mistakes",
-               "epoch", "last", "board")
+               "epoch", "last", "board", "usb", "usb_ma", "bat_ma")
 PET_FIELDS = ("stage", "full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age",
               "mistakes", "last")
 STATE = re.compile(r"\[state\] (.*)")
 ESPTOOL = os.path.expanduser("~/.platformio/packages/tool-esptool/esptool")
 NVS = ("0x9000", "0x5000")  # the nvs partition in the default 4 MB table (partitions.bin)
 HOLD_S = 130                # save-catchup keeps the Stick in reset this long: over 2 minutes
+WAKE_S = 75                 # the test hook's f makes the timer wake come after 60 s, plus the boot
 
 
 class Fail(Exception):
@@ -349,6 +350,111 @@ def set_clock(s):
         check(abs(off) <= 2, f"after the reset the clock is {off} s off")
 
 
+def wake_lines(s, timeout=WAKE_S):
+    """The lines of a boot the Stick started by itself (the timer wake), up to `Booted: kitty!`."""
+    lines = booted(s, timeout)
+    if lines is None:
+        raise Fail(f"no boot within {timeout} s")
+    return lines
+
+
+def lines_until(s, text, timeout):
+    """The lines received up to the first one containing `text`, that one included."""
+    got = []
+
+    def lines():
+        yield from list(s.pending)
+        yield from s.read_lines(time.time() + timeout)
+
+    for line in lines():
+        got.append(line)
+        if text in line:
+            s.pending.clear()
+            return got
+    raise Fail(f"never saw {text!r}")
+
+
+def quiet(s, secs, *never):
+    """Listen for `secs` and check none of `never` printed."""
+    s.pending.clear()
+    s.wait(secs)
+    for text in never:
+        check(not any(text in line for line in s.pending), f"printed {text!r}: {s.pending}")
+
+
+def power_idle(s):
+    """Section 11 on USB, with the hook's short timers (f): dim at 3 s, off at 6 s, and no deep
+    sleep at 10 s. A press that wakes the screen does nothing else, and the next press acts."""
+    boot(s)
+    press(s, "f", "[hook] f")
+    need(s, "Power: dim", 4)
+    is_state(s, power="dim", usb=1)
+    need(s, "Power: off", 4)
+    is_state(s, power="off", usb=1)
+    quiet(s, 6, "Power: sleep")  # past the 10 s sleep time: on USB the Stick stays awake
+    is_state(s, power="off")
+    press(s, "b", "Power: awake", never=["Bar: show"])
+    is_state(s, power="awake", bar="hidden")
+    press(s, "b", "Bar: show")
+    press(s, "p", "Bar: hide (pwr)")
+    need(s, "Power: dim", 4)
+    press(s, "a", "Power: awake", never=["BtnA: hop"])
+    press(s, "a", "BtnA: hop")
+    need(s, "Power: off", 8)
+    press(s, "A", "Power: awake", never=["Open settings"])  # hold A while dark: no Settings
+    need(s, "Power: dim", 4)
+    press(s, "p", "Power: awake", never=["BtnPWR: squeak"])
+    press(s, "p", "BtnPWR: squeak")
+    is_state(s, mode="pet", power="awake")
+
+
+def power_sleep(s):
+    """On battery (the hook's u), idle ends in a save and deep sleep. The timer wake finds a
+    healthy pet, catches it up, and sleeps again without lighting the screen. After the sleeps
+    the pet has lived exactly the minutes the RTC counted, as after a reset."""
+    boot(s)
+    press(s, "t", "[hook] t")  # an hour passes for the pet, and that alone is not saved
+    before = is_state(s, full=65, age=60, power="awake", usb=1)
+    press(s, "u", "[hook] u")
+    is_state(s, usb=0)
+    press(s, "f", "[hook] f")
+    need(s, "Power: dim", 4)
+    need(s, "Power: off", 4)
+    need(s, "Saved: sleep", 5)  # the save comes first, then the sleep
+    need(s, "Power: sleep, wake on A or in 60 s", 1)
+    for _ in range(2):          # two timer wakes, each one back to sleep at once
+        lines = wake_lines(s) + lines_until(s, "Power: sleep, wake on A or in 60 s", 1)
+        check(any("Wake: timer" in line for line in lines), f"timer wake printed {lines}")
+        check(any("Care: none" in line for line in lines), f"healthy pet, but {lines}")
+        check(not any(t in line for line in lines for t in ("Power: awake", "Power: dim")),
+              f"the screen came on: {lines}")
+    lines = boot(s, new_pet=False)
+    check(any("Wake: reset" in line for line in lines), f"reset printed {lines}")
+    after = state(s)
+    lived = after["age"] - before["age"]
+    s.note("--", f"lived {lived} min through deep sleep, clock={after['clock']}")
+    if after["clock"] == "rtc":
+        check(after["last"] - before["last"] == 60 * lived, f"lived {lived} min: {before} -> {after}")
+        check(after["last"] <= after["epoch"] < after["last"] + 60, f"not caught up to now: {after}")
+        check(2 <= lived <= 3, f"two 60 s sleeps should be 2 or 3 minutes, the pet lived {lived}")
+    s.wait(4)  # the reset ended the hook's f and u: still awake 4 s after the boot, and on USB
+    is_state(s, power="awake", usb=1)
+
+
+def power_care(s):
+    """The timer wake that finds a pet in need beeps and stays awake with the screen on."""
+    boot(s)
+    tick_hours(s, 4)
+    is_state(s, full=20, age=240)  # under 25: hungry enough to need care
+    press(s, "u", "[hook] u")
+    press(s, "f", "[hook] f")
+    need(s, "Power: sleep", 12)
+    lines = wake_lines(s)
+    check(any("Wake: timer" in line for line in lines), f"timer wake printed {lines}")
+    check(any("Care: needed" in line for line in lines), f"hungry pet, but {lines}")
+    is_state(s, power="awake", full=20)
+
+
 def settings_cycle(s, start):
     boot(s)
     s.send("A")
@@ -456,7 +562,8 @@ def main():
         print("no Stick found", file=sys.stderr)
         return 2
     if shutil.which("caffeinate"):  # a sleeping Mac would stretch waits and the reset hold
-        subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+        # -i alone let the Mac fall back asleep from a dark wake; -s holds it awake on AC power
+        subprocess.Popen(["caffeinate", "-i", "-s", "-w", str(os.getpid())])
     os.makedirs(".claude/verify-evidence", exist_ok=True)
     path = time.strftime(".claude/verify-evidence/regress-%Y%m%d-%H%M%S.log")
     backup = path.replace(".log", "-nvs.bin")
@@ -478,6 +585,9 @@ def main():
                          ("save-catchup", lambda: save_catchup(s)),
                          ("save-triggers", lambda: save_triggers(s)),
                          ("set-clock", lambda: set_clock(s)),
+                         ("power-idle", lambda: power_idle(s)),
+                         ("power-sleep", lambda: power_sleep(s)),
+                         ("power-care", lambda: power_care(s)),
                          ("settings", lambda: settings_cycle(s, start)),
                          ("settings-persistence", lambda: persistence(s, start)),
                          ("settings-hold-a-closes", lambda: hold_a_closes(s))):

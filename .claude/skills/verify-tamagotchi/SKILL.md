@@ -16,8 +16,12 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `?` | print state | prints `[state] mode=<pet\|stats\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume\|time> bar=<hidden\|Feed\|Play\|Clean\|Sleep\|Wake\|Medicine\|Stats> stage=<Baby\|…> full=<0-100> happy=<0-100> hyg=<0-100> energy=<0-100> poops=<0-4> asleep=<0\|1> sick=<0\|1> age=<minutes> mistakes=<N> epoch=<Unix s> clock=<rtc\|millis> last=<Unix s> board=<N>` |
 | `t` | time warp | the pet lives one hour at once, the same `petTick(pet, 60)` that 60 real minutes run. No button does this |
 | `n` | new pet | `petNew(now)`, as a first boot with no save does, and saves it. Recipes use it to start from a known pet. No button does this until "start over" in M7 |
+| `f` | fast power | from now, the screen dims after 3 s, turns off after 6 s, and the Stick sleeps after 10 s, and the timer wake comes after 60 s, not an hour. Lasts through deep sleep, until a reset |
+| `u` | unplugged | power acts as if on battery (`usb=0`), so the Stick deep sleeps on USB too. Lasts through deep sleep, until a reset |
 
 `[state]` fields added in M5: `epoch=` is the clock's time (local time counted as Unix seconds), `clock=rtc` when that time came from the RTC and `millis` when the RTC had none, `last=` is the pet's `lastTickEpoch`, and `board=` is `M5.getBoard()` (4 is M5StickCPlus).
+
+`[state]` fields added in M6: `power=<awake|dim|off>`, `usb=<0|1>` (power counts the Stick as on USB power), `usb_ma=` (current in from USB) and `bat_ma=` (battery current, + charging, − discharging), both read from the AXP192. The hook's chars are not button presses: they never wake the screen or restart the idle time.
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
 
@@ -52,13 +56,13 @@ ls /dev/cu.usbserial-* && DRIVE 'send:?' 'expect:[state]'
 - Exit `2`, "no Stick found": unplugged, powered off, or a charge-only cable.
 - Exit `2`, "cannot open": another program holds the port, usually `pio device monitor` or the VS Code serial monitor. Ask the user to close it. Don't kill it yourself.
 - Exit `1` after `[hook]` never appears: the Stick runs the normal build. Flash the test build (Launch step 2).
-- Exit `1` with no output at all: the Stick may be asleep or off. Ask the user to press PWR.
+- Exit `1` with no output at all: the Stick may be in deep sleep or off. `--reset` wakes a sleeping Stick. If that prints nothing either, ask the user to press PWR.
 
 ## Drive
 
 Recipes for each feature are in [`features/`](features/README.md). Start with the README there. Every recipe starts from a fresh boot (`--reset`) on the pet screen, and most then start a new pet (`send:n`).
 
-To check that a refactor changed nothing, run every recipe at once. It takes about 5 minutes:
+To check that a refactor changed nothing, run every recipe at once. It takes about 10 minutes:
 
 ```bash
 ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/regress.py
@@ -95,8 +99,9 @@ The recipes overwrite the user's pet, so `regress.py` saves it first. Before any
 - The pet is saved. `--reset` brings back the same pet, not a new one. Start a recipe with `send:n` when it needs a known pet.
 - This Stick's RTC came never set (month 0 and the voltage-low flag), so every read failed until Set clock first wrote it on 2026-12-13. Since then `clock=rtc`. If `[state]` ever shows `clock=millis`, the RTC lost its time: set it again with Set clock. Don't assert on the time of day itself.
 - Opening the serial port resets this Stick (seen 2026-12-13), even though `drive.py` sets DTR and RTS low. A run without `--reset` still starts with a boot.
-- Keep the Mac awake for long runs. A sleeping Mac stretches `wait:` and `--hold` (a 130 s hold once took 10 minutes). `regress.py` runs `caffeinate` for itself. Wrap your own long `drive.py` runs in `caffeinate -i`.
+- Keep the Mac awake for long runs. A sleeping Mac stretches `wait:` and `--hold` (a 130 s hold once took 10 minutes, and on 2026-12-13 another took 15 under `caffeinate -i`, while the Mac cycled through dark wakes). `regress.py` runs `caffeinate -i -s` for itself (`-s` only holds on AC power). Wrap your own long `drive.py` runs in `caffeinate -i -s`, and check `pmset -g log | grep -E ' (Sleep|DarkWake) '` when a run's times look stretched.
 - esptool reads the NVS at its default 115200 baud. At 1500000 the read failed with "No more data to read from the serial port".
 - There is one Stick and one serial port, so two runs can't share it. Never run two `drive.py` at once.
 - Every button event beeps at the saved volume.
+- From milestone 6 the screen dims after 30 s without a button press and goes dark after 60 s, and the first press after that only wakes it (`Power: awake`). A recipe that pauses 30 s or more between presses must expect that. On USB the Stick never deep sleeps unless the hook's `u` says so.
 - Holding PWR for about 6 s powers the Stick off. The hook only sends a click, but a human holding PWR during a run turns it off.

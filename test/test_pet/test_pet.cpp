@@ -260,6 +260,61 @@ static void test_a_week_away_is_not_capped() {
   TEST_ASSERT_EQUAL(START_EPOCH + 7 * 24 * 3600, away.lastTickEpoch);
 }
 
+// ---- Needs care (the hourly timer wake beeps for it)
+
+static void test_a_new_pet_needs_no_care() {
+  TEST_ASSERT_FALSE(petNeedsCare(fresh()));
+}
+
+static void test_any_stat_under_25_needs_care() {
+  uint8_t PetState::* const stats[] = {&PetState::fullness, &PetState::happiness,
+                                       &PetState::hygiene, &PetState::energy};
+  for (auto stat : stats) {
+    PetState s = fresh();
+    s.*stat = 25;
+    TEST_ASSERT_FALSE(petNeedsCare(s));
+    s.*stat = 24;
+    TEST_ASSERT_TRUE(petNeedsCare(s));
+  }
+}
+
+static void test_a_sleeping_pet_low_on_energy_needs_nothing_it_is_resting() {
+  PetState s = fresh();
+  s.energy = 10;
+  s.asleep = true;
+  TEST_ASSERT_FALSE(petNeedsCare(s));
+  s.fullness = 10;  // but hunger still counts while it sleeps
+  TEST_ASSERT_TRUE(petNeedsCare(s));
+}
+
+static void test_a_sick_pet_or_3_poops_need_care() {
+  PetState sick = fresh();
+  sick.sick = true;
+  TEST_ASSERT_TRUE(petNeedsCare(sick));
+  PetState poops = fresh();
+  poops.poops = 2;
+  TEST_ASSERT_FALSE(petNeedsCare(poops));
+  poops.poops = 3;
+  TEST_ASSERT_TRUE(petNeedsCare(poops));
+}
+
+static void test_four_awake_hours_leave_a_new_pet_hungry_enough_to_need_care() {
+  PetState s = fresh();
+  petTick(s, 3 * 60);
+  TEST_ASSERT_FALSE(petNeedsCare(s));  // fullness 35
+  petTick(s, 60);
+  TEST_ASSERT_EQUAL(20, s.fullness);
+  TEST_ASSERT_TRUE(petNeedsCare(s));
+}
+
+static void test_a_gone_pet_needs_nothing() {
+  PetState s = fresh();
+  s.fullness = 0;
+  s.sick = true;
+  s.stage = Stage::Gone;
+  TEST_ASSERT_FALSE(petNeedsCare(s));
+}
+
 // ---- Invariants (ARCHITECTURE.md section 8), checked over random sequences
 
 constexpr int RUNS = 300;
@@ -419,6 +474,12 @@ int main() {
   RUN_TEST(test_a_clock_that_went_backwards_keeps_the_stats_and_counts_from_now);
   RUN_TEST(test_a_month_away_ages_the_pet_exactly_7_days);
   RUN_TEST(test_a_week_away_is_not_capped);
+  RUN_TEST(test_a_new_pet_needs_no_care);
+  RUN_TEST(test_any_stat_under_25_needs_care);
+  RUN_TEST(test_a_sleeping_pet_low_on_energy_needs_nothing_it_is_resting);
+  RUN_TEST(test_a_sick_pet_or_3_poops_need_care);
+  RUN_TEST(test_four_awake_hours_leave_a_new_pet_hungry_enough_to_need_care);
+  RUN_TEST(test_a_gone_pet_needs_nothing);
   RUN_TEST(test_catch_up_equals_live_ticks_however_the_calls_split_the_time);
   RUN_TEST(test_invariant_1_stats_stay_in_0_to_100_and_poops_in_0_to_4);
   RUN_TEST(test_invariant_2_one_long_tick_equals_two_ticks_that_add_up);

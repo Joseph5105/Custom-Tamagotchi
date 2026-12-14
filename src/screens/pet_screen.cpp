@@ -20,7 +20,6 @@ constexpr int ICON_SCALE = 2;
 constexpr int ICON_PX = ICON_SIZE * ICON_SCALE;  // 20
 constexpr int CUE_TOP = 4;
 constexpr int POOP_TOP = 210;
-constexpr int NEED_BELOW = 25;            // a stat under this shows the icon of the action it needs
 
 // Action bar along the bottom: the selected icon's name over a row of icons
 constexpr int BAR_H = 38;
