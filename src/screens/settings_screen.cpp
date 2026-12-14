@@ -99,7 +99,7 @@ static void drawSettings() {
 }
 
 static void printInfo() {
-  char rtc[12] = "none";
+  char rtc[16] = "none";  // fits "-128:-128:-128", the widest the int8_t fields can print
   m5::rtc_datetime_t dt;
   if (readRtc(dt)) {
     snprintf(rtc, sizeof(rtc), "%02d:%02d:%02d", dt.time.hours, dt.time.minutes, dt.time.seconds);
