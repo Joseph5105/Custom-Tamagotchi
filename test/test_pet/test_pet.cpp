@@ -1,6 +1,7 @@
 // Native unit tests for the pet model: pio test -e native
-// The examples check the rules in ARCHITECTURE.md section 8. The property tests run
-// thousands of random tick and action sequences (fixed seed) against its 4 invariants.
+// The examples check the rules in ARCHITECTURE.md sections 8 and 10. The property tests run
+// thousands of random tick and action sequences (fixed seed) against section 8's 4 invariants
+// and against section 10's promise that catching up equals live play.
 #include <stdio.h>
 #include <unity.h>
 #include "pet.h"
@@ -213,6 +214,52 @@ static void test_a_sick_pet_will_not_play_but_takes_other_care() {
   TEST_ASSERT_TRUE(petApply(s, Action::Feed));
 }
 
+// ---- Catching up (ARCHITECTURE.md section 10)
+
+static void test_catch_up_counts_whole_minutes_and_keeps_the_seconds_left_over() {
+  PetState s = fresh();
+  petCatchUp(s, START_EPOCH + 59);
+  TEST_ASSERT_TRUE(s == fresh());
+  petCatchUp(s, START_EPOCH + 150);  // 2 minutes and 30 s
+  TEST_ASSERT_EQUAL(2, s.ageMinutes);
+  TEST_ASSERT_EQUAL(START_EPOCH + 120, s.lastTickEpoch);
+  petCatchUp(s, START_EPOCH + 180);  // the 30 s left over and 30 more make the third minute
+  TEST_ASSERT_EQUAL(3, s.ageMinutes);
+}
+
+static void test_a_clock_that_went_backwards_keeps_the_stats_and_counts_from_now() {
+  PetState s = fresh();
+  petTick(s, 90);
+  PetState before = s;
+  const uint32_t now = s.lastTickEpoch - 3600;
+  petCatchUp(s, now);
+  TEST_ASSERT_EQUAL(now, s.lastTickEpoch);
+  s.lastTickEpoch = before.lastTickEpoch;
+  TEST_ASSERT_TRUE_MESSAGE(s == before, "only lastTickEpoch may change");
+  s.lastTickEpoch = now;
+  petCatchUp(s, now + 60);
+  TEST_ASSERT_EQUAL(91, s.ageMinutes);
+}
+
+static void test_a_month_away_ages_the_pet_exactly_7_days() {
+  PetState away = fresh();
+  const uint32_t now = START_EPOCH + 30 * 24 * 3600 + 25;
+  petCatchUp(away, now);
+  PetState week = fresh();
+  petTick(week, 7 * 24 * 60);
+  TEST_ASSERT_EQUAL(7 * 24 * 60, away.ageMinutes);
+  TEST_ASSERT_EQUAL(now - 25, away.lastTickEpoch);  // the 23 days past the cap are skipped
+  away.lastTickEpoch = week.lastTickEpoch;
+  TEST_ASSERT_TRUE_MESSAGE(away == week, "a capped catch-up equals a week of ticks");
+}
+
+static void test_a_week_away_is_not_capped() {
+  PetState away = fresh();
+  petCatchUp(away, START_EPOCH + 7 * 24 * 3600 + 59);
+  TEST_ASSERT_EQUAL(7 * 24 * 60, away.ageMinutes);
+  TEST_ASSERT_EQUAL(START_EPOCH + 7 * 24 * 3600, away.lastTickEpoch);
+}
+
 // ---- Invariants (ARCHITECTURE.md section 8), checked over random sequences
 
 constexpr int RUNS = 300;
@@ -299,6 +346,27 @@ static void test_invariant_2_one_long_tick_equals_two_ticks_that_add_up() {
   }
 }
 
+// Catch-up of N minutes, in one call at boot or in many from the live loop, is N live ticks.
+static void test_catch_up_equals_live_ticks_however_the_calls_split_the_time() {
+  rng = 0x6789ABCu;
+  for (int run = 0; run < RUNS; run++) {
+    PetState s = randomPet();
+    for (int step = 0; step < 10; step++) {
+      const uint32_t minutes = randomMinutes();
+      const uint32_t now = s.lastTickEpoch + minutes * 60 + rnd(60);
+      PetState live = s, boot = s, loop = s;
+      for (uint32_t i = 0; i < minutes; i++) petTick(live, 1);
+      petCatchUp(boot, now);
+      for (uint32_t t = s.lastTickEpoch; t < now; t += 1 + rnd(90)) petCatchUp(loop, t);
+      petCatchUp(loop, now);
+      TEST_ASSERT_TRUE_MESSAGE(boot == live, at(run, step));
+      TEST_ASSERT_TRUE_MESSAGE(loop == live, at(run, step));
+      s = live;
+      petApply(s, randomAction());
+    }
+  }
+}
+
 static void test_invariant_3_a_gone_pet_ignores_ticks_and_actions() {
   rng = 0x3456789u;
   for (int run = 0; run < RUNS; run++) {
@@ -307,6 +375,7 @@ static void test_invariant_3_a_gone_pet_ignores_ticks_and_actions() {
     const PetState gone = s;
     for (int step = 0; step < STEPS; step++) {
       petTick(s, randomMinutes());
+      petCatchUp(s, rnd(UINT32_MAX));
       TEST_ASSERT_FALSE_MESSAGE(petApply(s, randomAction()), at(run, step));
       TEST_ASSERT_TRUE_MESSAGE(s == gone, at(run, step));
     }
@@ -346,6 +415,11 @@ int main() {
   RUN_TEST(test_a_sleeping_pet_refuses_everything_but_wake);
   RUN_TEST(test_medicine_works_only_on_a_sick_pet_and_cures_it);
   RUN_TEST(test_a_sick_pet_will_not_play_but_takes_other_care);
+  RUN_TEST(test_catch_up_counts_whole_minutes_and_keeps_the_seconds_left_over);
+  RUN_TEST(test_a_clock_that_went_backwards_keeps_the_stats_and_counts_from_now);
+  RUN_TEST(test_a_month_away_ages_the_pet_exactly_7_days);
+  RUN_TEST(test_a_week_away_is_not_capped);
+  RUN_TEST(test_catch_up_equals_live_ticks_however_the_calls_split_the_time);
   RUN_TEST(test_invariant_1_stats_stay_in_0_to_100_and_poops_in_0_to_4);
   RUN_TEST(test_invariant_2_one_long_tick_equals_two_ticks_that_add_up);
   RUN_TEST(test_invariant_3_a_gone_pet_ignores_ticks_and_actions);
