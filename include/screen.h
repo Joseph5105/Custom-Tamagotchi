@@ -1,0 +1,19 @@
+#pragma once
+#include <stdint.h>
+
+struct InputEvents;
+
+enum class ScreenId : uint8_t { Pet, Settings };
+
+// A screen never switches by itself. update() returns where to go next, and
+// main.cpp calls exit() on the old screen and enter() on the new one.
+struct Screen {
+  void     (*enter)();
+  ScreenId (*update)(const InputEvents& in, uint32_t nowMs);
+  void     (*exit)();
+};
+
+extern const Screen petScreen;       // src/screens/pet_screen.cpp
+extern const Screen settingsScreen;  // src/screens/settings_screen.cpp
+
+void printState(const char* mode);   // test hook: one [state] line (settings_screen.cpp)

@@ -1,54 +1,13 @@
 #include <M5Unified.h>
 #include "display.h"
-#include "sprites.h"
-#include "settings.h"
 #include "input.h"
+#include "screen.h"
+#include "settings.h"
 
-constexpr int SCALE = 4;                  // each sprite pixel = 4x4 screen pixels
-constexpr int SPR_W = CAT_W * SCALE;      // 128
-constexpr int SPR_H = CAT_H * SCALE;      // 160
+static const Screen* const SCREENS[] = {&petScreen, &settingsScreen};  // in ScreenId order
+static ScreenId current = ScreenId::Pet;
 
-uint16_t bgColor;
-
-// Animation state
-bool bobUp = false;                       // 2-frame idle bob
-uint32_t lastBob = 0;
-uint32_t hopUntil = 0;                    // cat is mid-hop until this time
-uint32_t blinkUntil = 0;                  // eyes closed until this time
-
-void drawCat(int yOffset, bool eyesClosed) {
-  canvas.fillScreen(bgColor);
-  int left = (canvas.width() - SPR_W) / 2;
-  int top = (canvas.height() - SPR_H) / 2 + yOffset;
-
-  for (int y = 0; y < CAT_H; y++) {
-    for (int x = 0; x < CAT_W; x++) {
-      uint8_t idx = CAT_PIXELS[y][x];
-      if (idx == 0) continue;             // transparent
-      // Blink: draw eyes (7) and shine (8) as fur, with an outline line in the middle row
-      if (eyesClosed && (idx == 7 || idx == 8)) {
-        idx = (y == 13) ? 1 : 2;
-      }
-      canvas.fillRect(left + x * SCALE, top + y * SCALE, SCALE, SCALE, CAT_PALETTE[idx]);
-    }
-  }
-  canvas.pushSprite(0, 0);
-}
-
-void redraw() {
-  uint32_t now = millis();
-  int y = bobUp ? 3 : 0;
-  if (now < hopUntil) y = -12;
-  drawCat(y, now < blinkUntil);
-}
-
-enum Mode { MODE_PET, MODE_SETTINGS };
-Mode mode = MODE_PET;
-
-void enterPet() {
-  mode = MODE_PET;
-  redraw();
-}
+static const Screen& screen(ScreenId id) { return *SCREENS[static_cast<uint8_t>(id)]; }
 
 void setup() {
   auto cfg = M5.config();
@@ -60,80 +19,23 @@ void setup() {
   M5.BtnA.setHoldThresh(1000);                  // "hold A" = 1 second
 
   displayBegin();
-  bgColor = M5.Display.color565(30, 35, 60);    // soft night blue
-  redraw();
+  screen(current).enter();
   Serial.println("Booted: kitty!");
-}
-
-void petLoop(const InputEvents& in) {
-  uint32_t now = millis();
-  bool dirty = false;
-
-  // Hold A (1 s): open Settings
-  if (in.aHold) {
-    M5.Speaker.tone(1500, 60);
-    mode = MODE_SETTINGS;
-    settingsEnter();
-    Serial.println("Open settings");
-    return;
-  }
-
-  // Idle bob every half second
-  if (now - lastBob > 500) {
-    lastBob = now;
-    bobUp = !bobUp;
-    dirty = true;
-  }
-
-  // A (front), short press: hop with a happy chirp
-  if (in.aClick) {
-    M5.Speaker.tone(2000, 80);
-    hopUntil = now + 200;
-    dirty = true;
-    Serial.println("BtnA: hop");
-  }
-
-  // B (side): slow blink
-  if (in.bPress) {
-    M5.Speaker.tone(1000, 80);
-    blinkUntil = now + 300;
-    dirty = true;
-    Serial.println("BtnB: blink");
-  }
-
-  // PWR (left side): little squeak
-  if (in.pwrClick) {
-    M5.Speaker.tone(3000, 60);
-    Serial.println("BtnPWR: squeak");
-  }
-
-  // Redraw when a hop or blink ends
-  static bool wasAnimating = false;
-  bool animating = now < hopUntil || now < blinkUntil;
-  if (wasAnimating && !animating) dirty = true;
-  wasAnimating = animating;
-
-  if (dirty) redraw();
 }
 
 void loop() {
   M5.update();
   InputEvents in = readInput();
 
-  if (in.query) printState(mode == MODE_PET ? "pet" : "settings");
+  if (in.query) printState(current == ScreenId::Pet ? "pet" : "settings");
 
-  if (mode == MODE_PET) {
-    petLoop(in);
-  } else {
-    // Hold A or click PWR: save and go back to the kitten
-    if (in.aHold || in.pwrClick) {
-      M5.Speaker.tone(1500, 60);
-      settingsExit();
-      enterPet();
-      Serial.println("Close settings");
-    } else {
-      settingsLoop(in);
-    }
+  // The only place the screen changes
+  ScreenId next = screen(current).update(in, millis());
+  if (next != current) {
+    M5.Speaker.tone(1500, 60);
+    screen(current).exit();
+    current = next;
+    screen(current).enter();
   }
 
   delay(10);
