@@ -1,0 +1,13 @@
+#pragma once
+
+// One loop's worth of button events. Screens read these instead of M5.Btn*,
+// so a test build can inject presses over serial (see TAMA_TEST_HOOK).
+struct InputEvents {
+  bool aClick;    // A, short press
+  bool aHold;     // A, held 1 s
+  bool bPress;    // B
+  bool pwrClick;  // PWR, short press
+  bool query;     // test hook only: print a [state] line
+};
+
+InputEvents readInput();  // call once per loop, after M5.update()

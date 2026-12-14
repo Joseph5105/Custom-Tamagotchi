@@ -1,0 +1,30 @@
+#include <M5Unified.h>
+#include "input.h"
+
+InputEvents readInput() {
+  InputEvents in = {};
+  in.aClick   = M5.BtnA.wasClicked();
+  in.aHold    = M5.BtnA.wasHold();
+  in.bPress   = M5.BtnB.wasPressed();
+  in.pwrClick = M5.BtnPWR.wasClicked();
+
+#ifdef TAMA_TEST_HOOK
+  // Test build only: one serial character = one button event.
+  //   a = A click, A = A hold, b = B press, p = PWR click, ? = print state
+  // One event per loop, so a burst like "bbb" acts as three separate presses.
+  if (Serial.available()) {
+    char c = Serial.read();
+    switch (c) {
+      case 'a': in.aClick = true;   break;
+      case 'A': in.aHold = true;    break;
+      case 'b': in.bPress = true;   break;
+      case 'p': in.pwrClick = true; break;
+      case '?': in.query = true;    break;
+      default: return in;  // ignore newlines and anything else
+    }
+    Serial.printf("[hook] %c\n", c);
+  }
+#endif
+
+  return in;
+}

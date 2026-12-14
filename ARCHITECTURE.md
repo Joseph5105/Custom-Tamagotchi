@@ -1,9 +1,15 @@
-# 🐣 Custom Tamagotchi: How Everything Works
+# 🐣 Custom Tamagotchi: Architecture and Design
 
 > **Viewing in color:** open this file and press **Cmd+Shift+V** (Markdown Preview).
 > VS Code's built-in preview does not draw the diagrams. Install the extension
 > **"Markdown Preview Mermaid Support"** (by Matt Bierner) and they render in full color.
 > GitHub also renders them automatically.
+
+This document has three parts:
+
+- **Part A: How it works today.** The toolchain, the hardware, and the code as of milestone 2b.
+- **Part B: Proposed design.** The structure and decisions that carry the project through milestones 3–8.
+- **Part C: Milestone plan.** What each milestone builds, in which module, and how to prove it works.
 
 **Color key used in every diagram**
 
@@ -18,13 +24,15 @@
 
 ---
 
+# Part A: How It Works Today
+
 ## 1. 🗺️ The Big Picture
 
 ```mermaid
 flowchart LR
     subgraph MAC["💻 YOUR MAC"]
         VS["VS Code<br/>+ PlatformIO"]
-        SRC["src/main.cpp<br/>(your pet code)"]
+        SRC["src/*.cpp<br/>(your pet code)"]
         INI["platformio.ini<br/>(settings)"]
         LIBS["M5Unified + M5GFX<br/>(libraries)"]
         COMP["Compiler<br/>(xtensa-esp32 gcc)"]
@@ -58,7 +66,7 @@ flowchart LR
     class USB wire
 ```
 
-**In one sentence:** you write C++ in `main.cpp`, PlatformIO compiles it into `firmware.bin`, esptool sends it over USB into the Stick's flash memory, and the ESP32 runs it every time it powers on.
+**In one sentence:** you write C++ in `src/`, PlatformIO compiles it into `firmware.bin`, esptool sends it over USB into the Stick's flash memory, and the ESP32 runs it every time it powers on.
 
 ---
 
@@ -75,72 +83,74 @@ sequenceDiagram
 
     You->>VS: Click Upload (or `pio run -t upload`)
     VS->>VS: Read platformio.ini<br/>(board = m5stick-c, libs = M5Unified)
-    VS->>C: Compile main.cpp + libraries
-    C-->>VS: firmware.elf → firmware.bin (~515 KB)
+    VS->>C: Compile src/ + libraries
+    C-->>VS: firmware.elf → firmware.bin (~538 KB)
     VS->>E: Send firmware.bin
     E->>S: Wiggle DTR/RTS lines → reboot into bootloader mode
     E->>S: Write data @ 1,500,000 baud
     E->>S: Verify hash ✅
     E->>S: Hard reset (RTS pin)
     S->>S: Boot → run setup() → loop() forever
-    S-->>You: 📺 "Hello, pet!"
+    S-->>You: 📺 the kitten appears
 ```
+
+There are two build environments:
+
+| Env | Command | What it is |
+|---|---|---|
+| `m5stick-c` | `pio run -t upload` | The normal firmware |
+| `m5stick-c-test` | `pio run -e m5stick-c-test -t upload` | Adds `-DTAMA_TEST_HOOK`. Serial characters act as button presses so an agent or script can drive the pet (see `.claude/skills/verify-tamagotchi/`) |
 
 ---
 
-## 3. 🧠 What the Code Is Doing (`src/main.cpp`)
+## 3. 🧠 What the Code Does Today (milestone 2b)
 
 ```mermaid
 flowchart TD
-    PWR(["🔋 Power on / reset"]) --> BOOT["ESP32 bootloader<br/>loads program from flash"]
-    BOOT --> SETUP
+    PWR(["🔋 Power on / reset"]) --> SETUP
 
     subgraph SETUP["setup() · runs ONCE"]
         direction TB
-        S1["M5.begin(cfg)<br/>detects board, starts screen,<br/>power chip, speaker, buttons"]
-        S2["Serial.begin(115200)<br/>opens the USB debug channel"]
-        S3["Rotate screen sideways<br/>clear black · white text · size 2"]
-        S4["Print 'Hello, pet!'"]
-        S1 --> S2 --> S3 --> S4
+        S1["M5.begin(cfg)"]
+        S2["loadSettings() + applySettings()<br/>brightness, volume from flash"]
+        S3["Create pet canvas,<br/>draw kitten"]
+        S1 --> S2 --> S3
     end
 
     SETUP --> LOOP
 
-    subgraph LOOP["loop() · runs FOREVER (~100× per second)"]
+    subgraph LOOP["loop() · ~100× per second"]
         direction TB
-        L1["M5.update()<br/>read button states"]
-        L2{"Front button A<br/>pressed?"}
-        L3["🔊 2000 Hz beep 100 ms<br/>print 'Beep!'"]
-        L4{"Side button B<br/>pressed?"}
-        L5["🔊 1000 Hz beep 100 ms<br/>print 'Boop!'"]
-        L6{"Text near<br/>bottom?"}
-        L7["Clear screen,<br/>cursor to top"]
-        L8["delay(10 ms)"]
-        L1 --> L2
-        L2 -- yes --> L3 --> L4
-        L2 -- no --> L4
-        L4 -- yes --> L5 --> L6
-        L4 -- no --> L6
-        L6 -- yes --> L7 --> L8
-        L6 -- no --> L8
-        L8 --> L1
+        L1["M5.update()"]
+        L2["readInput()<br/>buttons → InputEvents<br/>(+ serial in test build)"]
+        L3{"mode?"}
+        L4["petLoop(in)<br/>bob · hop · blink · squeak<br/>hold A → Settings"]
+        L5["settingsLoop(in)<br/>B next · A change<br/>hold A / PWR → save + back"]
+        L6["delay(10 ms)"]
+        L1 --> L2 --> L3
+        L3 -- PET --> L4 --> L6
+        L3 -- SETTINGS --> L5 --> L6
+        L6 --> L1
     end
 
     classDef power fill:#991b1b,stroke:#f87171,color:#fff
-    classDef brain fill:#c2410c,stroke:#fdba74,color:#fff
     classDef code fill:#166534,stroke:#4ade80,color:#fff
     classDef input fill:#a16207,stroke:#fde047,color:#fff
-    classDef out fill:#6b21a8,stroke:#c084fc,color:#fff
     class PWR power
-    class BOOT brain
-    class S1,S2,S3,S4,L8 code
-    class L1,L2,L4,L6 input
-    class L3,L5,L7 out
+    class S1,S2,S3,L4,L5,L6 code
+    class L1,L2,L3 input
 ```
 
+| File | Owns |
+|---|---|
+| `src/main.cpp` | `setup()`, `loop()`, the `Mode` switch, the pet screen and its animation timers |
+| `src/settings.cpp` | The Settings screen, the brightness/volume values, and their save in NVS namespace `tama` |
+| `src/input.cpp` | `readInput()`: turns M5 button state (and test-build serial chars) into one `InputEvents` per loop |
+| `include/sprites.h` | The 32×40 kitten, drawn ×4 |
+
 > 💡 **Key idea:** every microcontroller program has this shape. `setup()` prepares
-> everything once, then `loop()` repeats forever. Your Tamagotchi will be the same:
-> the loop checks buttons, updates hunger and happiness timers, and redraws the pet.
+> everything once, then `loop()` repeats forever. The design below keeps that shape.
+> It only changes what the loop calls.
 
 ---
 
@@ -209,20 +219,20 @@ flowchart TB
 |---|---|---|---|
 | 🟧 | **CPU** | ESP32-PICO-D4, rev v1.1, dual core, 240 MHz ✅ | Plenty fast for animation, menus, and Wi-Fi |
 | 🟧 | **Flash** | 4 MB ✅ (your app partition: 1.25 MB) | Program, sprites, sound clips, save data |
-| 🟧 | **RAM** | 520 KB (327 KB usable, 29 KB used now) ✅ | Room for game state and frame buffers |
+| 🟧 | **RAM** | 520 KB (327 KB usable, 29 KB static use now) ✅ | Room for game state and one full-screen buffer (~65 KB) |
 | 🟧 | **Crystal** | 40 MHz ✅ | Internal timing |
-| 🟧 | **Wireless** | Wi-Fi 2.4 GHz + Bluetooth ✅ | Future companion web app |
-| 🟪 | **Screen** | 1.14″ TFT, 135×240, ST7789V2 | Draw 32×32 sprites scaled ×3 for a retro look |
+| 🟧 | **Wireless** | Wi-Fi 2.4 GHz + Bluetooth ✅ | Companion web app (milestone 8) |
+| 🟪 | **Screen** | 1.14″ TFT, 135×240, ST7789V2 ✅ | Portrait, kitten drawn ×4 |
 | 🟪 | **Buzzer** | Passive piezo | Beeps, jingles, rough sound clips |
 | 🟪 | **IR LED** | Transmitter | Fun extra: "talk" to TVs or other pets |
-| 🟨 | **Buttons** | A (front), B (side), Power | Select / confirm / cancel |
-| 🟨 | **Clock** | BM8563 RTC | Pet ages and gets hungry while asleep |
+| 🟨 | **Buttons** | A (front), B (side), Power ✅ | Select / confirm / cancel |
+| 🟨 | **Clock** | BM8563 RTC ⚠️ | Pet ages and gets hungry while asleep. **Reads fail on this Stick, see § 13** |
 | 🟨 | **Mic** | SPM1423 PDM | Could record sounds or react to noise |
 | 🟥 | **Power** | AXP192 PMIC + 120 mAh LiPo | Charge with USB-C, use deep sleep to save battery |
 | ⬛ | **Not on SE** | No motion sensor (IMU) | No "shake to play" |
 
-✅ = read directly from **your** device with `esptool flash_id` or from the build output.
-Everything else comes from M5Stack's M5StickC Plus documentation. Pin numbers are the standard Plus pinout.
+✅ = read directly from **your** device or from the build output. ⚠️ = documented but not confirmed on your device.
+Everything else comes from M5Stack's M5StickC Plus documentation.
 
 ---
 
@@ -230,10 +240,10 @@ Everything else comes from M5Stack's M5StickC Plus documentation. Pin numbers ar
 
 ```mermaid
 flowchart LR
-    A["🟧 Bootloader<br/>+ partition table"] --> D["🟨 NVS · 20 KB<br/>Preferences storage<br/>(pet save data)"]
-    D --> B["🟩 YOUR APP<br/>1.25 MB slot<br/>(515 KB used = 39%)"]
+    A["🟧 Bootloader<br/>+ partition table"] --> D["🟨 NVS · 20 KB<br/>settings + pet save"]
+    D --> B["🟩 YOUR APP<br/>1.25 MB slot<br/>(538 KB used = 41%)"]
     B --> C["🟦 2nd app slot<br/>1.25 MB<br/>(for over-the-air updates)"]
-    C --> E["🟪 SPIFFS / LittleFS<br/>~1.4 MB files<br/>(sprites, sound clips)"]
+    C --> E["🟪 SPIFFS / LittleFS<br/>~1.4 MB files<br/>(web app, sound clips)"]
 
     classDef a fill:#c2410c,stroke:#fdba74,color:#fff
     classDef b fill:#166534,stroke:#4ade80,color:#fff
@@ -249,64 +259,401 @@ flowchart LR
 
 ---
 
-## 6. 📁 Project Files: Who Does What
+# Part B: Proposed Design (milestones 3–8)
+
+## 6. 🎯 Goals and Constraints
+
+The design has to support everything left on the roadmap: a menu, stats that decay, saving, catching up after time away, deep sleep, evolution, sound, and a Wi-Fi app. These constraints shape it:
+
+| Constraint | Consequence |
+|---|---|
+| One thread, a loop that must never block | Every module exposes `update()` and does a little work per call. No `delay()` beyond the loop's 10 ms |
+| ~320 KB RAM, and Wi-Fi takes 50–80 KB when on | One shared screen buffer, no per-screen allocations |
+| Deep sleep wipes RAM and runs `setup()` again | Anything that must survive sleep lives in flash (NVS) or in time from the clock |
+| Flash wears out with writes | Save on events and every few minutes, never every loop |
+| Buttons can't be pressed by a script | Every rule that matters is testable off the device or through the test hook |
+
+## 7. 🧩 Module Map
+
+The rule: **each piece of state has exactly one owner, and only that module changes it.** The pet rules are plain C++ with no M5 include, so they compile and run on your Mac.
+
+```mermaid
+flowchart TB
+    subgraph APP["🟩 main.cpp · the conductor"]
+        MAIN["setup() · loop()<br/>owns: current screen"]
+    end
+
+    subgraph SCREENS["🟩 Screens · src/screens/"]
+        SPET["pet_screen<br/>kitten + action bar"]
+        SSTATS["stats_screen"]
+        SSET["settings_screen"]
+    end
+
+    subgraph CORE["🟩 Pure logic · no M5 includes · unit-tested on the Mac"]
+        PET["pet<br/>owns: PetState<br/>petTick() · petApply()"]
+        EVO["evolution table<br/>(data, in pet)"]
+    end
+
+    subgraph SERVICES["🟦 Device services"]
+        INPUT["input<br/>buttons → InputEvents"]
+        CLOCK["clock<br/>owns: 'what time is it'"]
+        STORE["storage<br/>owns: NVS reads/writes"]
+        DISP["display<br/>owns: the one screen canvas"]
+        SOUND["sound<br/>owns: the melody player"]
+        POWER["power<br/>owns: idle timers, dim, deep sleep"]
+        NET["net (M8)<br/>owns: Wi-Fi + web server"]
+    end
+
+    MAIN --> INPUT
+    MAIN --> SCREENS
+    MAIN --> POWER
+    MAIN --> NET
+    SCREENS --> PET
+    SCREENS --> DISP
+    SCREENS --> SOUND
+    MAIN --> CLOCK
+    MAIN --> STORE
+    PET --> EVO
+    NET -. "queues actions,<br/>reads a snapshot" .-> PET
+
+    classDef code fill:#166534,stroke:#4ade80,color:#fff
+    classDef svc fill:#1e3a8a,stroke:#60a5fa,color:#fff
+    class MAIN,SPET,SSTATS,SSET,PET,EVO code
+    class INPUT,CLOCK,STORE,DISP,SOUND,POWER,NET svc
+```
+
+| Module | Files | Owns | Never does |
+|---|---|---|---|
+| `pet` | `include/pet.h`, `src/pet.cpp` | `PetState`, the decay and action rules, evolution | Touch M5, the screen, flash, or time sources |
+| `clock` | `src/clock.cpp` | Current Unix time, from the RTC or a fallback | Know about the pet |
+| `storage` | `src/storage.cpp` | Serializing `PetState` and `Settings` to NVS | Decide *when* to save (`main` decides) |
+| `input` | `src/input.cpp` ✅ exists | One `InputEvents` per loop | Know which screen is showing |
+| `display` | `src/display.cpp` | The single full-screen `M5Canvas` | Hold game state |
+| `screens/*` | `src/screens/*.cpp` | Their own cursor and animation timers | Change the screen directly. They *return* the next screen |
+| `sound` | `src/sound.cpp` | A non-blocking melody player | Block the loop |
+| `power` | `src/power.cpp` | Idle timers, brightness dimming, entering deep sleep | Save the pet (it asks `main` to) |
+| `net` | `src/net.cpp` (M8) | Wi-Fi and the web server | Change `PetState` directly |
+
+## 8. 🐾 The Pet Model (the heart of the design)
+
+```cpp
+// include/pet.h — pure C++, no M5Unified
+enum class Stage  : uint8_t { Egg, Baby, Child, Teen, Adult, Elder, Gone };
+enum class Action : uint8_t { Feed, Snack, Play, Clean, Sleep, Wake, Medicine };
+
+struct PetState {
+  uint8_t  version;        // save-format version, for migrations
+  Stage    stage;
+  uint8_t  fullness;       // 0..100, all stats: 100 = good
+  uint8_t  happiness;
+  uint8_t  hygiene;
+  uint8_t  energy;
+  uint8_t  poops;          // 0..4
+  bool     asleep;
+  bool     sick;
+  uint16_t careMistakes;   // drives which adult it becomes
+  uint32_t ageMinutes;
+  uint32_t lastTickEpoch;  // when petTick last ran (Unix seconds)
+};
+
+PetState petNew(uint32_t nowEpoch);
+void     petTick(PetState&, uint32_t minutes);  // time passes
+bool     petApply(PetState&, Action);           // a player acts; false = not allowed now
+```
+
+**Decision: one function moves time forward, whether you're playing or away.**
+
+`petTick(s, n)` is defined as *n* repeats of a one-minute step. That one function is used:
+
+- live, once per real minute, from `main`'s loop
+- at boot, for the minutes since `lastTickEpoch` (after deep sleep, a power-off, or a flash)
+- in the test build, by a "time warp" serial command
+- in unit tests on the Mac
+
+There is only one way for time to affect the pet, so the decay you test is the decay you ship. Even 3 days of catch-up is only 4,320 small steps, a few milliseconds of CPU.
+
+**What the one-minute step does:**
+
+```mermaid
+flowchart LR
+    T(["+1 minute"]) --> A{"asleep?"}
+    A -- yes --> AS["energy +2<br/>fullness −0.5<br/>wake when energy = 100"]
+    A -- no --> AW["fullness −1 / 4 min<br/>happiness −1 / 5 min<br/>energy −1 / 6 min<br/>poop every ~3 h"]
+    AS --> C
+    AW --> C{"any stat 0<br/>or poops ≥ 3?"}
+    C -- "yes, for 15 min" --> M["careMistakes +1<br/>maybe sick"]
+    C -- no --> G
+    M --> G["age +1 → evolution check"]
+
+    classDef code fill:#166534,stroke:#4ade80,color:#fff
+    classDef input fill:#a16207,stroke:#fde047,color:#fff
+    class T input
+    class AS,AW,M,G,A,C code
+```
+
+The rates above are a starting point to tune, not part of the design. To keep fractional rates like "−1 per 4 minutes" exact, the step keeps per-stat accumulators: integer math with no floating-point drift.
+
+**Life cycle:**
+
+```mermaid
+stateDiagram-v2
+    [*] --> Egg
+    Egg --> Baby: 5 min
+    Baby --> Child: 1 day
+    Child --> Teen: 3 days
+    Teen --> Adult: 6 days
+    Adult --> Elder: 14 days
+    Elder --> Gone: old age
+    Baby --> Gone: neglect
+    Child --> Gone: neglect
+    Teen --> Gone: neglect
+    Adult --> Gone: neglect
+    Gone --> Egg: player starts over
+    note right of Adult
+        which adult sprite depends
+        on careMistakes (good / ok / bad)
+    end note
+```
+
+Evolution is **a table, not `if` statements**: `{fromStage, minAgeMinutes, maxCareMistakes, toStage, spriteId}`. Adding a form means adding a row.
+
+**Invariants.** These must always hold. Unit tests check them, and a formal verification skill can prove them later:
+
+1. Every stat stays in 0..100 and `poops` stays in 0..4, whatever sequence of ticks and actions happens.
+2. `petTick(s, a + b)` gives the same result as `petTick(s, a)` followed by `petTick(s, b)`. Catch-up equals live play.
+3. A `Gone` pet changes only through "start over". Ticks and actions do nothing.
+4. `petApply` never changes `ageMinutes` or `lastTickEpoch`.
+
+## 9. 🖥️ Screens and Navigation
+
+```cpp
+// include/screen.h
+enum class ScreenId : uint8_t { Pet, Stats, Settings };
+
+struct Screen {
+  void     (*enter)();
+  ScreenId (*update)(const InputEvents&, uint32_t nowMs);  // returns the next screen
+  void     (*exit)();
+};
+```
+
+**Decision: a screen *returns* where to go next. It never switches by itself.** `main` holds `ScreenId current` and a table of `Screen`s. When `update()` returns a different id, `main` calls `exit()` on the old screen and `enter()` on the new one. Every screen change then goes through one code path. That's where saving on exit (as Settings does today) and the change sound belong.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Pet
+    Pet --> Stats: action bar → Stats, A
+    Pet --> Settings: hold A (kept from today)
+    Stats --> Pet: A / PWR
+    Settings --> Pet: hold A / PWR (saves)
+
+    state Pet {
+        direction LR
+        [*] --> Idle
+        Idle --> Bar: B
+        Bar --> Bar: B = next icon
+        Bar --> Acting: A = do action
+        Acting --> Idle: animation done
+        Bar --> Idle: PWR or 5 s idle
+    }
+```
+
+**The menu (milestone 3) is an action bar on the pet screen, not a separate screen.** Icons along the bottom: 🍙 Feed · 🎾 Play · 🧽 Clean · 💤 Sleep · 📊 Stats. You see the pet react right where you are.
+
+| Pet screen | Button | Does |
+|---|---|---|
+| Bar hidden | **A** | Kitten hops (kept) |
+| Bar hidden | **B** | Show the bar |
+| Bar shown | **B** | Next icon |
+| Bar shown | **A** | Do the selected action |
+| Bar shown | **PWR** | Hide the bar |
+| Any | **Hold A** | Settings (kept) |
+
+Blinking moves from button B to a random idle animation. *This is a controls change: confirm it before M3.*
+
+**Decision: one shared screen canvas, owned by `display`.** Today the pet screen keeps a 128×240 canvas (~61 KB), and Settings allocates another full-screen canvas (~65 KB) each time it opens. With one shared canvas, peak RAM stays flat and the heap doesn't fragment. That matters once Wi-Fi needs its 50–80 KB.
+
+## 10. ⏰ Time, Saving, and Catch-Up
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant M as 🟩 main (setup)
+    participant ST as 🟦 storage
+    participant CL as 🟦 clock
+    participant P as 🟩 pet
+
+    M->>ST: loadPet()
+    alt no save, or unknown version
+        ST-->>M: none
+        M->>P: petNew(now)
+    else save found
+        ST-->>M: PetState
+        M->>CL: nowEpoch()
+        CL-->>M: now (from RTC)
+        M->>P: petTick(state, (now − lastTickEpoch) / 60)
+        Note over P: same 1-minute step as live play
+    end
+    M->>ST: savePet(state)
+```
+
+**Clock.** `clockNow()` returns Unix seconds. If the RTC has a valid time, it uses the RTC. If not, it uses `millis()` added to the last saved time, which keeps play working but can't count time while the Stick is off. Milestone 8 can set the RTC from the internet (NTP) the first time Wi-Fi connects. Until then, a "Set clock" item in Settings sets it.
+
+**Guards on catch-up.** If time appears to go backwards (RTC reset), skip catch-up and keep the state. If more than 7 days pass, cap it so a long trip doesn't mean a dead pet. *The cap is a game-design choice. Revisit it.*
+
+**Save format.** One NVS blob, `tama/pet`, written with `putBytes`: `{magic, version, PetState, crc16}`. Settings stay as their own keys (`bright`, `volume`), as today.
+
+- **Why a blob:** the whole pet is written in one call, so a half-saved pet can't happen, and `version` gives an obvious place to migrate old saves.
+- **Why not one key per stat:** many separate writes, and a crash between two of them leaves the stats out of sync.
+
+**When to save.** `main` saves when:
+
+- the pet's state changes after an action
+- every 5 minutes of play
+- the screen changes
+- just before deep sleep
+
+That's a few hundred writes a day, well within what NVS handles. NVS spreads writes across the flash to limit wear.
+
+## 11. 🔋 Power (milestone 6)
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Awake
+    Awake --> Dim: 30 s no input
+    Dim --> Awake: any button
+    Dim --> ScreenOff: 60 s
+    ScreenOff --> Awake: any button
+    ScreenOff --> DeepSleep: 5 min, not charging
+    DeepSleep --> Boot: button A (GPIO 37)<br/>or timer (hourly)
+    Boot --> Awake: setup() → load → catch-up
+```
+
+**Decision: deep sleep needs no separate wake path.** Waking runs `setup()` again, which already loads the save and catches up (§ 10). Sleep is "save, then sleep". The hourly timer wake lets the pet beep when it needs care, then sleep again without turning the screen on. `power` decides *when* to sleep, and `main` does the saving, so `power` never touches pet state.
+
+## 12. 🔊 Sound and 📡 Wi-Fi (milestones 7–8)
+
+**Sound.** `soundPlay(const Note* melody)` starts a melody. `soundUpdate()` runs each loop and starts the next note when the current one ends. A melody is a `const` array of `{freqHz, ms}` stored in flash. Every effect goes through `sound`, so the volume setting is applied in one place.
+
+**Wi-Fi companion app.** Off by default. Turned on from Settings because it drains the battery.
+
+```mermaid
+flowchart LR
+    PHONE["📱 Phone / laptop browser"] -- "Wi-Fi (Stick as access point<br/>'Tamagotchi-XXXX')" --> WS
+    subgraph STICK["🟧 Stick"]
+        WS["net: WebServer<br/>handleClient() each loop"]
+        Q["action queue"]
+        PET["pet"]
+        FS["LittleFS:<br/>index.html, app.js"]
+        WS -- "GET /" --> FS
+        WS -- "GET /api/pet → JSON snapshot" --> PET
+        WS -- "POST /api/action" --> Q
+        Q -- "main applies, next loop" --> PET
+    end
+
+    classDef code fill:#166534,stroke:#4ade80,color:#fff
+    classDef svc fill:#1e3a8a,stroke:#60a5fa,color:#fff
+    classDef out fill:#6b21a8,stroke:#c084fc,color:#fff
+    class PET,Q code
+    class WS,FS svc
+    class PHONE out
+```
+
+**Decision: use the built-in synchronous `WebServer`, called from the loop, not an async server.** Requests are handled on the same thread as everything else, so `PetState` has one writer and needs no locks. Web actions go through the same `petApply` as button presses.
+
+## 13. ⚠️ Open Risks and Questions
+
+| # | Risk / question | How to settle it |
+|---|---|---|
+| 1 | **The RTC doesn't answer on this Stick.** Measured 2026-12-13: M5Unified loads an RTC driver (`M5.Rtc.isEnabled()` is true), but every `getDateTime()` read fails, so the Settings screen shows "no RTC" and serial shows `rtc=none`. One suspect: `board = m5stick-c` defines the original StickC, not the Plus, so M5Unified may have picked the wrong board setup. | Before M5: print `M5.getBoard()` in the test build's `[state]` line, then try `board = m5stick-c-plus` (a guess, check it exists) and see whether reads succeed. If the RTC really is missing, use the fallback clock (§ 10) plus Set clock / NTP. Then catch-up can't count time while the Stick is powered off. |
+| 2 | Is the PMIC really an AXP192 on the SE? That changes how deep sleep and power-off work. | Read `M5.getBoard()` and `M5.Power.getType()` the same way, before M6. |
+| 3 | Controls change in M3 (B shows the action bar, and blink moves to idle). | Your call, before M3. |
+| 4 | Catch-up cap (7 days) and the decay rates | Game design. Tune them by playing. The time-warp command makes this fast. |
+
+---
+
+# Part C: Milestone Plan
+
+Each milestone ends in a state you can check. "Native" tests run on the Mac with `pio test -e native` (a new env added in M4). "Device" means the `verify-tamagotchi` skill drives the real Stick.
+
+| # | Builds | New / changed modules | Done when |
+|---|---|---|---|
+| **3a** | Screen interface + shared canvas. **No behavior change** | `screen.h`, `display`, `screens/pet_screen`, `screens/settings_screen`. `main` shrinks to the table | Device: all existing pet-actions and settings recipes still pass, unchanged |
+| **3b** | Action bar: Feed / Play / Clean / Sleep / Stats | `pet_screen`, `pet.h` (Action enum only, actions not working yet) | Device: B shows the bar and steps through the icons, A on each logs the action |
+| **4** | Stats + decay, the Stats screen | `pet` (full), `screens/stats_screen`, `[env:native]` + `test/test_pet/` | Native: the 4 invariants (§ 8) pass. Device: time warp `t` (+60 min) lowers `fullness` by 15 in `[state]`, and Feed raises it |
+| **5** | Save + RTC catch-up | `storage`, `clock`, Set clock in Settings | Device: change stats, `--reset`, and `[state]` shows the same stats minus exactly the elapsed decay. Risk #1 resolved first |
+| **6** | Dim, screen off, deep sleep, timer wake | `power` | Device: after the idle timeouts, serial shows `sleep`, then on button A `Booted` + catch-up. Battery % measured over a night |
+| **7** | Evolution, jingles | evolution table in `pet`, `sound`, new sprites | Native: a scripted 6-day tick sequence reaches Adult and the right form for a given mistake count. Device: the jingle plays without stalling the loop (bob stays at 500 ms) |
+| **8** | Wi-Fi companion app | `net`, LittleFS `data/` | Device: `curl http://192.168.4.1/api/pet` returns the same stats as `[state]`. POST Feed changes both. Free heap stays > 60 KB with Wi-Fi on |
+
+**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and a new `t` command calls `petTick(state, 60)`. Testing a day of decay then takes seconds, and it runs the same code path as real time.
+
+---
+
+## 14. 📁 Project Files: Current and Planned
 
 ```mermaid
 flowchart TD
     ROOT["📁 Custom-Tamagotchi/"]
-    ROOT --> INI["⚙️ platformio.ini<br/>board, libraries, upload speed"]
+    ROOT --> INI["⚙️ platformio.ini<br/>envs: m5stick-c, m5stick-c-test, native (M4)"]
     ROOT --> SRC["📁 src/"]
-    SRC --> MAIN["🟩 main.cpp<br/>YOUR PET CODE"]
-    ROOT --> INC["📁 include/<br/>future: sprites.h, pet.h"]
-    ROOT --> LIB["📁 lib/<br/>future: your own modules"]
-    ROOT --> PIO["📁 .pio/ (auto · don't edit)"]
-    PIO --> BUILD["build/m5stick-c/firmware.bin"]
-    PIO --> DEPS["libdeps/ M5Unified, M5GFX"]
-    ROOT --> DOC["📄 ARCHITECTURE.md<br/>(this file)"]
+    SRC --> MAIN["main.cpp ✅<br/>conductor: screen table, save timing"]
+    SRC --> INP["input.cpp ✅"]
+    SRC --> SET["settings.cpp ✅ → screens/settings_screen.cpp"]
+    SRC --> PETC["pet.cpp · clock.cpp · storage.cpp<br/>display.cpp · sound.cpp · power.cpp · net.cpp"]
+    SRC --> SCR["📁 screens/<br/>pet_screen · stats_screen · settings_screen"]
+    ROOT --> INC["📁 include/<br/>sprites.h ✅ · settings.h ✅ · input.h ✅<br/>pet.h · screen.h · …"]
+    ROOT --> TEST["📁 test/test_pet/<br/>native unit tests (M4)"]
+    ROOT --> DATA["📁 data/<br/>web app files for LittleFS (M8)"]
+    ROOT --> DOC["📄 ARCHITECTURE.md · README.md"]
 
-    classDef code fill:#166534,stroke:#4ade80,color:#fff
+    classDef done fill:#166534,stroke:#4ade80,color:#fff
     classDef cfg fill:#1e3a8a,stroke:#60a5fa,color:#fff
-    classDef auto fill:#374151,stroke:#9ca3af,color:#fff
     classDef future fill:#6b21a8,stroke:#c084fc,color:#fff
-    class MAIN code
-    class INI,ROOT,SRC,DOC cfg
-    class PIO,BUILD,DEPS auto
-    class INC,LIB future
+    class MAIN,INP,SET done
+    class INI,ROOT,SRC,INC,DOC cfg
+    class PETC,SCR,TEST,DATA future
 ```
+
+✅ = exists today. Purple = planned.
 
 ---
 
-## 7. 🚀 Where This Is Going
+## 15. 🚀 Where This Is Going
 
 ```mermaid
 flowchart LR
-    M0["✅ 0. Hello, pet!<br/>buttons + beeps"]
-    M1["1. Sprite<br/>on screen"]
-    M2["2. Idle<br/>animation"]
-    M3["3. Menu<br/>Feed/Play/Clean/Sleep"]
-    M4["4. Stats +<br/>timers"]
+    M0["✅ 0. Hello, pet!"]
+    M1["✅ 1. Sprite"]
+    M2["✅ 2. Idle animation<br/>+ 2b Settings"]
+    M3["3. Screens +<br/>action bar"]
+    M4["4. Pet model +<br/>stats + native tests"]
     M5["5. Save +<br/>RTC catch-up"]
-    M6["6. Deep sleep<br/>battery life"]
-    M7["7. Evolution<br/>+ sounds"]
-    M8["8. 📡 Wi-Fi<br/>companion app"]
+    M6["6. Deep sleep"]
+    M7["7. Evolution<br/>+ sound"]
+    M8["8. 📡 Wi-Fi app"]
     M0 --> M1 --> M2 --> M3 --> M4 --> M5 --> M6 --> M7 --> M8
 
     classDef done fill:#166534,stroke:#4ade80,color:#fff
     classDef next fill:#c2410c,stroke:#fdba74,color:#fff
     classDef later fill:#1e3a8a,stroke:#60a5fa,color:#fff
-    class M0 done
-    class M1 next
-    class M2,M3,M4,M5,M6,M7,M8 later
+    class M0,M1,M2 done
+    class M3 next
+    class M4,M5,M6,M7,M8 later
 ```
 
 ---
 
-## 8. 🧰 Command Cheat Sheet
+## 16. 🧰 Command Cheat Sheet
 
 | Do this | Command (in VS Code terminal) |
 |---|---|
 | 🔨 Build only | `~/.platformio/penv/bin/pio run` |
 | ⬆️ Build + upload | `~/.platformio/penv/bin/pio run -t upload` |
+| 🧪 Upload the test build | `~/.platformio/penv/bin/pio run -e m5stick-c-test -t upload` |
+| 🧪 Run native unit tests (M4+) | `~/.platformio/penv/bin/pio test -e native` |
 | 👀 Watch Serial output | `~/.platformio/penv/bin/pio device monitor` (Ctrl+C to quit) |
 | 🔍 Read chip info | `~/.platformio/penv/bin/pio pkg exec -p tool-esptoolpy -- esptool.py flash_id` |
 | 🧹 Clean build | `~/.platformio/penv/bin/pio run -t clean` |
