@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Run every recipe in features/ against the Stick and restore the user's settings.
+"""Run every recipe in features/ against the Stick, then put back the user's settings and pet.
 
 Usage (outside the sandbox, test build flashed):
   ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/regress.py [--port P]
 
-Writes one transcript to .claude/verify-evidence/regress-<timestamp>.log.
-Exit 0 = every recipe passed and settings are back to where they started.
+Writes one transcript to .claude/verify-evidence/regress-<timestamp>.log, starting with the git
+commit it ran against, and a copy of the Stick's NVS partition next to it (-nvs.bin).
+Exit 0 = every recipe passed and the settings and the pet are back to where they started.
 
-The pet is not saved until milestone 5, so every reset starts a new one and there is no pet
-to restore. Recipes that check exact pet stats finish well inside a minute of their reset,
-before the first real-time tick. They check `age` too, so a stray tick fails loudly.
+The pet is saved from milestone 5 on. Before any recipe runs, esptool copies the NVS partition
+(settings and pet save) to the -nvs.bin file. Every recipe starts a new pet with the test hook's
+`n`, and at the end esptool writes the copy back, so the user's pet returns and catches up on
+the minutes the run took. Recipes that check exact pet stats finish well inside a minute of
+their `n`, before the first real-time tick. They check `age` too, so a stray tick fails loudly.
 """
-import argparse, os, re, sys, time
+import argparse, os, re, shutil, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from drive import Session, find_port  # noqa: E402
@@ -19,18 +22,49 @@ from drive import Session, find_port  # noqa: E402
 BRIGHT = [20, 40, 60, 80, 100]
 VOLUME = ["Off", "Low", "Med", "High"]
 ICONS = ["Feed", "Play", "Clean", "Sleep", "Stats"]  # action bar, left to right, healthy pet
-PET_NUMBERS = ("full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age", "mistakes")
+PET_NUMBERS = ("full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age", "mistakes",
+               "epoch", "last", "board")
+PET_FIELDS = ("stage", "full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age",
+              "mistakes", "last")
 STATE = re.compile(r"\[state\] (.*)")
+ESPTOOL = os.path.expanduser("~/.platformio/packages/tool-esptool/esptool")
+NVS = ("0x9000", "0x5000")  # the nvs partition in the default 4 MB table (partitions.bin)
+HOLD_S = 130                # save-catchup keeps the Stick in reset this long: over 2 minutes
 
 
 class Fail(Exception):
     pass
 
 
-def boot(s):
-    s.reset()
-    need(s, "Booted: kitty!", 8)
-    s.wait(0.5)
+def boot(s, new_pet=True, hold=0.1):
+    """Reset the Stick and return the lines it printed up to `Booted: kitty!`. With new_pet, the
+    test hook's `n` then starts a new pet, so the recipe doesn't depend on the saved one."""
+    s.pending.clear()
+    s.reset(hold)
+    lines = booted(s, 8)
+    if lines is None:
+        raise Fail("never saw 'Booted: kitty!'")
+    if new_pet:
+        press(s, "n", "Pet: new", "Saved: change")
+    return lines
+
+
+def booted(s, timeout):
+    """The lines up to `Booted: kitty!`, or None if it doesn't come within `timeout`."""
+    lines = []
+    for line in s.read_lines(time.time() + timeout):
+        lines.append(line)
+        if "Booted: kitty!" in line:
+            s.pending.clear()
+            s.wait(0.5)
+            return lines
+    return None
+
+
+def first_boot(s):
+    """The Stick's first boot after esptool left it in the bootloader. Opening the port resets
+    it on some Macs, so wait for that boot before resetting it ourselves."""
+    return booted(s, 3) or boot(s, new_pet=False)
 
 
 def need(s, text, timeout=3):
@@ -64,7 +98,7 @@ def step(values, current, n=1):
 
 
 def press(s, c, *want, never=()):
-    """Send one button char and check the lines the firmware prints in the next 0.6 s."""
+    """Send one button char, check the lines the firmware prints in the next 0.6 s, return them."""
     s.pending.clear()
     s.send(c)
     s.wait(0.2)
@@ -76,6 +110,7 @@ def press(s, c, *want, never=()):
     for text in never:
         if any(text in line for line in lines):
             raise Fail(f"{c!r} printed {text!r}")
+    return lines
 
 
 def bar_is(s, want):
@@ -90,6 +125,12 @@ def is_state(s, **want):
     got = {k: st.get(k) for k in want}
     if got != want:
         raise Fail(f"want {want}, got {got}")
+    return st
+
+
+def check(ok, why):
+    if not ok:
+        raise Fail(why)
 
 
 def tick_hours(s, n):
@@ -225,6 +266,89 @@ def stats_screen(s):
     is_state(s, mode="pet")
 
 
+def save_catchup(s):
+    """Part C row 5: change the stats, hold the Stick in reset (the CPU is off, the RTC runs on),
+    and the pet comes back with the same stats changed by exactly the minutes that passed."""
+    boot(s)
+    bar_to(s, "Play")
+    act(s, "Play")          # full 75, happy 100, hyg 95, energy 90
+    bar_to(s, "Clean", "Sleep")
+    act(s, "Sleep")         # asleep, energy rises 2 a minute
+    before = is_state(s, full=75, happy=100, hyg=95, energy=90, asleep=1, age=0)
+    lines = boot(s, new_pet=False, hold=HOLD_S)
+    after = state(s)
+    lived = after["age"] - before["age"]
+    s.note("--", f"lived {lived} min while held in reset, clock={after['clock']}")
+    if after["clock"] == "millis":
+        # Without an RTC time the clock restarts from the save: no time passed while it was off
+        check(any("caught up 0 min" in line for line in lines), f"boot printed {lines}")
+        same = {k: after[k] for k in PET_FIELDS} == {k: before[k] for k in PET_FIELDS}
+        check(same, f"before {before}, after {after}")
+        return
+    # With the RTC: each minute lived moved the last tick 60 s, and the pet is caught up to now
+    check(after["last"] - before["last"] == 60 * lived, f"lived {lived} min: {before} -> {after}")
+    check(after["last"] <= after["epoch"] < after["last"] + 60, f"not caught up to now: {after}")
+    check(2 <= lived <= 4, f"{HOLD_S} s off should be 2 to 4 minutes, the pet lived {lived}")
+    # Asleep from minute 0: energy +2 a minute, fullness -1 per 8, happiness and hygiene hold
+    is_state(s, full=75, happy=100, hyg=95, energy=90 + 2 * lived, poops=0, asleep=1,
+             sick=0, age=lived)
+
+
+def save_triggers(s):
+    """When the pet is written to flash, and that an unchanged pet is never written."""
+    boot(s)
+    bar_to(s)
+    press(s, "a", "Action: Feed", "Saved: change")  # 80 -> 100
+    bar_to(s)
+    press(s, "a", "Action: Feed", never=["Saved"])  # already 100: nothing changed
+    press(s, "t", "[hook] t", never=["Saved"])      # time passing waits for a screen change
+    bar_to(s, "Play", "Clean", "Sleep", "Stats")
+    press(s, "a", "Open stats", "Saved: screen")
+    press(s, "a", "Close stats", never=["Saved"])
+    before = is_state(s, full=85, age=60)
+    lines = boot(s, new_pet=False)
+    check(any("caught up 0 min" in line for line in lines), f"boot printed {lines}")
+    check(not any("Saved" in line for line in lines), f"an unchanged pet was written: {lines}")
+    after = state(s)
+    check({k: after[k] for k in PET_FIELDS} == {k: before[k] for k in PET_FIELDS},
+          f"before {before}, after {after}")
+
+
+def set_clock(s):
+    """Set clock moves the time, not the pet: the pet's last tick moves with the clock."""
+    boot(s)
+    before = state(s)
+    t0 = time.time()
+    press(s, "A", "Open settings")
+    press(s, "b")
+    press(s, "b")
+    is_state(s, mode="settings", sel="time")
+    edit = next(line for line in press(s, "a", "Clock: edit ") if "Clock: edit " in line)
+    hour = int(edit.split()[-1].split(":")[0])
+    delta = ((hour + 1) % 24 - hour) * 3600  # the hour field wraps 23 -> 0 without changing the day
+    for name in ("minute", "year", "month", "day", "hour"):
+        press(s, "b", f"Clock: field {name}")
+    press(s, "a", "Clock: ")
+    press(s, "p", f"Clock: set {delta:+d} s", "Saved: change")
+    st = is_state(s, mode="settings", age=before["age"], last=before["last"] + delta)
+    off = st["epoch"] - before["epoch"] - delta
+    check(0 <= off <= time.time() - t0 + 1, f"clock moved {off} s more than the edit")
+    # Opening and closing the editor without a change writes nothing
+    press(s, "a", "Clock: edit ")
+    press(s, "p", "Clock: unchanged", never=["Saved"])
+    # 23 more hours wrap the hour back: the user's clock ends where it started
+    press(s, "a", "Clock: edit ")
+    s.send("a" * 23)
+    press(s, "p", f"Clock: set {-delta:+d} s", "Saved: change")
+    is_state(s, age=before["age"], last=before["last"])
+    press(s, "p", "Close settings")
+    boot(s, new_pet=False)
+    st = state(s)
+    if st["clock"] == "rtc":  # the RTC kept the time through the reset
+        off = st["epoch"] - before["epoch"] - round(time.time() - t0)
+        check(abs(off) <= 2, f"after the reset the clock is {off} s off")
+
+
 def settings_cycle(s, start):
     boot(s)
     s.send("A")
@@ -242,6 +366,9 @@ def settings_cycle(s, start):
     s.send("a")
     if state(s)["vol"] != step(VOLUME, start["vol"]):
         raise Fail("A on Volume did not step volume")
+    s.send("b")
+    if state(s)["sel"] != "time":
+        raise Fail("B did not move to Time")
     s.send("b")
     if state(s)["sel"] != "bright":
         raise Fail("B did not wrap to Bright")
@@ -276,10 +403,48 @@ def restore(s, start):
     s.send("a" * (len(VOLUME) - 1))
     s.send("p")
     need(s, "Close settings")
-    boot(s)
+    boot(s, new_pet=False)
     st = state(s)
     if (st["bright"], st["vol"]) != (start["bright"], start["vol"]):
         raise Fail(f"restore failed: now {st}, started {start}")
+
+
+def esptool(port, *args):
+    r = subprocess.run([ESPTOOL, "--port", port, "--after", "no-reset", *args],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise Fail(f"esptool {args[0]} failed: {(r.stdout + r.stderr)[-400:]}")
+    return r.stdout
+
+
+def restore_pet(port, log, backup, start_lines, start):
+    """Write the NVS copy back, then check the first boot finds the user's pet (or, if they had
+    none, starts a new one again) and their settings."""
+    out = esptool(port, "write-flash", NVS[0], backup)
+    check("Hash of data verified" in out, f"esptool did not verify the write: {out[-300:]}")
+    s = Session(port, log)
+    try:
+        lines = first_boot(s)
+        end = state(s)
+    finally:
+        s.ser.close()
+    check((end["bright"], end["vol"]) == (start["bright"], start["vol"]),
+          f"settings came back as {end}, started {start}")
+    if any("Pet: new" in line for line in start_lines):
+        check(any("Pet: new" in line for line in lines), f"there was no pet, but {lines}")
+        return "the Stick had no pet save"
+    # The same pet, later: every minute it lived since the start moved its last tick 60 s
+    lived = end["age"] - start["age"]
+    check(any("Pet: loaded" in line for line in lines), f"boot printed {lines}")
+    check(end["stage"] == start["stage"] and end["last"] - start["last"] == 60 * lived,
+          f"not the user's pet: started {start}, now {end}")
+    return f"the user's pet, {lived} min older"
+
+
+def git_version():
+    def git(*args):
+        return subprocess.run(["git", *args], capture_output=True, text=True).stdout.strip()
+    return git("rev-parse", "--short", "HEAD") + ("-dirty" if git("status", "--porcelain") else "")
 
 
 def main():
@@ -290,11 +455,17 @@ def main():
     if not port:
         print("no Stick found", file=sys.stderr)
         return 2
+    if shutil.which("caffeinate"):  # a sleeping Mac would stretch waits and the reset hold
+        subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
     os.makedirs(".claude/verify-evidence", exist_ok=True)
     path = time.strftime(".claude/verify-evidence/regress-%Y%m%d-%H%M%S.log")
+    backup = path.replace(".log", "-nvs.bin")
     with open(path, "a") as log:
+        log.write(f"git {git_version()}\n")
+        esptool(port, "read-flash", *NVS, backup)  # before any boot can change the pet
         s = Session(port, log)
-        boot(s)
+        s.note("--", f"nvs backup {backup}")
+        start_lines = first_boot(s)
         start = state(s)
         s.note("--", f"start {start}")
         results = []
@@ -304,6 +475,9 @@ def main():
                          ("pet-stats", lambda: pet_stats(s)),
                          ("pet-sick", lambda: pet_sick(s)),
                          ("stats-screen", lambda: stats_screen(s)),
+                         ("save-catchup", lambda: save_catchup(s)),
+                         ("save-triggers", lambda: save_triggers(s)),
+                         ("set-clock", lambda: set_clock(s)),
                          ("settings", lambda: settings_cycle(s, start)),
                          ("settings-persistence", lambda: persistence(s, start)),
                          ("settings-hold-a-closes", lambda: hold_a_closes(s))):
@@ -317,8 +491,15 @@ def main():
             results.append(("restore", "PASS", ""))
         except Fail as e:
             results.append(("restore", "FAIL", str(e)))
+        s.ser.close()
+        try:
+            results.append(("restore-pet", "PASS", restore_pet(port, log, backup, start_lines, start)))
+        except Fail as e:
+            results.append(("restore-pet", "FAIL", str(e)))
         for name, verdict, why in results:
-            s.note("==", f"{verdict} {name} {why}")
+            line = f"== {verdict} {name} {why}"
+            print(line, flush=True)
+            log.write(line + "\n")
     print(f"evidence: {path}")
     return 0 if all(v == "PASS" for _, v, _ in results) else 1
 

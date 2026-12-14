@@ -13,8 +13,11 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `A` | A hold | front button held 1 s |
 | `b` | B press | right-side button |
 | `p` | PWR click | left-side button, short press |
-| `?` | print state | prints `[state] mode=<pet\|stats\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume> bar=<hidden\|Feed\|Play\|Clean\|Sleep\|Wake\|Medicine\|Stats> stage=<Baby\|…> full=<0-100> happy=<0-100> hyg=<0-100> energy=<0-100> poops=<0-4> asleep=<0\|1> sick=<0\|1> age=<minutes> mistakes=<N>` |
+| `?` | print state | prints `[state] mode=<pet\|stats\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume\|time> bar=<hidden\|Feed\|Play\|Clean\|Sleep\|Wake\|Medicine\|Stats> stage=<Baby\|…> full=<0-100> happy=<0-100> hyg=<0-100> energy=<0-100> poops=<0-4> asleep=<0\|1> sick=<0\|1> age=<minutes> mistakes=<N> epoch=<Unix s> clock=<rtc\|millis> last=<Unix s> board=<N>` |
 | `t` | time warp | the pet lives one hour at once, the same `petTick(pet, 60)` that 60 real minutes run. No button does this |
+| `n` | new pet | `petNew(now)`, as a first boot with no save does, and saves it. Recipes use it to start from a known pet. No button does this until "start over" in M7 |
+
+`[state]` fields added in M5: `epoch=` is the clock's time (local time counted as Unix seconds), `clock=rtc` when that time came from the RTC and `millis` when the RTC had none, `last=` is the pet's `lastTickEpoch`, and `board=` is `M5.getBoard()` (4 is M5StickCPlus).
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
 
@@ -24,7 +27,7 @@ Throughout, `DRIVE` is this shell function. Define it at the start of every Bash
 DRIVE() { ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/drive.py "$@"; }
 ```
 
-Run everything from the repo root. `drive.py` finds the first `/dev/cu.usbserial-*` port, opens it without resetting the Stick, and runs steps in order: `send:<chars>`, `expect:<text>` (default timeout 3 s, `--timeout` to change), `wait:<secs>`. `--reset` restarts the Stick first and waits for `Booted: kitty!`. `--log FILE` appends the transcript. Exit `0` = every expect matched, `1` = an expect timed out, `2` = no port or port busy. Quote steps that contain `?` or `[`, because zsh treats them as globs.
+Run everything from the repo root. `drive.py` finds the first `/dev/cu.usbserial-*` port, opens it, and runs steps in order: `send:<chars>`, `expect:<text>` (default timeout 3 s, `--timeout` to change), `wait:<secs>`. `--reset` restarts the Stick first and waits for `Booted: kitty!`. `--hold S` keeps it in reset for S seconds first: the CPU stops and loses `millis()`, but the RTC keeps counting, as if the Stick were off. `--log FILE` appends the transcript. Exit `0` = every expect matched, `1` = an expect timed out, `2` = no port or port busy. Quote steps that contain `?` or `[`, because zsh treats them as globs.
 
 ## Launch
 
@@ -53,15 +56,21 @@ ls /dev/cu.usbserial-* && DRIVE 'send:?' 'expect:[state]'
 
 ## Drive
 
-Recipes for each feature are in [`features/`](features/README.md). Start with the README there. Every recipe starts from a fresh boot (`--reset`) on the pet screen.
+Recipes for each feature are in [`features/`](features/README.md). Start with the README there. Every recipe starts from a fresh boot (`--reset`) on the pet screen, and most then start a new pet (`send:n`).
 
-To check that a refactor changed nothing, run every recipe at once. It also puts the user's brightness and volume back afterward:
+To check that a refactor changed nothing, run every recipe at once. It takes about 5 minutes:
 
 ```bash
 ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/regress.py
 ```
 
-It prints one `PASS`/`FAIL` line per recipe, exits `0` only if all pass, and saves the transcript to `.claude/verify-evidence/regress-<timestamp>.log`. When you add a recipe to `features/`, add it to `regress.py` too.
+It prints one `PASS`/`FAIL` line per recipe, exits `0` only if all pass, and saves the transcript to `.claude/verify-evidence/regress-<timestamp>.log`. The log's first line is the git commit it ran against (`git rev-parse --short HEAD`, plus `-dirty` with uncommitted changes). When you add a recipe to `features/`, add it to `regress.py` too.
+
+The recipes overwrite the user's pet, so `regress.py` saves it first. Before any recipe, esptool copies the NVS partition (`0x9000`, 20 KB: the settings and the pet save) to `regress-<timestamp>-nvs.bin`. At the end it puts the brightness and volume back through Settings, then writes the NVS copy back. The last two lines, `restore` and `restore-pet`, check that the user's settings and the same pet came back. The pet then catches up on the minutes the run took, as it would after being off. If the run dies halfway, put the pet back by hand:
+
+```bash
+~/.platformio/packages/tool-esptool/esptool --port /dev/cu.usbserial-<id> write-flash 0x9000 .claude/verify-evidence/regress-<timestamp>-nvs.bin
+```
 
 ## Evidence
 
@@ -73,16 +82,21 @@ It prints one `PASS`/`FAIL` line per recipe, exits `0` only if all pass, and sav
 ## Cleanup
 
 1. Undo setting changes the run made (see each recipe), so the user's saved brightness and volume come back.
-2. Flash the normal build back so the Stick ignores stray serial input:
+2. A hand-driven recipe that sends `n` replaces the user's pet. Copy the NVS first (`esptool --port <port> --after no-reset read-flash 0x9000 0x5000 <file>`) and write it back afterward, as `regress.py` does. `regress.py` needs no extra step.
+3. Flash the normal build back so the Stick ignores stray serial input:
    ```bash
    PLATFORMIO_SETTING_ENABLE_TELEMETRY=no ~/.platformio/penv/bin/pio run -e m5stick-c -t upload
    ```
-3. Keep everything in `.claude/verify-evidence/`. `drive.py` closes the port when it exits, so no processes are left behind.
+4. Keep everything in `.claude/verify-evidence/`. `drive.py` closes the port when it exits, so no processes are left behind.
 
 ## Gotchas
 
 - In a Claude Code session with the Bash sandbox, both tools need the sandbox off. `pio` fails with `Operation not permitted` on `~/.platformio/*.lock`, and its telemetry host is blocked, so also set the telemetry env var shown above. `drive.py` gets `Operation not permitted` on `/dev/cu.usbserial-*`, which its error message wrongly reports as a busy port. Only `drive.py` with no Stick plugged in, or `--help`, works inside the sandbox.
-- The `[settings]` line shows `rtc=none` on this Stick (seen 2026-12-13). The RTC driver loads, but every read fails. Don't assert on the time.
+- The pet is saved. `--reset` brings back the same pet, not a new one. Start a recipe with `send:n` when it needs a known pet.
+- This Stick's RTC came never set (month 0 and the voltage-low flag), so every read failed until Set clock first wrote it on 2026-12-13. Since then `clock=rtc`. If `[state]` ever shows `clock=millis`, the RTC lost its time: set it again with Set clock. Don't assert on the time of day itself.
+- Opening the serial port resets this Stick (seen 2026-12-13), even though `drive.py` sets DTR and RTS low. A run without `--reset` still starts with a boot.
+- Keep the Mac awake for long runs. A sleeping Mac stretches `wait:` and `--hold` (a 130 s hold once took 10 minutes). `regress.py` runs `caffeinate` for itself. Wrap your own long `drive.py` runs in `caffeinate -i`.
+- esptool reads the NVS at its default 115200 baud. At 1500000 the read failed with "No more data to read from the serial port".
 - There is one Stick and one serial port, so two runs can't share it. Never run two `drive.py` at once.
 - Every button event beeps at the saved volume.
 - Holding PWR for about 6 s powers the Stick off. The hook only sends a click, but a human holding PWR during a run turns it off.

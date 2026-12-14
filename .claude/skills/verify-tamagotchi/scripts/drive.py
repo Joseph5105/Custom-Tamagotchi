@@ -2,10 +2,10 @@
 """Drive the Tamagotchi test firmware over serial and record a transcript.
 
 Usage:
-  ~/.platformio/penv/bin/python drive.py [--port P] [--reset] [--log FILE] [--timeout S] STEP...
+  ~/.platformio/penv/bin/python drive.py [--port P] [--reset [--hold S]] [--log FILE] [--timeout S] STEP...
 
 Steps, run in order:
-  send:<chars>   send each char as one button event (a, A, b, p, ?), 0.4 s apart
+  send:<chars>   send each char as one button event (a, A, b, p, ?, t, n), 0.4 s apart
   expect:<text>  wait until a received line contains <text>; fail after --timeout
   wait:<secs>    just listen
 
@@ -46,10 +46,12 @@ class Session:
         self.log.write(line + "\n")
         self.log.flush()
 
-    def reset(self):
-        self.note("--", "reset (EN pulse)")
+    def reset(self, hold=0.1):
+        """Pull EN low for `hold` seconds, then let the Stick boot. The CPU stops and loses
+        millis(), but the RTC keeps counting, like a Stick that was off."""
+        self.note("--", "reset (EN pulse)" if hold <= 0.1 else f"reset (EN held low {hold:g} s)")
         self.ser.rts = True
-        time.sleep(0.1)
+        time.sleep(hold)
         self.ser.rts = False
 
     def read_lines(self, until):
@@ -92,6 +94,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", help="serial port (default: first /dev/cu.usbserial-*)")
     ap.add_argument("--reset", action="store_true", help="reset the Stick first and wait for 'Booted: kitty!'")
+    ap.add_argument("--hold", type=float, default=0.1, help="with --reset, seconds to hold it in reset (default 0.1)")
     ap.add_argument("--log", help="also write the transcript to this file")
     ap.add_argument("--timeout", type=float, default=3.0, help="seconds per expect (default 3)")
     ap.add_argument("steps", nargs="*")
@@ -113,7 +116,7 @@ def main():
 
     s.note("--", f"port {port}")
     if args.reset:
-        s.reset()
+        s.reset(args.hold)
         if not s.expect("Booted: kitty!", 8):
             return 1
         s.wait(0.5)
