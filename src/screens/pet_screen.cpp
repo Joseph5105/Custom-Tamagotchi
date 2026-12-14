@@ -1,4 +1,5 @@
 #include <M5Unified.h>
+#include <optional>
 #include "display.h"
 #include "input.h"
 #include "pet.h"
@@ -23,21 +24,21 @@ constexpr uint16_t ACCENT = lgfx::color565(255, 140, 0);
 static_assert(CAT_TOP - HOP_PX >= 0 && CAT_TOP + BOB_PX + SPR_H <= 240 - BAR_H,
               "the kitten stays on the 240 px screen and above the bar");
 
+// A bar item does a pet action, or opens the Stats screen when it has none.
 struct BarItem {
-  const char* name;                       // on screen and in the serial lines
   const uint8_t (*icon)[ICON_SIZE];
   uint16_t toneHz;                        // plays when A does the action
+  std::optional<Action> action;
 };
 
-static const BarItem BAR[] = {            // in Action order
-  {"Feed",  ICON_FEED,  2600},
-  {"Play",  ICON_PLAY,  3200},
-  {"Clean", ICON_CLEAN, 2300},
-  {"Sleep", ICON_SLEEP,  800},
-  {"Stats", ICON_STATS, 1800},
+static const BarItem BAR[] = {
+  {ICON_FEED,  2600, Action::Feed},
+  {ICON_PLAY,  3200, Action::Play},
+  {ICON_CLEAN, 2300, Action::Clean},
+  {ICON_SLEEP,  800, Action::Sleep},
+  {ICON_STATS, 1800, std::nullopt},
 };
 constexpr int NUM_BAR = sizeof(BAR) / sizeof(BAR[0]);
-static_assert(NUM_BAR == static_cast<int>(Action::Stats) + 1, "one bar item per Action");
 
 // Animation state
 static bool bobUp = false;                // 2-frame idle bob
@@ -50,10 +51,11 @@ static bool wasAnimating = false;
 
 // Action bar state
 static bool barShown = false;
-static Action selected = Action::Feed;    // kept while hidden, so B reopens the bar on the last icon
+static int selected = 0;                  // index into BAR, kept while hidden so B reopens on the last icon
 static uint32_t barInputAt = 0;           // last show or B press, for the timeout
 
-static const BarItem& item(Action a) { return BAR[static_cast<int>(a)]; }
+// The name on screen and in the serial lines
+static const char* itemName(int i) { return BAR[i].action ? actionName(*BAR[i].action) : "Stats"; }
 
 static void drawCat(int top, bool eyesClosed) {
   int left = (canvas.width() - SPR_W) / 2;
@@ -87,10 +89,10 @@ static void drawBar() {
   canvas.fillRect(0, top, canvas.width(), BAR_H, BAR_BG);
   canvas.setTextSize(1);
   canvas.setTextColor(ACCENT);
-  canvas.drawCenterString(item(selected).name, canvas.width() / 2, top + 3);
+  canvas.drawCenterString(itemName(selected), canvas.width() / 2, top + 3);
   for (int i = 0; i < NUM_BAR; i++) {
     int x = i * cellW;
-    if (i == static_cast<int>(selected)) {
+    if (i == selected) {
       canvas.fillRoundRect(x + 1, top + 12, cellW - 2, iconPx + 4, 3, SEL_BG);
       canvas.drawRoundRect(x + 1, top + 12, cellW - 2, iconPx + 4, 3, ACCENT);
     }
@@ -113,7 +115,7 @@ static void hideBar(const char* why) {
 }
 
 const char* petBarName() {
-  return barShown ? item(selected).name : "hidden";
+  return barShown ? itemName(selected) : "hidden";
 }
 
 static void petEnter() {
@@ -142,15 +144,15 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
 
   if (barShown) {
     if (in.bPress) {                      // B: next icon, wrapping after Stats
-      selected = static_cast<Action>((static_cast<int>(selected) + 1) % NUM_BAR);
+      selected = (selected + 1) % NUM_BAR;
       barInputAt = now;
       M5.Speaker.tone(1200, 30);
-      Serial.printf("Bar: %s\n", item(selected).name);
+      Serial.printf("Bar: %s\n", itemName(selected));
       dirty = true;
     } else if (in.aClick) {               // A: do the action. Feedback only until M4 adds the stats
-      M5.Speaker.tone(item(selected).toneHz, 100);
+      M5.Speaker.tone(BAR[selected].toneHz, 100);
       hopUntil = now + 200;
-      Serial.printf("Action: %s\n", item(selected).name);
+      Serial.printf("Action: %s\n", itemName(selected));
       hideBar("action");
       dirty = true;
     } else if (in.pwrClick) {
