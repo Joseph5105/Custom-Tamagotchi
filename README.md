@@ -18,8 +18,8 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 3b. Action bar (Feed / Play / Clean / Sleep / Stats), idle blink | ✅ Done |
 | 4. Pet model: stats that decay, care actions, Stats screen, native tests | ✅ Done |
 | 5. Save data + RTC catch-up, Set clock | ✅ Done |
-| 6. Deep sleep / battery life | ⏭️ Next |
-| 7. Evolution, jingles, sound clips | ⬜ |
+| 6. Dim, screen off, deep sleep, hourly care check | ✅ Done (a night's battery drain not measured yet) |
+| 7. Evolution, jingles, sound clips | ⏭️ Next |
 | 8. Wi-Fi companion web app | ⬜ |
 
 ---
@@ -42,10 +42,16 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 🕐 Set clock | **B** | Move to the next field: hour, minute, year, month, day |
 | 🕐 Set clock | **A** | Add 1 to the field (it wraps) |
 | 🕐 Set clock | **Hold A** or click **PWR** | Set the clock and return to Settings |
+| Any, screen dim or dark | **Any button** | Light the screen. That press does nothing else |
+| Asleep (dark, on battery) | **A** | Wake the Stick. B and PWR don't wake it |
 | Any | **Hold PWR** ~6 s | Turn off |
 
 The bar hides by itself after 5 s without a press, and it reopens on the icon you used last.
 The kitten blinks on its own every 3 to 7 seconds.
+
+### Saving power
+
+With no button pressed, the screen dims after 30 s and goes dark after 60 s. On battery, after 5 minutes the Stick saves the pet and deep sleeps. Press A to wake it. It boots again, and the pet has lived the time it slept. Once an hour the Stick wakes by itself to check on the pet. If the pet needs care (a stat under 25, sick, or 3 poops), it beeps and lights the screen. Otherwise it goes back to sleep without lighting it. On USB power the screen still dims and goes dark, but the Stick never deep sleeps, so any button brings it back at once.
 
 ### Caring for the pet
 
@@ -144,6 +150,7 @@ Custom-Tamagotchi/
 │   ├── storage.cpp    # Flash (NVS): the settings and the pet save
 │   ├── save_format.cpp # The pet save's bytes and CRC (no M5 code)
 │   ├── clock.cpp      # What time it is: the RTC, or counting on from the save
+│   ├── power.cpp      # Dim, screen off, deep sleep, and the wake (button A or the hourly timer)
 │   ├── pet.cpp        # The pet's rules: decay rates, catch-up, and the action table (no M5 code)
 │   └── screens/
 │       ├── pet_screen.cpp       # The kitten (bob, blink, hop, squeak), its condition, and the action bar
@@ -155,12 +162,14 @@ Custom-Tamagotchi/
 │   ├── save_format.h  # encodeSave/decodeSave
 │   ├── clock.h        # clockNow, clockSet
 │   ├── calendar.h     # Calendar date <-> Unix seconds (no M5 code)
+│   ├── power.h        # powerBoot/powerBegin/powerUpdate/powerSleep
+│   ├── idle.h         # When to dim, turn off, and sleep (no M5 code)
 │   ├── sprites.h      # Kitten and action-bar icon pixel art + color palettes
 │   ├── display.h      # The shared canvas
 │   ├── input.h        # InputEvents
 │   ├── screen.h       # ScreenId + Screen {enter, update, exit}
 │   └── settings.h     # Settings values + apply
-├── test/              # Unit tests run on your Mac (pio test -e native): the pet, the save, the calendar
+├── test/              # Unit tests run on your Mac (pio test -e native): the pet, the save, the calendar, the idle rules
 ├── .claude/skills/    # verify-tamagotchi: drives the real Stick over serial to prove changes
 ├── assets/            # Preview images
 ├── lib/               # Your own modules/libraries (optional)
@@ -211,7 +220,8 @@ To add a library, append it to `lib_deps`. PlatformIO downloads it on the next b
 | Real-time clock | `clockNow()` / `clockSet()` (`include/clock.h`), over `M5.Rtc` |
 | Battery | `M5.Power.getBatteryLevel()`, `M5.Power.isCharging()` |
 | Save data | `loadPet()` / `savePet()` (`include/storage.h`), over `Preferences` |
-| Sleep | `M5.Power.deepSleep(us)` or `esp_deep_sleep_start()` |
+| Sleep | `powerSleep()` (`include/power.h`): button A (`ext0` on GPIO 37) and a timer wake, over `M5.Power.deepSleep(us, false)` |
+| USB present | `M5.Power.Axp192.isVBUS()` |
 
 ⚠️ Always call `M5.update()` once per `loop()`, or button presses won't register.
 
@@ -229,7 +239,7 @@ Full specs and pinout are in [ARCHITECTURE.md § Hardware](ARCHITECTURE.md#4--ha
 - **Keep `main.cpp` thin** as the project grows. The planned modules and who owns what are in [ARCHITECTURE.md § 7](ARCHITECTURE.md#7--module-map).
 - **Sprites:** draw small (the kitten is 32×40) and scale up when drawing (the kitten uses ×4). Make them with Piskel → image2cpp. Store them as `const` arrays so they live in flash, not RAM.
 - **Save sparingly.** Flash wears out with heavy writing, so save pet state every few minutes or on sleep, not every loop.
-- **Watch the budget.** `pio run` prints RAM and flash use. Current usage is 9% RAM and 42% of the program slot.
+- **Watch the budget.** `pio run` prints RAM and flash use. Current usage is 9% RAM and 43% of the program slot.
 - **Commit after each milestone.** Before committing a firmware change, run the device regression (`.claude/skills/verify-tamagotchi/scripts/regress.py`, test build flashed).
 - **Keep the pet rules in `pet.cpp`, free of M5 code,** so `pio test -e native` can test them on your Mac. Run it after any change to `pet.h`, `pet.cpp`, or the save format.
 - **Changing `PetState`'s fields changes the save.** Bump `PET_VERSION` and update the pinned bytes in `test/test_save/`. An old save then reads as "no save" and the Stick starts a new pet.
@@ -248,6 +258,8 @@ Full specs and pinout are in [ARCHITECTURE.md § Hardware](ARCHITECTURE.md#4--ha
 | Buttons don't respond | `M5.update()` is missing from `loop()` |
 | Garbled serial output | `monitor_speed` doesn't match `Serial.begin()` |
 | Stick won't turn off | Hold the power button for about 6 seconds |
+| Screen stays dark when you press B or PWR | It is in deep sleep (on battery, 5 minutes without a press). Press A (front). PWR and B don't wake it |
+| Serial is silent after plugging in | The Stick fell asleep on battery before you plugged it in. Plugging in doesn't wake it: press A |
 
 ---
 
