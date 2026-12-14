@@ -7,10 +7,11 @@
 static const uint8_t BRIGHTNESS_PCT[] = {20, 40, 60, 80, 100};
 static const uint8_t VOLUME_VALUES[]  = {0, 64, 128, 255};
 static const char*   VOLUME_NAMES[]   = {"Off", "Low", "Med", "High"};
-static constexpr int NUM_BRIGHTNESS = sizeof(BRIGHTNESS_PCT);
-static constexpr int NUM_VOLUME     = sizeof(VOLUME_VALUES);
+static constexpr int NUM_BRIGHTNESS = sizeof(BRIGHTNESS_PCT) / sizeof(BRIGHTNESS_PCT[0]);
+static constexpr int NUM_VOLUME     = sizeof(VOLUME_VALUES) / sizeof(VOLUME_VALUES[0]);
 
-Settings settings = {3, 2};  // defaults: 80% brightness, Med volume
+static constexpr Settings DEFAULTS = {3, 2};  // 80% brightness, Med volume
+Settings settings = DEFAULTS;
 
 static Preferences prefs;
 
@@ -20,8 +21,8 @@ void loadSettings() {
   settings.volumeLevel     = prefs.getUChar("volume", settings.volumeLevel);
   prefs.end();
   // Guard against bad saved values
-  if (settings.brightnessLevel >= NUM_BRIGHTNESS) settings.brightnessLevel = 3;
-  if (settings.volumeLevel >= NUM_VOLUME) settings.volumeLevel = 2;
+  if (settings.brightnessLevel >= NUM_BRIGHTNESS) settings.brightnessLevel = DEFAULTS.brightnessLevel;
+  if (settings.volumeLevel >= NUM_VOLUME) settings.volumeLevel = DEFAULTS.volumeLevel;
 }
 
 void saveSettings() {
