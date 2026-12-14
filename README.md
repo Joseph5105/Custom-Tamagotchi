@@ -16,8 +16,8 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 2b. Settings screen (brightness, volume, battery, clock, device info) | ✅ Done |
 | 3a. Screen interface + one shared screen canvas (no visible change) | ✅ Done |
 | 3b. Action bar (Feed / Play / Clean / Sleep / Stats), idle blink | ✅ Done |
-| 4. Stats + decay timers | ⏭️ Next |
-| 5. Save data (Preferences) + RTC catch-up | ⬜ |
+| 4. Pet model: stats that decay, care actions, Stats screen, native tests | ✅ Done |
+| 5. Save data (Preferences) + RTC catch-up | ⏭️ Next |
 | 6. Deep sleep / battery life | ⬜ |
 | 7. Evolution, jingles, sound clips | ⬜ |
 | 8. Wi-Fi companion web app | ⬜ |
@@ -32,17 +32,34 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 🐱 Pet | **B** (right side) | Show the action bar |
 | 🐱 Pet | **PWR** (left side), click | Squeak |
 | 🐱 Pet | **Hold A** for 1 s | Open ⚙️ Settings (also with the bar shown) |
-| 🐱 Pet, bar shown | **B** | Select the next icon: Feed, Play, Clean, Sleep, Stats, then back to Feed |
-| 🐱 Pet, bar shown | **A** | Do the selected action, then hide the bar |
+| 🐱 Pet, bar shown | **B** | Select the next icon: Feed, Play, Clean, Sleep, (Medicine,) Stats, then back to Feed |
+| 🐱 Pet, bar shown | **A** | Do the selected action and hide the bar. On Stats, open 📊 Stats |
 | 🐱 Pet, bar shown | **PWR** | Hide the bar |
+| 📊 Stats | **A**, **hold A**, or **PWR** | Return to the kitten |
 | ⚙️ Settings | **B** | Move to the next item |
 | ⚙️ Settings | **A** | Change the selected item (brightness 20–100%, volume Off/Low/Med/High) |
 | ⚙️ Settings | **Hold A** or click **PWR** | Save and return to the kitten |
 | Any | **Hold PWR** ~6 s | Turn off |
 
 The bar hides by itself after 5 s without a press, and it reopens on the icon you used last.
-Until milestone 4, an action only plays a tone and makes the kitten hop. Stats only logs for now.
 The kitten blinks on its own every 3 to 7 seconds.
+
+### Caring for the pet
+
+The pet has four stats from 0 to 100: fullness, happiness, hygiene, and energy. While it is awake, they drop a little every minute, and it poops every 3 hours. While it sleeps, only fullness drops, at half speed, and energy comes back. The Stats item on the bar shows them all.
+
+| Icon | Does |
+|---|---|
+| 🍙 Feed | +25 fullness |
+| 🎾 Play | +25 happiness, but costs some fullness, hygiene, and energy. A sick pet won't play |
+| 🧽 Clean | Clears the poops and sets hygiene to 100 |
+| 💤 Sleep / Wake | Puts the pet to sleep, or wakes it. Asleep, it regains energy and wakes by itself when rested. The icon reads Wake while it sleeps |
+| ➕ Medicine | Cures a sick pet. It appears on the bar only while the pet is sick |
+
+A sleeping pet refuses everything but Wake. A refused action buzzes instead of hopping.
+Leave a stat at 0, or 3 poops, for 15 minutes and that counts as a care mistake. A pet left dirty that long also gets sick.
+The icons at the top of the pet screen show what the pet needs. Poops sit along the bottom.
+Until milestone 5 the pet is not saved: turning the Stick off and on starts a new pet.
 
 The Settings screen also shows live **battery %/voltage, charging state, clock time/date, uptime, free RAM and chip model**.
 The same info prints once a second to `pio device monitor` while Settings is open.
@@ -100,6 +117,7 @@ Expected result: the orange kitten appears and bobs. Press A (front) and it hops
 | Upload, then watch the monitor | `pio run -t upload && pio device monitor` | |
 | Clean build files | `pio run -t clean` | 🗑️ in Project Tasks |
 | Upload the test build (serial chars act as buttons) | `pio run -e m5stick-c-test -t upload` | |
+| Run the pet model's unit tests on your Mac | `pio test -e native` | |
 | Chip / flash info | `pio pkg exec -p tool-esptoolpy -- esptool.py flash_id` | |
 
 If you can't find the toolbar icons, open the **PlatformIO sidebar** (the ant-head icon) and go to **Project Tasks → m5stick-c → General**.
@@ -120,16 +138,19 @@ Custom-Tamagotchi/
 │   ├── display.cpp    # The one full-screen canvas every screen draws into
 │   ├── input.cpp      # Buttons → one InputEvents per loop (+ serial in the test build)
 │   ├── settings.cpp   # Brightness + volume values, saved to flash
+│   ├── pet.cpp        # The pet's rules: decay rates and the action table (no M5 code)
 │   └── screens/
-│       ├── pet_screen.cpp       # The kitten (bob, blink, hop, squeak) and the action bar
+│       ├── pet_screen.cpp       # The kitten (bob, blink, hop, squeak), its condition, and the action bar
+│       ├── stats_screen.cpp     # The Stats screen
 │       └── settings_screen.cpp  # The Settings screen
 ├── include/
-│   ├── pet.h          # The pet model. For now only the Action enum
+│   ├── pet.h          # The pet model: PetState, petNew, petTick, petApply
 │   ├── sprites.h      # Kitten and action-bar icon pixel art + color palettes
 │   ├── display.h      # The shared canvas
 │   ├── input.h        # InputEvents
 │   ├── screen.h       # ScreenId + Screen {enter, update, exit}
 │   └── settings.h     # Settings values + load/save/apply
+├── test/test_pet/     # Unit tests for the pet model, run on your Mac (pio test -e native)
 ├── .claude/skills/    # verify-tamagotchi: drives the real Stick over serial to prove changes
 ├── assets/            # Preview images
 ├── lib/               # Your own modules/libraries (optional)
@@ -141,6 +162,9 @@ Custom-Tamagotchi/
 ### Configuration (`platformio.ini`)
 
 ```ini
+[platformio]
+default_envs = m5stick-c       # plain `pio run` builds and uploads the normal firmware
+
 [env:m5stick-c]
 platform = espressif32
 board = m5stick-c          # Covers the Plus / Plus SE
@@ -152,6 +176,13 @@ lib_deps = m5stack/M5Unified   # Pulls in M5GFX as well
 [env:m5stick-c-test]           # Test build: serial chars act as buttons (src/input.cpp)
 extends = env:m5stick-c
 build_flags = -DTAMA_TEST_HOOK
+
+[env:native]                   # Pet model unit tests on your Mac: pio test -e native
+platform = native
+test_framework = unity
+test_build_src = yes
+build_src_filter = -<*> +<pet.cpp>   # only pet.cpp: the rest of src/ needs M5Unified
+build_flags = -std=c++20
 ```
 
 To add a library, append it to `lib_deps`. PlatformIO downloads it on the next build.
@@ -190,6 +221,7 @@ Full specs and pinout are in [ARCHITECTURE.md § Hardware](ARCHITECTURE.md#4--ha
 - **Save sparingly.** Flash wears out with heavy writing, so save pet state every few minutes or on sleep, not every loop.
 - **Watch the budget.** `pio run` prints RAM and flash use. Current usage is 9% RAM and 41% of the program slot.
 - **Commit after each milestone.** Before committing a firmware change, run the device regression (`.claude/skills/verify-tamagotchi/scripts/regress.py`, test build flashed).
+- **Keep the pet rules in `pet.cpp`, free of M5 code,** so `pio test -e native` can test them on your Mac. Run it after any change to `pet.h` or `pet.cpp`.
 
 ---
 
