@@ -7,9 +7,12 @@
 enum class Stage  : uint8_t { Egg, Baby, Child, Teen, Adult, Elder, Gone };
 enum class Action : uint8_t { Feed, Snack, Play, Clean, Sleep, Wake, Medicine };
 
-constexpr uint8_t PET_VERSION = 1;  // save format, for M5 migrations
+constexpr uint8_t PET_VERSION = 1;  // the save format's version byte. Bump it when the fields change
 constexpr uint8_t STAT_MAX = 100;   // every stat is 0..STAT_MAX, and 100 is good
 constexpr uint8_t MAX_POOPS = 4;
+constexpr uint8_t TOO_MANY_POOPS = 3;  // this many, left 15 minutes, is neglect
+constexpr uint8_t NEED_BELOW = 25;     // a stat under this needs care, and the pet screen shows it
+constexpr uint32_t CATCH_UP_MAX_MINUTES = 7 * 24 * 60;  // a long trip doesn't mean a dead pet
 
 struct PetState {
   uint8_t  version;
@@ -36,6 +39,12 @@ struct PetState {
 
 PetState    petNew(uint32_t nowEpoch);
 void        petTick(PetState& s, uint32_t minutes);  // time passes: `minutes` one-minute steps
+// Time passes up to `nowEpoch`: petTick() for the whole minutes since lastTickEpoch, at most
+// CATCH_UP_MAX_MINUTES. If the clock went backwards, the pet keeps its stats and counts from now.
+void        petCatchUp(PetState& s, uint32_t nowEpoch);
 bool        petApply(PetState& s, Action a);         // a player acts. false = not allowed now
+// A stat under NEED_BELOW (energy only while awake), sick, or TOO_MANY_POOPS. The hourly timer
+// wake beeps for this. A Gone pet needs nothing.
+bool        petNeedsCare(const PetState& s);
 const char* stageName(Stage stage);
 const char* actionName(Action a);

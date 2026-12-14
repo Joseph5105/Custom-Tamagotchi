@@ -1,16 +1,20 @@
 #include <M5Unified.h>
+#include <algorithm>
+#include "calendar.h"
+#include "clock.h"
 #include "display.h"
 #include "input.h"
 #include "screen.h"
 #include "settings.h"
+#include "storage.h"
 
-// True only when the clock chip answered. M5Unified's convenience getter
-// returns -1 in every field on a failed read, which looks like a time.
-static bool readRtc(m5::rtc_datetime_t& dt) {
-  return M5.Rtc.isEnabled() && M5.Rtc.getDateTime(&dt);
-}
+enum Item { ITEM_BRIGHTNESS, ITEM_VOLUME, ITEM_TIME, NUM_ITEMS };
+static constexpr const char* ITEM_NAMES[] = {"bright", "volume", "time"};  // for [state] sel=
 
-enum Item { ITEM_BRIGHTNESS, ITEM_VOLUME, NUM_ITEMS };
+// Set clock edits these fields, in this order: B moves to the next one, A adds 1.
+enum Field { HOUR, MINUTE, YEAR, MONTH, DAY, NUM_FIELDS };
+static constexpr const char* FIELD_NAMES[] = {"hour", "minute", "year", "month", "day"};
+static constexpr uint16_t MIN_YEAR = 2025, MAX_YEAR = 2099;  // the RTC stores up to 2099
 
 static constexpr uint16_t ACCENT = lgfx::color565(255, 140, 0);
 static constexpr uint16_t DIM    = lgfx::color565(150, 150, 170);
@@ -19,6 +23,12 @@ static constexpr uint16_t BG     = lgfx::color565(20, 22, 35);
 static int selected = ITEM_BRIGHTNESS;
 static uint32_t lastRefresh = 0;
 
+// The Set clock editor, open over the Settings list while `editing`
+static bool editing = false;
+static DateTime opened;  // the time when the editor opened
+static DateTime draft;   // that time, as the player has changed it
+static Field field = HOUR;
+
 static void row(int y, const char* label, const char* value, uint16_t valueColor) {
   canvas.setTextColor(DIM);
   canvas.drawString(label, 6, y);
@@ -26,15 +36,25 @@ static void row(int y, const char* label, const char* value, uint16_t valueColor
   canvas.drawRightString(value, canvas.width() - 6, y);
 }
 
-static void drawSettings() {
-  char buf[32];
+static void titleBar(const char* title) {
   canvas.fillScreen(BG);
-
-  // Title bar
   canvas.fillRect(0, 0, canvas.width(), 22, ACCENT);
   canvas.setTextColor(TFT_BLACK);
   canvas.setTextSize(2);
-  canvas.drawString("SETTINGS", 6, 4);
+  canvas.drawString(title, 6, 4);
+}
+
+static void help(const char* line1, const char* line2) {
+  canvas.setTextSize(1);
+  canvas.setTextColor(DIM);
+  canvas.drawCenterString(line1, canvas.width() / 2, canvas.height() - 26);
+  canvas.drawCenterString(line2, canvas.width() / 2, canvas.height() - 14);
+}
+
+static void drawList() {
+  char buf[32];
+  titleBar("SETTINGS");
+  DateTime now = fromEpoch(clockNow());
 
   // Editable items
   int y = 32;
@@ -47,9 +67,12 @@ static void drawSettings() {
     if (i == ITEM_BRIGHTNESS) {
       canvas.drawString("Bright", 18, y);
       snprintf(buf, sizeof(buf), "%d%%", BRIGHTNESS_PCT[settings.brightnessLevel]);
-    } else {
+    } else if (i == ITEM_VOLUME) {
       canvas.drawString("Volume", 18, y);
       snprintf(buf, sizeof(buf), "%s", VOLUME_NAMES[settings.volumeLevel]);
+    } else {
+      canvas.drawString("Time", 18, y);
+      snprintf(buf, sizeof(buf), "%02u:%02u", now.hour, now.minute);
     }
     canvas.setTextColor(sel ? ACCENT : TFT_WHITE);
     canvas.drawRightString(buf, canvas.width() - 6, y);
@@ -71,14 +94,11 @@ static void drawSettings() {
   bool chg = M5.Power.isCharging();
   row(y, "Charging", chg ? "Yes" : "No", chg ? TFT_YELLOW : TFT_WHITE); y += step;
 
-  m5::rtc_datetime_t dt;
-  if (readRtc(dt)) {
-    snprintf(buf, sizeof(buf), "%02d:%02d:%02d", dt.time.hours, dt.time.minutes, dt.time.seconds);
-    row(y, "Time", buf, TFT_WHITE); y += step;
-    snprintf(buf, sizeof(buf), "%04d-%02d-%02d", dt.date.year, dt.date.month, dt.date.date);
+  if (clockFromRtc()) {
+    snprintf(buf, sizeof(buf), "%04u-%02u-%02u", now.year, now.month, now.day);
     row(y, "Date", buf, TFT_WHITE); y += step;
   } else {
-    row(y, "Time", "no RTC", TFT_WHITE); y += step;
+    row(y, "Date", "no RTC", TFT_YELLOW); y += step;
   }
 
   uint32_t s = millis() / 1000;
@@ -90,19 +110,63 @@ static void drawSettings() {
 
   row(y, "Chip", ESP.getChipModel(), TFT_WHITE); y += step;
 
-  // Help text at the bottom
-  canvas.setTextColor(DIM);
-  canvas.drawCenterString("B: next   A: change", canvas.width() / 2, canvas.height() - 26);
-  canvas.drawCenterString("hold A / PWR: back", canvas.width() / 2, canvas.height() - 14);
+  help("B: next   A: change", "hold A / PWR: back");
+}
 
+// One field of the editor: orange and underlined when it is the one A changes
+static void piece(int x, int y, const char* text, bool sel) {
+  canvas.setTextColor(sel ? ACCENT : TFT_WHITE);
+  canvas.drawString(text, x, y);
+  if (sel) canvas.fillRect(x, y + canvas.fontHeight() + 2, canvas.textWidth(text), 2, ACCENT);
+}
+
+static void drawEditor() {
+  char buf[8];
+  titleBar("SET CLOCK");
+
+  canvas.setTextSize(3);  // HH:MM, 90 px wide. The font is fixed-width
+  int unit = canvas.textWidth("0");
+  int x = (canvas.width() - 5 * unit) / 2;
+  snprintf(buf, sizeof(buf), "%02u", draft.hour);
+  piece(x, 50, buf, field == HOUR);
+  piece(x + 2 * unit, 50, ":", false);
+  snprintf(buf, sizeof(buf), "%02u", draft.minute);
+  piece(x + 3 * unit, 50, buf, field == MINUTE);
+
+  canvas.setTextSize(2);  // YYYY-MM-DD, 120 px wide
+  unit = canvas.textWidth("0");
+  x = (canvas.width() - 10 * unit) / 2;
+  snprintf(buf, sizeof(buf), "%04u", draft.year);
+  piece(x, 100, buf, field == YEAR);
+  piece(x + 4 * unit, 100, "-", false);
+  snprintf(buf, sizeof(buf), "%02u", draft.month);
+  piece(x + 5 * unit, 100, buf, field == MONTH);
+  piece(x + 7 * unit, 100, "-", false);
+  snprintf(buf, sizeof(buf), "%02u", draft.day);
+  piece(x + 8 * unit, 100, buf, field == DAY);
+
+  canvas.setTextSize(1);
+  if (!clockFromRtc()) {
+    canvas.setTextColor(TFT_YELLOW);
+    canvas.drawCenterString("no RTC: kept until power-off", canvas.width() / 2, 140);
+  }
+  help("B: next   A: +1", "hold A / PWR: done");
+}
+
+static void drawSettings() {
+  if (editing) {
+    drawEditor();
+  } else {
+    drawList();
+  }
   canvas.pushSprite(0, 0);
 }
 
 static void printInfo() {
-  char rtc[16] = "none";  // fits "-128:-128:-128", the widest the int8_t fields can print
-  m5::rtc_datetime_t dt;
-  if (readRtc(dt)) {
-    snprintf(rtc, sizeof(rtc), "%02d:%02d:%02d", dt.time.hours, dt.time.minutes, dt.time.seconds);
+  char rtc[16] = "none";
+  if (clockFromRtc()) {
+    DateTime t = fromEpoch(clockNow());
+    snprintf(rtc, sizeof(rtc), "%02u:%02u:%02u", t.hour, t.minute, t.second);
   }
   Serial.printf("[settings] bright=%d%% vol=%s | battery=%ld%% %dmV charging=%s | rtc=%s | heap=%luKB\n",
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
@@ -112,33 +176,92 @@ static void printInfo() {
 }
 
 const char* settingsSelName() {
-  return selected == ITEM_BRIGHTNESS ? "bright" : "volume";
+  return ITEM_NAMES[selected];
+}
+
+static void printDraft(const char* what) {
+  Serial.printf("Clock: %s%04u-%02u-%02u %02u:%02u\n", what, draft.year, draft.month, draft.day,
+                draft.hour, draft.minute);
+}
+
+static void addOne(Field f) {
+  switch (f) {
+    case HOUR:   draft.hour = (draft.hour + 1) % 24; break;
+    case MINUTE: draft.minute = (draft.minute + 1) % 60; break;
+    case YEAR:   draft.year = draft.year < MIN_YEAR || draft.year >= MAX_YEAR ? MIN_YEAR : draft.year + 1; break;
+    case MONTH:  draft.month = draft.month % 12 + 1; break;
+    case DAY:    draft.day = draft.day % daysInMonth(draft.year, draft.month) + 1; break;
+    case NUM_FIELDS: break;
+  }
+  draft.day = std::min(draft.day, daysInMonth(draft.year, draft.month));  // Jan 31, then Feb: 28
+}
+
+static void openEditor() {
+  editing = true;
+  opened = draft = fromEpoch(clockNow());
+  field = HOUR;
+  printDraft("edit ");
+}
+
+// Applies what the player changed as a step from the clock's time now, so the seconds and
+// the time spent editing are kept.
+static void closeEditor() {
+  editing = false;
+  int64_t delta = int64_t(toEpoch(draft)) - toEpoch(opened);
+  if (delta == 0) {
+    Serial.println("Clock: unchanged");
+    return;
+  }
+  setClock(clockNow() + delta);
+  Serial.printf("Clock: set %+lld s\n", (long long)delta);
 }
 
 static void settingsEnter() {
   selected = ITEM_BRIGHTNESS;
+  editing = false;
   lastRefresh = millis();
   drawSettings();
   printInfo();
   Serial.println("Open settings");
 }
 
-static ScreenId settingsUpdate(const InputEvents& in, uint32_t now) {
-  if (in.aHold || in.pwrClick) return ScreenId::Pet;  // settingsExit() saves
+// The editor's buttons. Returns true when the screen needs a redraw.
+static bool editorUpdate(const InputEvents& in) {
+  if (in.aHold || in.pwrClick) {
+    closeEditor();
+    M5.Speaker.tone(2000, 60);
+  } else if (in.bPress) {
+    field = Field((field + 1) % NUM_FIELDS);
+    M5.Speaker.tone(1200, 30);
+    Serial.printf("Clock: field %s\n", FIELD_NAMES[field]);
+  } else if (in.aClick) {
+    addOne(field);
+    M5.Speaker.tone(2000, 30);
+    printDraft("");
+  } else {
+    return false;
+  }
+  return true;
+}
 
+static ScreenId settingsUpdate(const InputEvents& in, uint32_t now) {
   bool dirty = false;
 
-  if (in.bPress) {  // next item
+  if (editing) {
+    dirty = editorUpdate(in);
+  } else if (in.aHold || in.pwrClick) {
+    return ScreenId::Pet;  // settingsExit() saves
+  } else if (in.bPress) {  // next item
     selected = (selected + 1) % NUM_ITEMS;
     M5.Speaker.tone(1200, 30);
     dirty = true;
-  }
-
-  if (in.aClick) {  // change value
+  } else if (in.aClick) {  // change value
     if (selected == ITEM_BRIGHTNESS) {
       settings.brightnessLevel = (settings.brightnessLevel + 1) % NUM_BRIGHTNESS;
-    } else {
+    } else if (selected == ITEM_VOLUME) {
       settings.volumeLevel = (settings.volumeLevel + 1) % NUM_VOLUME;
+    } else {
+      openEditor();
     }
     applySettings();
     M5.Speaker.tone(2000, 60);  // plays at the new volume, so you can hear it

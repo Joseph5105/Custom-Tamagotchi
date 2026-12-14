@@ -7,11 +7,13 @@ InputEvents readInput() {
   in.aHold    = M5.BtnA.wasHold();
   in.bPress   = M5.BtnB.wasPressed();
   in.pwrClick = M5.BtnPWR.wasClicked();
+  in.held     = M5.BtnA.isPressed() || M5.BtnB.isPressed();
 
 #ifdef TAMA_TEST_HOOK
   // Test build only: one serial character = one button event.
   //   a = A click, A = A hold, b = B press, p = PWR click, ? = print state,
-  //   t = time warp (the pet lives an hour)
+  //   t = time warp (the pet lives an hour), n = new pet,
+  //   f = power's timers in seconds, u = power acts as if unplugged (both last until a reset)
   // One event per loop, so a burst like "bbb" acts as three separate presses.
   if (Serial.available()) {
     char c = Serial.read();
@@ -22,6 +24,9 @@ InputEvents readInput() {
       case 'p': in.pwrClick = true; break;
       case '?': in.query = true;    break;
       case 't': in.timeWarp = true; break;
+      case 'n': in.newPet = true;   break;
+      case 'f': in.fastPower = true; break;
+      case 'u': in.unplugged = true; break;
       default: return in;  // ignore newlines and anything else
     }
     Serial.printf("[hook] %c\n", c);

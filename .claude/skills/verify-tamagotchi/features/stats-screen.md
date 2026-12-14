@@ -20,7 +20,7 @@ Preconditions:
 - Baseline preconditions from the README.
 - `LOG=.claude/verify-evidence/stats-screen-$(date +%Y%m%d-%H%M%S).log`
 
-- **Open, live, B ignored, hold A back.** Run `DRIVE --reset --log $LOG 'send:bbbbb' 'expect:Bar: Stats' 'send:a' 'expect:Open stats' 'send:b' 'send:t' 'send:?' 'expect:[state] mode=stats' 'send:?' 'expect:full=65' 'send:A' 'expect:Close stats' 'send:?' 'expect:mode=pet'`. Exit `0`. Check the transcript for no `Open settings` after the hold.
+- **Open, live, B ignored, hold A back.** Run `DRIVE --reset --log $LOG 'send:n' 'expect:Pet: new' 'send:bbbbb' 'expect:Bar: Stats' 'send:a' 'expect:Open stats' 'send:b' 'send:t' 'send:?' 'expect:[state] mode=stats' 'send:?' 'expect:full=65' 'send:A' 'expect:Close stats' 'send:?' 'expect:mode=pet'`. Exit `0`. Check the transcript for no `Open settings` after the hold.
 - **A and PWR back.** See the "Stats opens a screen" recipe in [action-bar.md](./action-bar.md).
 
 `regress.py` runs the first recipe as `stats-screen`, and `action-bar` covers A and PWR.

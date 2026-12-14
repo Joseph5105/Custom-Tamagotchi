@@ -7,8 +7,12 @@ struct InputEvents {
   bool aHold;     // A, held 1 s
   bool bPress;    // B
   bool pwrClick;  // PWR, short press
+  bool held;      // A or B is down now. Not an event: power uses it to wake the screen at once
   bool query;     // test hook only: print a [state] line
   bool timeWarp;  // test hook only: an hour passes for the pet
+  bool newPet;    // test hook only: start a new pet, as a first boot does
+  bool fastPower; // test hook only: power's timers count seconds (powerFast())
+  bool unplugged; // test hook only: power acts as if on battery (powerUnplugged())
 };
 
 InputEvents readInput();  // call once per loop, after M5.update()
