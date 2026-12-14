@@ -54,7 +54,7 @@ def step(values, current, n=1):
 
 def pet_actions(s):
     boot(s)
-    for c, line in (("a", "BtnA: hop"), ("b", "BtnB: blink"), ("p", "BtnPWR: squeak")):
+    for c, line in (("a", "BtnA: hop"), ("p", "BtnPWR: squeak")):
         s.send(c)
         need(s, line)
     if state(s)["mode"] != "pet":

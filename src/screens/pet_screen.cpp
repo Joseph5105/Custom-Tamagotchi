@@ -14,6 +14,8 @@ static bool bobUp = false;                // 2-frame idle bob
 static uint32_t lastBob = 0;
 static uint32_t hopUntil = 0;             // cat is mid-hop until this time
 static uint32_t blinkUntil = 0;           // eyes closed until this time
+static uint32_t lastBlink = 0;
+static uint32_t blinkGap = 3000;          // the next blink comes this long after the last
 static bool wasAnimating = false;
 
 static void drawCat(int yOffset, bool eyesClosed) {
@@ -57,20 +59,20 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
     dirty = true;
   }
 
+  // Idle blink at a random 3-7 s interval
+  if (now - lastBlink >= blinkGap) {
+    lastBlink = now;
+    blinkGap = random(3000, 7001);
+    blinkUntil = now + 300;
+    dirty = true;
+  }
+
   // A (front), short press: hop with a happy chirp
   if (in.aClick) {
     M5.Speaker.tone(2000, 80);
     hopUntil = now + 200;
     dirty = true;
     Serial.println("BtnA: hop");
-  }
-
-  // B (side): slow blink
-  if (in.bPress) {
-    M5.Speaker.tone(1000, 80);
-    blinkUntil = now + 300;
-    dirty = true;
-    Serial.println("BtnB: blink");
   }
 
   // PWR (left side): little squeak
