@@ -47,6 +47,11 @@ static void save(const char* why) {
   }
 }
 
+void setClock(uint32_t epoch) {
+  pet.lastTickEpoch += epoch - clockNow();
+  clockSet(epoch);
+}
+
 void setup() {
   auto cfg = M5.config();
   M5.begin(cfg);
@@ -90,7 +95,7 @@ void loop() {
 
   if (in.query) printState();
 
-  // A change that isn't time passing (an action, a new pet) is saved at once.
+  // A change that isn't time passing (an action, Set clock, a new pet) is saved at once.
   const PetState before = pet;
   if (in.newPet) {
     pet = petNew(clockNow());

@@ -22,6 +22,9 @@ extern const Screen settingsScreen;  // src/screens/settings_screen.cpp
 // change it only through petApply().
 extern PetState pet;
 
+// Set clock (main.cpp). The pet's last tick moves with the clock, so setting it passes no time.
+void setClock(uint32_t epoch);
+
 // For the test hook's [state] line, which main.cpp prints
-const char* settingsSelName();       // "bright" or "volume"
+const char* settingsSelName();       // "bright", "volume" or "time"
 const char* petBarName();            // "hidden", or the selected action-bar icon
