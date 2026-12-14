@@ -104,6 +104,20 @@ void petTick(PetState& s, uint32_t minutes) {
   for (uint32_t i = 0; i < minutes && s.stage != Stage::Gone; i++) stepMinute(s);
 }
 
+void petCatchUp(PetState& s, uint32_t nowEpoch) {
+  if (s.stage == Stage::Gone) return;
+  if (nowEpoch < s.lastTickEpoch) {
+    s.lastTickEpoch = nowEpoch;
+    return;
+  }
+  uint32_t minutes = (nowEpoch - s.lastTickEpoch) / 60;
+  if (minutes > CATCH_UP_MAX_MINUTES) {
+    s.lastTickEpoch += (minutes - CATCH_UP_MAX_MINUTES) * 60;  // the time past the cap never happened
+    minutes = CATCH_UP_MAX_MINUTES;
+  }
+  petTick(s, minutes);
+}
+
 bool petApply(PetState& s, Action a) {
   const Rule& rule = RULES[static_cast<uint8_t>(a)];
   if (s.stage == Stage::Gone || !allowed(rule.needs, s)) return false;

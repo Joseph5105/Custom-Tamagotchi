@@ -23,14 +23,14 @@ Preconditions:
 - Baseline preconditions from the README.
 - `LOG=.claude/verify-evidence/pet-stats-$(date +%Y%m%d-%H%M%S).log`
 
-- **Start, decay, Feed, poop, Clean, Sleep and Wake.** Run `DRIVE --reset --log $LOG 'send:?' 'expect:stage=Baby full=80 happy=80 hyg=100 energy=100 poops=0 asleep=0 sick=0 age=0' 'send:t' 'expect:[hook] t' 'send:?' 'expect:full=65 happy=68 hyg=93 energy=90' 'send:ba' 'expect:Action: Feed' 'send:?' 'expect:full=90' 'send:tt' 'send:?' 'expect:poops=1' 'send:bbba' 'expect:Action: Clean' 'send:?' 'expect:hyg=100 energy=70 poops=0' 'send:bba' 'expect:Action: Sleep' 'send:?' 'expect:asleep=1' 'send:b' 'send:?' 'expect:bar=Wake' 'send:a' 'expect:Action: Wake' 'send:?' 'expect:asleep=0 sick=0 age=180'`. Exit `0`. Every `[state]` after an action shows the change and nothing else moved.
-- **Sick, then Medicine.** Run `DRIVE --reset --log $LOG 'send:ttttttttt' 'send:?' 'expect:poops=3 asleep=0 sick=0 age=540' 'send:t' 'send:?' 'expect:sick=1 age=600' 'send:bba' 'expect:Action: Play (refused)' 'send:bbbba' 'expect:Bar: Medicine' 'expect:Action: Medicine' 'send:?' 'expect:sick=0'`. Exit `0`.
+- **Start, decay, Feed, poop, Clean, Sleep and Wake.** Run `DRIVE --reset --log $LOG 'send:n' 'expect:Pet: new' 'send:?' 'expect:stage=Baby full=80 happy=80 hyg=100 energy=100 poops=0 asleep=0 sick=0 age=0' 'send:t' 'expect:[hook] t' 'send:?' 'expect:full=65 happy=68 hyg=93 energy=90' 'send:ba' 'expect:Action: Feed' 'send:?' 'expect:full=90' 'send:tt' 'send:?' 'expect:poops=1' 'send:bbba' 'expect:Action: Clean' 'send:?' 'expect:hyg=100 energy=70 poops=0' 'send:bba' 'expect:Action: Sleep' 'send:?' 'expect:asleep=1' 'send:b' 'send:?' 'expect:bar=Wake' 'send:a' 'expect:Action: Wake' 'send:?' 'expect:asleep=0 sick=0 age=180'`. Exit `0`. Every `[state]` after an action shows the change and nothing else moved.
+- **Sick, then Medicine.** Run `DRIVE --reset --log $LOG 'send:n' 'expect:Pet: new' 'send:ttttttttt' 'send:?' 'expect:poops=3 asleep=0 sick=0 age=540' 'send:t' 'send:?' 'expect:sick=1 age=600' 'send:bba' 'expect:Action: Play (refused)' 'send:bbbba' 'expect:Bar: Medicine' 'expect:Action: Medicine' 'send:?' 'expect:sick=0'`. Exit `0`.
 
 `regress.py` runs these as `pet-stats` and `pet-sick`. Both also check that a refused action prints `(refused)` and an accepted one does not.
 
 ## Gotchas
 
-- The pet is not saved until milestone 5. `--reset` always brings back a new pet.
-- The pet also ticks once per real minute after boot. Run each recipe right after its `--reset` and keep it under a minute, or the exact numbers drift by one tick. The `age=` checks catch that.
+- The pet is saved, so `--reset` brings back the last pet. `send:n` starts a new one. It replaces the user's pet, so copy the NVS first (see SKILL.md, Cleanup).
+- The pet also ticks once per real minute. Run each recipe right after its `n` and keep it under a minute, or the exact numbers drift by one tick. The `age=` checks catch that.
 - `expect:` matches a substring, and the pet fields sit in a fixed order: `stage full happy hyg energy poops asleep sick age mistakes`. Write a multi-field expect in that order.
 - Each `t` is one serial char. The firmware handles one char per loop, so `send:ttt` is three separate hours.
