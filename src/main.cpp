@@ -7,6 +7,7 @@
 #include "power.h"
 #include "screen.h"
 #include "settings.h"
+#include "sound.h"
 #include "storage.h"
 
 constexpr uint32_t SAVE_EVERY_MS = 5 * 60000;
@@ -87,7 +88,7 @@ void setup() {
   if (wake == Wake::Timer) Serial.printf("Care: %s\n", care ? "needed" : "none");
   powerBegin(wake, wake != Wake::Timer || care);
   applySettings();
-  if (care) M5.Speaker.tone(2400, 300);
+  if (care) soundPlay(jingle::Care);
 
   displayBegin();
   screen(current).enter();
@@ -96,6 +97,7 @@ void setup() {
 
 void loop() {
   M5.update();
+  soundUpdate();
   InputEvents in = readInput();
   uint32_t now = millis();
 
@@ -131,7 +133,7 @@ void loop() {
   ScreenId next = power == PowerState::Off ? current : screen(current).update(in, now);
   if (pet != before) save("change");
   if (next != current) {
-    M5.Speaker.tone(1500, 60);
+    soundTone(1500, 60);
     screen(current).exit();
     current = next;
     screen(current).enter();

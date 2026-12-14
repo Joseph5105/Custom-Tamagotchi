@@ -4,6 +4,7 @@
 #include "input.h"
 #include "pet.h"
 #include "screen.h"
+#include "sound.h"
 #include "sprites.h"
 
 constexpr int SCALE = 4;                  // each sprite pixel = 4x4 screen pixels
@@ -35,17 +36,17 @@ static_assert(CAT_TOP + BOB_PX + SPR_H <= POOP_TOP && POOP_TOP + ICON_PX <= 240,
 // A bar item does a pet action, or opens the Stats screen when it has none.
 struct BarItem {
   const uint8_t (*icon)[ICON_SIZE];
-  uint16_t toneHz;                        // plays when A does the pet action
+  const Note* jingle;                     // plays when A does the pet action
   std::optional<Action> action;
 };
 
 static const BarItem BAR[] = {
-  {ICON_FEED,     2600, Action::Feed},
-  {ICON_PLAY,     3200, Action::Play},
-  {ICON_CLEAN,    2300, Action::Clean},
-  {ICON_SLEEP,     800, Action::Sleep},     // a toggle: Wake while the pet sleeps
-  {ICON_MEDICINE, 2000, Action::Medicine},  // shown only while the pet is sick
-  {ICON_STATS,       0, std::nullopt},
+  {ICON_FEED,     jingle::Eat,      Action::Feed},
+  {ICON_PLAY,     jingle::Play,     Action::Play},
+  {ICON_CLEAN,    jingle::Clean,    Action::Clean},
+  {ICON_SLEEP,    jingle::Sleep,    Action::Sleep},     // a toggle: Wake while the pet sleeps
+  {ICON_MEDICINE, jingle::Medicine, Action::Medicine},  // shown only while the pet is sick
+  {ICON_STATS,    nullptr,          std::nullopt},
 };
 constexpr int NUM_BAR = sizeof(BAR) / sizeof(BAR[0]);
 
@@ -193,7 +194,7 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
     if (in.bPress) {                      // B: next icon, wrapping after Stats
       selected = nextShown(selected);
       barInputAt = now;
-      M5.Speaker.tone(1200, 30);
+      soundTone(1200, 30);
       Serial.printf("Bar: %s\n", itemName(selected));
       dirty = true;
     } else if (in.aClick) {               // A: do the selected item
@@ -201,17 +202,17 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
       std::optional<Action> action = itemAction(selected);
       if (!action) return ScreenId::Stats;  // exit() hides the bar
       if (petApply(pet, *action)) {
-        M5.Speaker.tone(BAR[selected].toneHz, 100);
+        soundPlay(BAR[selected].jingle);
         hopUntil = now + 200;
         Serial.printf("Action: %s\n", name);
       } else {
-        M5.Speaker.tone(300, 150);        // low buzz: the pet won't do that now
+        soundTone(300, 150);              // low buzz: the pet won't do that now
         Serial.printf("Action: %s (refused)\n", name);
       }
       hideBar("action");
       dirty = true;
     } else if (in.pwrClick) {
-      M5.Speaker.tone(800, 40);
+      soundTone(800, 40);
       hideBar("pwr");
       dirty = true;
     } else if (now - barInputAt >= BAR_TIMEOUT_MS) {
@@ -222,16 +223,16 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
     barShown = true;
     if (!itemShown(selected)) selected = nextShown(selected);  // Medicine left once cured
     barInputAt = now;
-    M5.Speaker.tone(1200, 30);
+    soundTone(1200, 30);
     Serial.println("Bar: show");
     dirty = true;
   } else if (in.aClick) {                 // A (front), short press: hop with a happy chirp
-    M5.Speaker.tone(2000, 80);
+    soundTone(2000, 80);
     hopUntil = now + 200;
     dirty = true;
     Serial.println("BtnA: hop");
   } else if (in.pwrClick) {               // PWR (left side): little squeak
-    M5.Speaker.tone(3000, 60);
+    soundTone(3000, 60);
     Serial.println("BtnPWR: squeak");
   }
 
