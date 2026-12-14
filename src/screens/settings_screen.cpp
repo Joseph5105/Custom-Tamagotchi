@@ -111,10 +111,8 @@ static void printInfo() {
                 (unsigned long)(ESP.getFreeHeap() / 1024));
 }
 
-void printState(const char* mode) {
-  Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s\n", mode,
-                BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
-                selected == ITEM_BRIGHTNESS ? "bright" : "volume");
+const char* settingsSelName() {
+  return selected == ITEM_BRIGHTNESS ? "bright" : "volume";
 }
 
 static void settingsEnter() {
