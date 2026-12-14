@@ -7,7 +7,7 @@
 
 This document has three parts:
 
-- **Part A: How it works today.** The toolchain, the hardware, and the code as of milestone 4.
+- **Part A: How it works today.** The toolchain, the hardware, and the code as of milestone 5.
 - **Part B: Proposed design.** The structure and decisions that carry the project through milestones 3–8.
 - **Part C: Milestone plan.** What each milestone builds, in which module, and how to prove it works.
 
@@ -103,7 +103,7 @@ There are two build environments:
 
 ---
 
-## 3. 🧠 What the Code Does Today (milestone 4)
+## 3. 🧠 What the Code Does Today (milestone 5)
 
 ```mermaid
 flowchart TD
@@ -112,9 +112,10 @@ flowchart TD
     subgraph SETUP["setup() · runs ONCE"]
         direction TB
         S1["M5.begin(cfg)"]
-        S2["loadSettings() + applySettings()<br/>brightness, volume from flash<br/>petNew(): a new pet (no save until M5)"]
+        S2["loadSettings() + applySettings()<br/>brightness, volume from flash"]
+        S4["loadPet() · clockBegin()<br/>petCatchUp(pet, clockNow())<br/>or petNew() if no save · save"]
         S3["displayBegin(): one full-screen canvas<br/>Pet enter(): draw kitten"]
-        S1 --> S2 --> S3
+        S1 --> S2 --> S4 --> S3
     end
 
     SETUP --> LOOP
@@ -123,12 +124,13 @@ flowchart TD
         direction TB
         L1["M5.update()"]
         L2["readInput()<br/>buttons → InputEvents<br/>(+ serial in test build)"]
-        LT["every 60 s: petTick(pet, 1)<br/>(test build: t = petTick(pet, 60))"]
-        L3["next = current screen's update(in, now)<br/>Pet: bob · blink · hop · squeak · condition · action bar → petApply(), Stats item → Stats, hold A → Settings<br/>Stats: A / hold A / PWR → Pet<br/>Settings: B next · A change, hold A / PWR → Pet"]
+        LT["petCatchUp(pet, clockNow()): a minute at a time<br/>(test build: t = petTick(pet, 60), n = new pet)"]
+        L3["next = current screen's update(in, now)<br/>Pet: bob · blink · hop · squeak · condition · action bar → petApply(), Stats item → Stats, hold A → Settings<br/>Stats: A / hold A / PWR → Pet<br/>Settings: B next · A change · Time → Set clock, hold A / PWR → Pet"]
+        LS["pet changed? → save<br/>5 min since a save? → save"]
         L4{"next ≠ current?"}
-        L5["change tone<br/>old exit() · new enter()<br/>(Settings exit saves)"]
+        L5["change tone<br/>old exit() · new enter() · save<br/>(Settings exit saves settings)"]
         L6["delay(10 ms)"]
-        L1 --> L2 --> LT --> L3 --> L4
+        L1 --> L2 --> LT --> L3 --> LS --> L4
         L4 -- yes --> L5 --> L6
         L4 -- no --> L6
         L6 --> L1
@@ -138,22 +140,26 @@ flowchart TD
     classDef code fill:#166534,stroke:#4ade80,color:#fff
     classDef input fill:#a16207,stroke:#fde047,color:#fff
     class PWR power
-    class S1,S2,S3,LT,L4,L5,L6 code
+    class S1,S2,S3,S4,LT,LS,L4,L5,L6 code
     class L1,L2,L3 input
 ```
 
 | File | Owns |
 |---|---|
-| `src/main.cpp` | `setup()`, `loop()`, the screen table, the only code that changes screens, the one `PetState` and its once-a-minute tick, and the `[state]` test-hook line |
+| `src/main.cpp` | `setup()`, `loop()`, the screen table, the only code that changes screens, the one `PetState`, its catch-up, when it is saved, `setClock()`, and the `[state]` test-hook line |
 | `include/screen.h` | `ScreenId` and `Screen {enter, update, exit}` |
 | `src/screens/pet_screen.cpp` | The pet screen, its animation timers, the pet's condition cues, the action bar, and the `bar=` field of `[state]` |
 | `src/screens/stats_screen.cpp` | The Stats screen: the four stats as bars, then stage, age, poops, sleep, health, and care mistakes |
-| `src/screens/settings_screen.cpp` | The Settings screen, its cursor, and the `[settings]` info line |
-| `src/settings.cpp` | The brightness and volume values, and their save in NVS namespace `tama` |
+| `src/screens/settings_screen.cpp` | The Settings screen, its cursor, the Set clock editor, and the `[settings]` info line |
+| `src/settings.cpp` | The brightness and volume values, and pushing them to the hardware |
+| `include/clock.h`, `src/clock.cpp` | `clockNow()`: Unix seconds from the RTC, or from the save when the RTC has no time, then counting `millis()`. `clockSet()` for Set clock |
+| `include/storage.h`, `src/storage.cpp` | NVS namespace `tama`: the settings keys and the pet blob `pet`. Skips a write that would change nothing |
+| `include/save_format.h`, `src/save_format.cpp` | The pet blob's bytes: encode, decode, CRC-16. Plain C++ |
+| `include/calendar.h` | Calendar date ↔ Unix seconds, for the RTC and Set clock. Plain C++ |
 | `src/display.cpp` | The one full-screen `M5Canvas` that every screen draws into |
 | `src/input.cpp` | `readInput()`: turns M5 button state (and test-build serial chars) into one `InputEvents` per loop |
-| `include/pet.h`, `src/pet.cpp` | `PetState`, `petNew()`, `petTick()`, `petApply()`: the decay rates and the action table. Plain C++ with no M5 include |
-| `test/test_pet/` | Native unit tests for the pet model, run on the Mac with `pio test -e native` |
+| `include/pet.h`, `src/pet.cpp` | `PetState`, `petNew()`, `petTick()`, `petCatchUp()`, `petApply()`: the decay rates, the catch-up guards, and the action table. Plain C++ with no M5 include |
+| `test/test_pet/`, `test/test_save/`, `test/test_calendar/` | Native unit tests for the pet model, the save blob, and the calendar math, run on the Mac with `pio test -e native` |
 | `include/sprites.h` | The 32×40 kitten, drawn ×4, and the 10×10 icons, drawn ×2: the action bar, Medicine, and the poop |
 
 > 💡 **Key idea:** every microcontroller program has this shape. `setup()` prepares
@@ -333,8 +339,8 @@ flowchart TB
 | Module | Files | Owns | Never does |
 |---|---|---|---|
 | `pet` | `include/pet.h` ✅, `src/pet.cpp` ✅ | `PetState`, the decay and action rules, evolution (M7) | Touch M5, the screen, flash, or time sources |
-| `clock` | `src/clock.cpp` | Current Unix time, from the RTC or a fallback | Know about the pet |
-| `storage` | `src/storage.cpp` | Serializing `PetState` and `Settings` to NVS | Decide *when* to save (`main` decides) |
+| `clock` | `src/clock.cpp` ✅ | Current Unix time, from the RTC or a fallback | Know about the pet |
+| `storage` | `src/storage.cpp` ✅, `src/save_format.cpp` ✅ | Serializing `PetState` and `Settings` to NVS | Decide *when* to save (`main` decides) |
 | `input` | `src/input.cpp` ✅ exists | One `InputEvents` per loop | Know which screen is showing |
 | `display` | `src/display.cpp` ✅ exists | The single full-screen `M5Canvas` | Hold game state |
 | `screens/*` | `src/screens/*.cpp` ✅ pet, stats, settings | Their own cursor and animation timers | Change the screen directly. They *return* the next screen |
@@ -593,7 +599,7 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 | **3a** ✅ | Screen interface + shared canvas. **No behavior change** | `screen.h`, `display`, `screens/pet_screen`, `screens/settings_screen`. `main` shrinks to the table | Device: all existing pet-actions and settings recipes still pass, unchanged |
 | **3b** ✅ | Action bar: Feed / Play / Clean / Sleep / Stats | `pet_screen`, `pet.h` (Action enum only, actions not working yet) | Device: B shows the bar and steps through the icons, A on each logs the action |
 | **4** ✅ | Stats + decay, the Stats screen | `pet` (full), `screens/stats_screen`, `[env:native]` + `test/test_pet/` | Native: the 4 invariants (§ 8) pass. Device: time warp `t` (+60 min) lowers `fullness` by 15 in `[state]`, and Feed raises it |
-| **5** | Save + RTC catch-up | `storage`, `clock`, Set clock in Settings | Device: change stats, `--reset`, and `[state]` shows the same stats minus exactly the elapsed decay. Risk #1 resolved first |
+| **5** ✅ | Save + RTC catch-up | `storage`, `clock`, Set clock in Settings | Device: change stats, `--reset`, and `[state]` shows the same stats minus exactly the elapsed decay. Risk #1 resolved first |
 | **6** | Dim, screen off, deep sleep, timer wake | `power` | Device: after the idle timeouts, serial shows `sleep`, then on button A `Booted` + catch-up. Battery % measured over a night |
 | **7** | Evolution, jingles | evolution table in `pet`, `sound`, new sprites | Native: a scripted 6-day tick sequence reaches Adult and the right form for a given mistake count. Device: the jingle plays without stalling the loop (bob stays at 500 ms) |
 | **8** | Wi-Fi companion app | `net`, LittleFS `data/` | Device: `curl http://192.168.4.1/api/pet` returns the same stats as `[state]`. POST Feed changes both. Free heap stays > 60 KB with Wi-Fi on |
@@ -643,7 +649,21 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 - `[env:native]` uses `test_build_src = yes` and `build_src_filter = -<*> +<pet.cpp>`, so it compiles only `pet.cpp`. Every other file in `src/` includes M5Unified. This keeps the § 8 layout (`include/pet.h`, `src/pet.cpp`) instead of moving the pet into `lib/`. `default_envs = m5stick-c` keeps a plain `pio run` from building the native env, which has no `main()`. It also stops `pio run -t upload` from flashing both device builds in turn.
 - `test/test_pet/` has 21 tests: 17 examples of the rules, and one property test per invariant. Each property test runs 300 random pets through 100 random ticks and actions, with a fixed xorshift seed.
 
-**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4).
+**Notes from 5.**
+
+- Risk 1 came first and needed no build change (§ 13). The RTC had never been set. Set clock writes it, and `clock` counts a failed read or the BM8563's voltage-low flag as "no RTC time".
+- `clock` reads the RTC once at boot and once on Set clock. In between it counts `millis()` from that reading, folding whole seconds into its base each call, so `millis()` wrapping after 49 days does no harm. It never steps backwards while the Stick runs, and it doesn't read I²C 100 times a second. Without an RTC time, it counts from the save's `lastTickEpoch`, because the § 10 blob has no separate "saved at" time. On that path the pet loses the time the Stick was off, plus up to the minute before its last save.
+- The Stick has no time zone. The clock keeps local time and counts it as Unix seconds, as if local time were UTC. Catch-up only needs differences, so this is enough until M8's NTP, which will need a time-zone setting.
+- `petCatchUp(pet, now)` in `pet` holds the § 10 guards, so they are unit-tested. If the clock went backwards, the pet keeps its stats and its `lastTickEpoch` becomes `now`. Leaving the old time in place would freeze the pet until the clock passed it again. Past the 7-day cap, the extra time is skipped by moving `lastTickEpoch` forward, so the next catch-up doesn't count it again. A `Gone` pet stays untouched, keeping invariant 3.
+- Live play calls the same `petCatchUp(pet, clockNow())` every loop, in place of M4's 60-second `millis()` timer. Catch-up and live play are one path, and a native test checks that catch-up in one call, in many small calls, and as N single ticks all agree.
+- The blob is 31 bytes: `TAMA`, then every `PetState` field in order (little-endian, M4's minute counters included), then a CRC-16/CCITT-FALSE. `PetState.version` is the blob's version byte, so there is no second version number. A wrong size, magic, CRC, or version reads as "no save", and the Stick starts a new pet. A native test pins the bytes, so a field change without a version bump fails.
+- `main` saves when anything but time changes the pet. It compares the pet before and after the screen's `update()`, which catches actions and Set clock without screens reporting them. It also saves on every screen change, every 5 minutes, and after boot's catch-up. Time passing alone (the live minute, `t`) waits for one of those. `storage` keeps the bytes it last wrote, so an unchanged pet is never written. Each write prints `Saved: <why>`. Saving before deep sleep comes with M6.
+- `storage` now owns the settings keys too, moved unchanged from `settings.cpp`, as the 3a notes planned. `DEFAULT_SETTINGS` moved to `settings.h`.
+- Set clock is Settings' third item. Its label is Time, because "Clock" next to HH:MM overlapped at text size 2. The editor sets hour, minute, year, month, and day. The date is there whether or not the RTC works. Without an RTC it lasts until power-off, as the time does. Closing applies the change as a step from the time now, which keeps the seconds. `main`'s `setClock()` moves the pet's `lastTickEpoch` by the same step, so setting the clock never makes the pet catch up a jump, or skip one as a backwards clock.
+- The info area of Settings shows the date (or "no RTC"), and its Time row went away, since the Time item shows it.
+- Free heap with Settings open: 229 KB before M5, 228 KB after. Flash use grew 5.9 KB (542,463 to 548,343 B, 42% of the app slot) and static RAM 72 B.
+
+**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4). M5 added `n`, a new pet as at a first boot, so recipes don't depend on the saved pet, and `[state]` fields `epoch=`, `clock=rtc|millis`, `last=` (the pet's last tick), and `board=`. `regress.py` copies the NVS before its recipes and writes it back after, so the user's pet returns.
 
 ---
 
@@ -657,18 +677,19 @@ flowchart TD
     SRC --> MAIN["main.cpp ✅<br/>conductor: screen table, save timing"]
     SRC --> INP["input.cpp ✅ · display.cpp ✅"]
     SRC --> SET["settings.cpp ✅<br/>values + NVS save"]
-    SRC --> PETD["pet.cpp ✅<br/>decay + action rules"]
-    SRC --> PETC["clock.cpp · storage.cpp<br/>sound.cpp · power.cpp · net.cpp"]
+    SRC --> PETD["pet.cpp ✅<br/>decay, catch-up, action rules"]
+    SRC --> SAVE["clock.cpp ✅ · storage.cpp ✅<br/>save_format.cpp ✅"]
+    SRC --> PETC["sound.cpp · power.cpp · net.cpp"]
     SRC --> SCR["📁 screens/ ✅<br/>pet_screen · stats_screen · settings_screen"]
-    ROOT --> INC["📁 include/<br/>sprites.h ✅ · settings.h ✅ · input.h ✅<br/>screen.h ✅ · display.h ✅ · pet.h ✅ · …"]
-    ROOT --> TEST["📁 test/test_pet/ ✅<br/>native unit tests"]
+    ROOT --> INC["📁 include/<br/>sprites.h ✅ · settings.h ✅ · input.h ✅<br/>screen.h ✅ · display.h ✅ · pet.h ✅<br/>clock.h ✅ · storage.h ✅ · save_format.h ✅ · calendar.h ✅ · …"]
+    ROOT --> TEST["📁 test/ ✅<br/>test_pet · test_save · test_calendar<br/>native unit tests"]
     ROOT --> DATA["📁 data/<br/>web app files for LittleFS (M8)"]
     ROOT --> DOC["📄 ARCHITECTURE.md · README.md"]
 
     classDef done fill:#166534,stroke:#4ade80,color:#fff
     classDef cfg fill:#1e3a8a,stroke:#60a5fa,color:#fff
     classDef future fill:#6b21a8,stroke:#c084fc,color:#fff
-    class MAIN,INP,SET,PETD,SCR,TEST done
+    class MAIN,INP,SET,PETD,SAVE,SCR,TEST done
     class INI,ROOT,SRC,INC,DOC cfg
     class PETC,DATA future
 ```
@@ -686,7 +707,7 @@ flowchart LR
     M2["✅ 2. Idle animation<br/>+ 2b Settings"]
     M3["✅ 3. Screens +<br/>action bar"]
     M4["✅ 4. Pet model +<br/>stats + native tests"]
-    M5["5. Save +<br/>RTC catch-up"]
+    M5["✅ 5. Save +<br/>RTC catch-up"]
     M6["6. Deep sleep"]
     M7["7. Evolution<br/>+ sound"]
     M8["8. 📡 Wi-Fi app"]
@@ -695,9 +716,9 @@ flowchart LR
     classDef done fill:#166534,stroke:#4ade80,color:#fff
     classDef next fill:#c2410c,stroke:#fdba74,color:#fff
     classDef later fill:#1e3a8a,stroke:#60a5fa,color:#fff
-    class M0,M1,M2,M3,M4 done
-    class M5 next
-    class M6,M7,M8 later
+    class M0,M1,M2,M3,M4,M5 done
+    class M6 next
+    class M7,M8 later
 ```
 
 ---
@@ -710,6 +731,7 @@ flowchart LR
 | ⬆️ Build + upload | `~/.platformio/penv/bin/pio run -t upload` |
 | 🧪 Upload the test build | `~/.platformio/penv/bin/pio run -e m5stick-c-test -t upload` |
 | 🧪 Run native unit tests (M4+) | `~/.platformio/penv/bin/pio test -e native` |
+| 💾 Copy the settings and pet save off the Stick | `~/.platformio/packages/tool-esptool/esptool --port /dev/cu.usbserial-<id> read-flash 0x9000 0x5000 nvs.bin` (`write-flash 0x9000 nvs.bin` puts it back) |
 | 👀 Watch Serial output | `~/.platformio/penv/bin/pio device monitor` (Ctrl+C to quit) |
 | 🔍 Read chip info | `~/.platformio/penv/bin/pio pkg exec -p tool-esptoolpy -- esptool.py flash_id` |
 | 🧹 Clean build | `~/.platformio/penv/bin/pio run -t clean` |
