@@ -19,7 +19,7 @@ extern const Screen statsScreen;     // src/screens/stats_screen.cpp
 extern const Screen settingsScreen;  // src/screens/settings_screen.cpp
 
 // The one pet. main.cpp owns it and moves its time forward. Screens draw it and
-// change it only through petApply().
+// change it only through petApply() and petStartOver().
 extern PetState pet;
 
 // Set clock (main.cpp). The pet's last tick moves with the clock, so setting it passes no time.
@@ -28,3 +28,4 @@ void setClock(uint32_t epoch);
 // For the test hook's [state] line, which main.cpp prints
 const char* settingsSelName();       // "bright", "volume" or "time"
 const char* petBarName();            // "hidden", or the selected action-bar icon
+uint32_t    petBobGapMs();           // the longest time between two bobs since the last call

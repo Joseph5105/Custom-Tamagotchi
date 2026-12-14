@@ -64,6 +64,105 @@ const uint8_t CAT_PIXELS[CAT_H][CAT_W] = {
   {0,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,0},  // .......KKKKKK......KKKKKK.......
 };
 
+// The adult, Elder and Gone forms recolor CAT_PIXELS, index for index. Baby, Child and Teen keep
+// CAT_PALETTE and grow by their drawing scale instead.
+
+const uint16_t GOLDEN_PALETTE[] = {  // Golden adult: few care mistakes
+  0x0000,  // 0 transparent
+  0x6A21,  // 1 outline rgb(110, 70, 10)
+  0xFE47,  // 2 fur rgb(250, 200, 60)
+  0xE4A3,  // 3 stripe rgb(225, 150, 30)
+  0xFF55,  // 4 paws rgb(255, 235, 170)
+  0xFFDD,  // 5 chest and muzzle rgb(255, 250, 235)
+  0xF4B4,  // 6 ears and nose rgb(240, 150, 165)
+  0x1882,  // 7 eye rgb(25, 18, 18)
+  0xFFFF,  // 8 eye shine rgb(255, 255, 255)
+};
+
+const uint16_t TABBY_PALETTE[] = {  // Tabby adult: some
+  0x0000,  // 0 transparent
+  0x3186,  // 1 outline rgb(50, 50, 55)
+  0x94B4,  // 2 fur rgb(150, 150, 160)
+  0x5AED,  // 3 stripe rgb(95, 95, 105)
+  0xD6BB,  // 4 paws rgb(215, 215, 220)
+  0xF79E,  // 5 chest and muzzle rgb(240, 240, 240)
+  0xE4B4,  // 6 ears and nose rgb(230, 150, 160)
+  0x1882,  // 7 eye rgb(25, 18, 18)
+  0xFFFF,  // 8 eye shine rgb(255, 255, 255)
+};
+
+const uint16_t SCRUFFY_PALETTE[] = {  // Scruffy adult: many
+  0x0000,  // 0 transparent
+  0x28E2,  // 1 outline rgb(40, 30, 20)
+  0x7AE8,  // 2 fur rgb(120, 95, 70)
+  0x51E5,  // 3 stripe rgb(80, 60, 40)
+  0x940C,  // 4 paws rgb(150, 130, 100)
+  0xAD11,  // 5 chest and muzzle rgb(170, 160, 140)
+  0xAB6D,  // 6 ears and nose rgb(170, 110, 110)
+  0x1882,  // 7 eye rgb(25, 18, 18)
+  0xCE59,  // 8 eye shine rgb(200, 200, 200)
+};
+
+const uint16_t ELDER_PALETTE[] = {  // Elder: silver
+  0x0000,  // 0 transparent
+  0x5ACC,  // 1 outline rgb(90, 90, 100)
+  0xDEFC,  // 2 fur rgb(220, 220, 225)
+  0xBDD8,  // 3 stripe rgb(185, 185, 195)
+  0xF79E,  // 4 paws rgb(240, 240, 240)
+  0xFFDF,  // 5 chest and muzzle rgb(250, 250, 250)
+  0xE556,  // 6 ears and nose rgb(230, 170, 180)
+  0x2946,  // 7 eye rgb(40, 40, 50)
+  0xFFFF,  // 8 eye shine rgb(255, 255, 255)
+};
+
+const uint16_t GHOST_PALETTE[] = {  // Gone: a pale ghost, drawn with its eyes shut
+  0x0000,  // 0 transparent
+  0x6C17,  // 1 outline rgb(110, 130, 190)
+  0xCEFF,  // 2 fur rgb(205, 220, 250)
+  0xBE5E,  // 3 stripe rgb(185, 200, 240)
+  0xDF5F,  // 4 paws rgb(220, 232, 255)
+  0xEF9F,  // 5 chest and muzzle rgb(235, 242, 255)
+  0xCE9F,  // 6 ears and nose rgb(200, 210, 250)
+  0x5B32,  // 7 eye rgb(90, 100, 150)
+  0xEF9F,  // 8 eye shine rgb(235, 242, 255)
+};
+
+// The Egg, 16 x 20, drawn x4. Same format as the kitten, with its own palette.
+
+constexpr int EGG_W = 16;
+constexpr int EGG_H = 20;
+
+const uint16_t EGG_PALETTE[] = {
+  0x0000,  // 0 . transparent
+  0x5162,  // 1 K outline rgb(80, 45, 20)
+  0xFF9A,  // 2 S shell rgb(250, 240, 215)
+  0xED0A,  // 3 O spot, the kitten's fur rgb(236, 160, 80)
+  0xDE54,  // 4 D shade rgb(220, 200, 165)
+};
+
+const uint8_t EGG_PIXELS[EGG_H][EGG_W] = {
+  {0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0},  // ......KKKK......
+  {0,0,0,0,1,1,2,2,2,2,1,1,0,0,0,0},  // ....KKSSSSKK....
+  {0,0,0,1,2,2,2,2,2,2,2,2,1,0,0,0},  // ...KSSSSSSSSK...
+  {0,0,1,2,2,2,3,3,2,2,2,2,2,1,0,0},  // ..KSSSOOSSSSSK..
+  {0,0,1,2,2,3,3,3,3,2,2,2,2,1,0,0},  // ..KSSOOOOSSSSK..
+  {0,1,2,2,2,2,3,3,2,2,2,2,2,2,1,0},  // .KSSSSOOSSSSSSK.
+  {0,1,2,2,2,2,2,2,2,2,2,3,3,2,1,0},  // .KSSSSSSSSSOOSK.
+  {0,1,2,2,2,2,2,2,2,2,3,3,3,3,1,0},  // .KSSSSSSSSOOOOK.
+  {1,2,2,2,2,2,2,2,2,2,2,3,3,2,2,1},  // KSSSSSSSSSSOOSSK
+  {1,2,2,3,3,2,2,2,2,2,2,2,2,2,2,1},  // KSSOOSSSSSSSSSSK
+  {1,2,3,3,3,3,2,2,2,2,2,2,2,2,2,1},  // KSOOOOSSSSSSSSSK
+  {1,2,2,3,3,2,2,2,2,2,3,3,2,2,2,1},  // KSSOOSSSSSOOSSSK
+  {1,2,2,2,2,2,2,2,2,3,3,3,3,2,2,1},  // KSSSSSSSSOOOOSSK
+  {1,4,2,2,2,2,2,2,2,2,3,3,2,2,4,1},  // KDSSSSSSSSOOSSDK
+  {1,4,2,2,2,2,2,2,2,2,2,2,2,2,4,1},  // KDSSSSSSSSSSSSDK
+  {0,1,4,2,2,2,2,2,2,2,2,2,2,4,1,0},  // .KDSSSSSSSSSSDK.
+  {0,1,4,4,2,2,2,2,2,2,2,2,4,4,1,0},  // .KDDSSSSSSSSDDK.
+  {0,0,1,4,4,4,2,2,2,2,4,4,4,1,0,0},  // ..KDDDSSSSDDDK..
+  {0,0,0,1,1,4,4,4,4,4,4,1,1,0,0,0},  // ...KKDDDDDDKK...
+  {0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0},  // .....KKKKKK.....
+};
+
 // 10 x 10 icons, drawn x2: the action bar, the pet's need cues, and its poops.
 // Same format as the kitten: each pixel is an index into ICON_PALETTE, 0 = transparent.
 

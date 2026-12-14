@@ -10,6 +10,7 @@ struct InputEvents {
   bool held;      // A or B is down now. Not an event: power uses it to wake the screen at once
   bool query;     // test hook only: print a [state] line
   bool timeWarp;  // test hook only: an hour passes for the pet
+  bool minuteWarp; // test hook only: a minute passes for the pet
   bool newPet;    // test hook only: start a new pet, as a first boot does
   bool fastPower; // test hook only: power's timers count seconds (powerFast())
   bool unplugged; // test hook only: power acts as if on battery (powerUnplugged())
