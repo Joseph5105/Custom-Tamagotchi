@@ -4,6 +4,7 @@
 #include "display.h"
 #include "input.h"
 #include "pet.h"
+#include "power.h"
 #include "screen.h"
 #include "settings.h"
 #include "storage.h"
@@ -28,14 +29,15 @@ static const Screen& screen(ScreenId id) { return *entry(id).screen; }
 static void printState() {
   Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s stage=%s full=%u happy=%u"
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
-                " epoch=%lu clock=%s last=%lu board=%d\n",
+                " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld\n",
                 entry(current).mode,
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
                 settingsSelName(), petBarName(), stageName(pet.stage), pet.fullness,
                 pet.happiness, pet.hygiene, pet.energy, pet.poops, pet.asleep, pet.sick,
                 (unsigned long)pet.ageMinutes, pet.careMistakes, (unsigned long)clockNow(),
                 clockFromRtc() ? "rtc" : "millis", (unsigned long)pet.lastTickEpoch,
-                (int)M5.getBoard());
+                (int)M5.getBoard(), POWER_NAMES[static_cast<uint8_t>(powerState())], powerOnUsb(),
+                (int)M5.Power.Axp192.getVBUSCurrent(), (long)M5.Power.getBatteryCurrent());
 }
 
 static void save(const char* why) {
@@ -53,12 +55,13 @@ void setClock(uint32_t epoch) {
 }
 
 void setup() {
+  const Wake wake = powerBoot();                // before M5.begin(): a timer wake stays dark
   auto cfg = M5.config();
   M5.begin(cfg);
   Serial.begin(115200);
+  Serial.printf("Wake: %s\n", WAKE_NAMES[static_cast<uint8_t>(wake)]);
 
   loadSettings();                               // saved brightness + volume
-  applySettings();
   M5.BtnA.setHoldThresh(1000);                  // "hold A" = 1 second
 
   // Load the pet and catch up on the time it was away (ARCHITECTURE.md section 10).
@@ -78,6 +81,14 @@ void setup() {
   }
   save("boot");
 
+  // The hourly timer wake lights the screen and beeps only when the pet needs care (section 11).
+  // Otherwise the screen stays dark, and the first loop puts the Stick back to sleep.
+  const bool care = wake == Wake::Timer && petNeedsCare(pet);
+  if (wake == Wake::Timer) Serial.printf("Care: %s\n", care ? "needed" : "none");
+  powerBegin(wake, wake != Wake::Timer || care);
+  applySettings();
+  if (care) M5.Speaker.tone(2400, 300);
+
   displayBegin();
   screen(current).enter();
   Serial.println("Booted: kitty!");
@@ -88,10 +99,24 @@ void loop() {
   InputEvents in = readInput();
   uint32_t now = millis();
 
+  if (in.fastPower) powerFast();
+  if (in.unplugged) powerUnplugged();
+
   // Time passes a minute at a time, through the same catch-up as at boot.
   // The test hook's t adds an hour.
   petCatchUp(pet, clockNow());
   if (in.timeWarp) petTick(pet, 60);
+
+  // Dim, screen off, and deep sleep when idle (section 11). A press that wakes the screen is
+  // cleared from `in`, so it does nothing else. Sleeping leaves the screen, as a screen change
+  // does, and saves the pet: the wake runs setup() again, which loads and catches it up.
+  const PowerState power = powerUpdate(in, now);
+  if (power == PowerState::Sleep) {
+    screen(current).exit();
+    save("sleep");
+    powerSleep();
+    return;
+  }
 
   if (in.query) printState();
 
@@ -102,8 +127,8 @@ void loop() {
     Serial.println("Pet: new");
   }
 
-  // The only place the screen changes
-  ScreenId next = screen(current).update(in, now);
+  // The only place the screen changes. Nothing draws while the screen is off.
+  ScreenId next = power == PowerState::Off ? current : screen(current).update(in, now);
   if (pet != before) save("change");
   if (next != current) {
     M5.Speaker.tone(1500, 60);
