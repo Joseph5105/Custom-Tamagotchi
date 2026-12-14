@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "pet.h"
 
 struct InputEvents;
 
@@ -15,6 +16,10 @@ struct Screen {
 
 extern const Screen petScreen;       // src/screens/pet_screen.cpp
 extern const Screen settingsScreen;  // src/screens/settings_screen.cpp
+
+// The one pet. main.cpp owns it and moves its time forward. Screens draw it and
+// change it only through petApply().
+extern PetState pet;
 
 // For the test hook's [state] line, which main.cpp prints
 const char* settingsSelName();       // "bright" or "volume"
