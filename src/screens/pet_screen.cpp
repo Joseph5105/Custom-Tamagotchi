@@ -200,9 +200,8 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
     } else if (in.aClick) {               // A: do the selected item
       const char* name = itemName(selected);  // before the action turns Sleep into Wake
       std::optional<Action> action = itemAction(selected);
-      if (!action) {
-        Serial.printf("Action: %s\n", name);
-      } else if (petApply(pet, *action)) {
+      if (!action) return ScreenId::Stats;  // exit() hides the bar
+      if (petApply(pet, *action)) {
         M5.Speaker.tone(BAR[selected].toneHz, 100);
         hopUntil = now + 200;
         Serial.printf("Action: %s\n", name);

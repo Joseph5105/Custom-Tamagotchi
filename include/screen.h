@@ -4,7 +4,7 @@
 
 struct InputEvents;
 
-enum class ScreenId : uint8_t { Pet, Settings };
+enum class ScreenId : uint8_t { Pet, Stats, Settings };
 
 // A screen never switches by itself. update() returns where to go next, and
 // main.cpp calls exit() on the old screen and enter() on the new one.
@@ -15,6 +15,7 @@ struct Screen {
 };
 
 extern const Screen petScreen;       // src/screens/pet_screen.cpp
+extern const Screen statsScreen;     // src/screens/stats_screen.cpp
 extern const Screen settingsScreen;  // src/screens/settings_screen.cpp
 
 // The one pet. main.cpp owns it and moves its time forward. Screens draw it and

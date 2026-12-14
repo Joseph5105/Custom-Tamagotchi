@@ -10,16 +10,22 @@ constexpr uint32_t MINUTE_MS = 60000;
 PetState pet;
 static uint32_t lastMinuteMs = 0;  // when the pet last lived a minute
 
-static const Screen* const SCREENS[] = {&petScreen, &settingsScreen};  // in ScreenId order
+struct ScreenEntry {
+  const char* mode;  // the screen's name in the [state] line
+  const Screen* screen;
+};
+static const ScreenEntry SCREENS[] = {  // in ScreenId order
+  {"pet", &petScreen}, {"stats", &statsScreen}, {"settings", &settingsScreen}};
 static ScreenId current = ScreenId::Pet;
 
-static const Screen& screen(ScreenId id) { return *SCREENS[static_cast<uint8_t>(id)]; }
+static const ScreenEntry& entry(ScreenId id) { return SCREENS[static_cast<uint8_t>(id)]; }
+static const Screen& screen(ScreenId id) { return *entry(id).screen; }
 
 // Test hook: one [state] line. Add new fields at the end so older recipes still match.
 static void printState() {
   Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s stage=%s full=%u happy=%u"
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u\n",
-                current == ScreenId::Pet ? "pet" : "settings",
+                entry(current).mode,
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
                 settingsSelName(), petBarName(), stageName(pet.stage), pet.fullness,
                 pet.happiness, pet.hygiene, pet.energy, pet.poops, pet.asleep, pet.sick,
