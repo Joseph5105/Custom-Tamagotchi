@@ -18,7 +18,6 @@ constexpr Rate RATES[2][NUM_STATS] = {
 
 constexpr uint8_t POOP_EVERY_MINUTES = 180;  // counts awake minutes only
 constexpr uint8_t NEGLECT_MINUTES = 15;      // a need left this long is a care mistake
-constexpr uint8_t TOO_MANY_POOPS = 3;
 
 enum class Needs : uint8_t { Awake, AwakeAndWell, AwakeAndSick, Asleep };
 enum class Also  : uint8_t { Nothing, ClearPoops, FallAsleep, WakeUp, Cure };
@@ -130,6 +129,12 @@ bool petApply(PetState& s, Action a) {
     case Also::Cure:       s.sick = false;   break;
   }
   return true;
+}
+
+bool petNeedsCare(const PetState& s) {
+  if (s.stage == Stage::Gone) return false;
+  return s.fullness < NEED_BELOW || s.happiness < NEED_BELOW || s.hygiene < NEED_BELOW ||
+         (!s.asleep && s.energy < NEED_BELOW) || s.sick || s.poops >= TOO_MANY_POOPS;
 }
 
 const char* stageName(Stage stage) { return STAGE_NAMES[static_cast<uint8_t>(stage)]; }
