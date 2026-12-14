@@ -1,4 +1,5 @@
 #include <M5Unified.h>
+#include "display.h"
 #include "sprites.h"
 #include "settings.h"
 #include "input.h"
@@ -8,8 +9,6 @@ constexpr int SPR_W = CAT_W * SCALE;      // 128
 constexpr int SPR_H = CAT_H * SCALE;      // 160
 
 uint16_t bgColor;
-M5Canvas canvas(&M5.Display);             // off-screen buffer, so drawing doesn't flicker
-int canvasX = 0;                          // where the canvas sits on screen
 
 // Animation state
 bool bobUp = false;                       // 2-frame idle bob
@@ -19,6 +18,7 @@ uint32_t blinkUntil = 0;                  // eyes closed until this time
 
 void drawCat(int yOffset, bool eyesClosed) {
   canvas.fillScreen(bgColor);
+  int left = (canvas.width() - SPR_W) / 2;
   int top = (canvas.height() - SPR_H) / 2 + yOffset;
 
   for (int y = 0; y < CAT_H; y++) {
@@ -29,10 +29,10 @@ void drawCat(int yOffset, bool eyesClosed) {
       if (eyesClosed && (idx == 7 || idx == 8)) {
         idx = (y == 13) ? 1 : 2;
       }
-      canvas.fillRect(x * SCALE, top + y * SCALE, SCALE, SCALE, CAT_PALETTE[idx]);
+      canvas.fillRect(left + x * SCALE, top + y * SCALE, SCALE, SCALE, CAT_PALETTE[idx]);
     }
   }
-  canvas.pushSprite(canvasX, 0);
+  canvas.pushSprite(0, 0);
 }
 
 void redraw() {
@@ -47,7 +47,6 @@ Mode mode = MODE_PET;
 
 void enterPet() {
   mode = MODE_PET;
-  M5.Display.fillScreen(bgColor);   // clear the settings screen around the cat canvas
   redraw();
 }
 
@@ -60,12 +59,8 @@ void setup() {
   applySettings();
   M5.BtnA.setHoldThresh(1000);                  // "hold A" = 1 second
 
-  M5.Display.setRotation(0);                    // portrait (tall): 135 x 240. Use 2 if upside down
+  displayBegin();
   bgColor = M5.Display.color565(30, 35, 60);    // soft night blue
-  M5.Display.fillScreen(bgColor);
-
-  canvas.createSprite(SPR_W, M5.Display.height());
-  canvasX = (M5.Display.width() - SPR_W) / 2;
   redraw();
   Serial.println("Booted: kitty!");
 }

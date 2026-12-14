@@ -1,5 +1,6 @@
 #include <M5Unified.h>
 #include <Preferences.h>
+#include "display.h"
 #include "settings.h"
 #include "input.h"
 
@@ -46,53 +47,52 @@ static bool readRtc(m5::rtc_datetime_t& dt) {
 // ---- Screen --------------------------------------------------------------
 enum Item { ITEM_BRIGHTNESS, ITEM_VOLUME, NUM_ITEMS };
 
-static M5Canvas* canvas = nullptr;
 static int selected = ITEM_BRIGHTNESS;
 static uint32_t lastRefresh = 0;
 static uint16_t accent, dim, bg;
 
 static void row(int y, const char* label, const char* value, uint16_t valueColor) {
-  canvas->setTextColor(dim);
-  canvas->drawString(label, 6, y);
-  canvas->setTextColor(valueColor);
-  canvas->drawRightString(value, canvas->width() - 6, y);
+  canvas.setTextColor(dim);
+  canvas.drawString(label, 6, y);
+  canvas.setTextColor(valueColor);
+  canvas.drawRightString(value, canvas.width() - 6, y);
 }
 
 static void drawSettings() {
   char buf[32];
-  canvas->fillScreen(bg);
+  canvas.fillScreen(bg);
 
   // Title bar
-  canvas->fillRect(0, 0, canvas->width(), 22, accent);
-  canvas->setTextColor(TFT_BLACK);
-  canvas->setTextSize(2);
-  canvas->drawString("SETTINGS", 6, 4);
+  canvas.fillRect(0, 0, canvas.width(), 22, accent);
+  canvas.setTextColor(TFT_BLACK);
+  canvas.setTextSize(2);
+  canvas.drawString("SETTINGS", 6, 4);
 
   // Editable items
   int y = 32;
   for (int i = 0; i < NUM_ITEMS; i++) {
     bool sel = (i == selected);
-    if (sel) canvas->fillRoundRect(2, y - 3, canvas->width() - 4, 20, 4, M5.Display.color565(70, 55, 30));
-    canvas->setTextColor(sel ? accent : TFT_WHITE);
-    canvas->drawString(sel ? ">" : " ", 4, y);
-    canvas->setTextColor(TFT_WHITE);
+    if (sel) canvas.fillRoundRect(2, y - 3, canvas.width() - 4, 20, 4, M5.Display.color565(70, 55, 30));
+    canvas.setTextColor(sel ? accent : TFT_WHITE);
+    canvas.drawString(sel ? ">" : " ", 4, y);
+    canvas.setTextColor(TFT_WHITE);
     if (i == ITEM_BRIGHTNESS) {
-      canvas->drawString("Bright", 18, y);
+      canvas.drawString("Bright", 18, y);
       snprintf(buf, sizeof(buf), "%d%%", BRIGHTNESS_PCT[settings.brightnessLevel]);
     } else {
-      canvas->drawString("Volume", 18, y);
+      canvas.drawString("Volume", 18, y);
       snprintf(buf, sizeof(buf), "%s", VOLUME_NAMES[settings.volumeLevel]);
     }
-    canvas->setTextColor(sel ? accent : TFT_WHITE);
-    canvas->drawRightString(buf, canvas->width() - 6, y);
+    canvas.setTextColor(sel ? accent : TFT_WHITE);
+    canvas.drawRightString(buf, canvas.width() - 6, y);
     y += 22;
   }
 
-  canvas->drawFastHLine(6, y, canvas->width() - 12, dim);
+  canvas.drawFastHLine(6, y, canvas.width() - 12, dim);
   y += 8;
 
   // Live info (smaller text)
-  canvas->setTextSize(1);
+  canvas.setTextSize(1);
   const int step = 16;
 
   int level = M5.Power.getBatteryLevel();
@@ -123,11 +123,11 @@ static void drawSettings() {
   row(y, "Chip", ESP.getChipModel(), TFT_WHITE); y += step;
 
   // Help text at the bottom
-  canvas->setTextColor(dim);
-  canvas->drawCenterString("B: next   A: change", canvas->width() / 2, canvas->height() - 26);
-  canvas->drawCenterString("hold A / PWR: back", canvas->width() / 2, canvas->height() - 14);
+  canvas.setTextColor(dim);
+  canvas.drawCenterString("B: next   A: change", canvas.width() / 2, canvas.height() - 26);
+  canvas.drawCenterString("hold A / PWR: back", canvas.width() / 2, canvas.height() - 14);
 
-  canvas->pushSprite(0, 0);
+  canvas.pushSprite(0, 0);
 }
 
 static void printInfo() {
@@ -153,8 +153,6 @@ void settingsEnter() {
   accent = M5.Display.color565(255, 140, 0);
   dim    = M5.Display.color565(150, 150, 170);
   bg     = M5.Display.color565(20, 22, 35);
-  canvas = new M5Canvas(&M5.Display);
-  canvas->createSprite(M5.Display.width(), M5.Display.height());
   selected = ITEM_BRIGHTNESS;
   lastRefresh = millis();
   drawSettings();
@@ -163,11 +161,6 @@ void settingsEnter() {
 
 void settingsExit() {
   saveSettings();
-  if (canvas) {
-    canvas->deleteSprite();
-    delete canvas;
-    canvas = nullptr;
-  }
 }
 
 void settingsLoop(const InputEvents& in) {
