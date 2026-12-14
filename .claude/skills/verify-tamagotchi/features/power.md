@@ -37,8 +37,8 @@ Preconditions:
 - `LOG=.claude/verify-evidence/power-$(date +%Y%m%d-%H%M%S).log`
 
 - **Dim, off, and the wake press.** Run `DRIVE --reset --log $LOG 'send:f' 'expect:Power: dim' 'send:?' 'expect:power=dim usb=1' 'expect:Power: off' 'wait:6' 'send:?' 'expect:power=off usb=1' 'send:b' 'expect:Power: awake' 'send:?' 'expect:bar=hidden' 'send:b' 'expect:Bar: show'`. Check the transcript has no `Power: sleep` and no `Bar: show` after the first `b`.
-- **Sleep, then the timer wake that sleeps again.** Run `caffeinate -i -s ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/drive.py --reset --log $LOG --timeout 75 'send:nt?' 'expect:full=65' 'send:fu' 'expect:Saved: sleep' 'expect:Power: sleep' 'expect:Wake: timer' 'expect:Care: none' 'expect:Power: sleep'`, then `DRIVE --reset --log $LOG 'send:?' 'expect:[state]'`. The second `[state]` shows the pet `age=` older by the minutes since the first, and `last=` moved 60 s for each.
-- **The timer wake that finds a hungry pet.** Run `caffeinate -i -s ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/drive.py --reset --log $LOG --timeout 75 'send:ntttt?' 'expect:full=20' 'send:fu' 'expect:Power: sleep' 'expect:Wake: timer' 'expect:Care: needed' 'expect:Booted' 'send:?' 'expect:power=awake'`.
+- **Sleep, then the timer wake that sleeps again.** Run `caffeinate -i -s ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/drive.py --reset --log $LOG --timeout 75 'send:nmmmmmt?' 'expect:full=65' 'send:fu' 'expect:Saved: sleep' 'expect:Power: sleep' 'expect:Wake: timer' 'expect:Care: none' 'expect:Power: sleep'`, then `DRIVE --reset --log $LOG 'send:?' 'expect:[state]'`. The second `[state]` shows the pet `age=` older by the minutes since the first, and `last=` moved 60 s for each.
+- **The timer wake that finds a hungry pet.** Run `caffeinate -i -s ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/drive.py --reset --log $LOG --timeout 75 'send:nmmmmmtttt?' 'expect:full=20' 'send:fu' 'expect:Power: sleep' 'expect:Wake: timer' 'expect:Care: needed' 'expect:Booted' 'send:?' 'expect:power=awake'`.
 
 `regress.py` runs these as `power-idle`, `power-sleep` (with the exact catch-up check and two timer wakes), and `power-care`.
 
@@ -51,7 +51,7 @@ Preconditions:
 ## Gotchas
 
 - Opening the serial port resets this Stick, which also wakes it from deep sleep and clears `f` and `u`.
-- The hook chars `?`, `t`, `n`, `f`, and `u` are not button presses. They don't wake the screen or restart the idle time, so a recipe can read `[state]` while the screen is dark.
+- The hook chars `?`, `t`, `m`, `n`, `f`, and `u` are not button presses. They don't wake the screen or restart the idle time, so a recipe can read `[state]` while the screen is dark.
 - The timer wake runs on the ESP32's internal clock, so it drifts a few percent (60 s came after 59 s). The pet's catch-up uses the RTC, so the drift never changes the pet.
 - In deep sleep only A wakes the Stick. PWR goes to the AXP192, which stays on, so a click does nothing, and holding it 6 s still powers the Stick off.
 - `usb_ma=` includes the battery's charge current while it charges. Read it with `bat_ma=0` (a full battery) to see what the Stick itself draws.

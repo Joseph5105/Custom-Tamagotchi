@@ -13,6 +13,9 @@ The pet is saved from milestone 5 on. Before any recipe runs, esptool copies the
 `n`, and at the end esptool writes the copy back, so the user's pet returns and catches up on
 the minutes the run took. Recipes that check exact pet stats finish well inside a minute of
 their `n`, before the first real-time tick. They check `age` too, so a stray tick fails loudly.
+
+From milestone 7 a new pet is an Egg. boot() hatches it with five of the hook's one-minute
+warps (`m`), so most recipes start from a Baby aged HATCH minutes.
 """
 import argparse, os, re, shutil, subprocess, sys, time
 
@@ -23,13 +26,17 @@ BRIGHT = [20, 40, 60, 80, 100]
 VOLUME = ["Off", "Low", "Med", "High"]
 ICONS = ["Feed", "Play", "Clean", "Sleep", "Stats"]  # action bar, left to right, healthy pet
 PET_NUMBERS = ("full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age", "mistakes",
-               "epoch", "last", "board", "usb", "usb_ma", "bat_ma")
-PET_FIELDS = ("stage", "full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age",
+               "epoch", "last", "board", "usb", "usb_ma", "bat_ma", "sound", "bob_ms", "loop_ms")
+PET_FIELDS = ("stage", "form", "full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age",
               "mistakes", "last")
 STATE = re.compile(r"\[state\] (.*)")
 ESPTOOL = os.path.expanduser("~/.platformio/packages/tool-esptool/esptool")
 NVS = ("0x9000", "0x5000")  # the nvs partition in the default 4 MB table (partitions.bin)
 HOLD_S = 130                # save-catchup keeps the Stick in reset this long: over 2 minutes
+HATCH = 5                   # minutes from a new egg to a Baby (ARCHITECTURE.md section 8)
+DAY = 24                    # hours, for the hook's t
+LOOP_MS = 100               # the longest gap between two loops that counts as not stalled
+BOB_MS = (500, 560)         # the bob's gap: every 500 ms, plus a loop or two
 WAKE_S = 75                 # the test hook's f makes the timer wake come after 60 s, plus the boot
 
 
@@ -39,7 +46,8 @@ class Fail(Exception):
 
 def boot(s, new_pet=True, hold=0.1):
     """Reset the Stick and return the lines it printed up to `Booted: kitty!`. With new_pet, the
-    test hook's `n` then starts a new pet, so the recipe doesn't depend on the saved one."""
+    test hook's `n` then starts a new pet and hatches it, so the recipe starts from a Baby aged
+    HATCH minutes and doesn't depend on the saved pet."""
     s.pending.clear()
     s.reset(hold)
     lines = booted(s, 8)
@@ -47,7 +55,15 @@ def boot(s, new_pet=True, hold=0.1):
         raise Fail("never saw 'Booted: kitty!'")
     if new_pet:
         press(s, "n", "Pet: new", "Saved: change")
+        hatch(s)
     return lines
+
+
+def hatch(s):
+    """Five one-minute warps: the egg stays an egg for four, and hatches on the fifth."""
+    for _ in range(HATCH - 1):
+        press(s, "m", "[hook] m", never=["Stage:"])
+    press(s, "m", "Stage: Egg -> Baby, form Baby", "Saved: stage")
 
 
 def booted(s, timeout):
@@ -210,15 +226,15 @@ def action_bar_timeout(s):
 
 def pet_stats(s):
     boot(s)
-    is_state(s, stage="Baby", full=80, happy=80, hyg=100, energy=100, poops=0, asleep=0,
-             sick=0, age=0, mistakes=0)
+    is_state(s, stage="Baby", form="Baby", full=80, happy=80, hyg=100, energy=100, poops=0,
+             asleep=0, sick=0, age=HATCH, mistakes=0)
     tick_hours(s, 1)
-    is_state(s, full=80 - 15, age=60)  # an awake hour costs exactly 15 fullness
+    is_state(s, full=80 - 15, age=HATCH + 60)  # an awake hour costs exactly 15 fullness
     bar_to(s)
     act(s, "Feed")
-    is_state(s, full=65 + 25, age=60)
+    is_state(s, full=65 + 25, age=HATCH + 60)
     tick_hours(s, 2)
-    is_state(s, full=90 - 30, poops=1, age=180)  # a poop every 3 awake hours
+    is_state(s, full=90 - 30, poops=1, age=HATCH + 180)  # a poop every 3 awake hours
     bar_to(s, "Play", "Clean")
     act(s, "Clean")
     is_state(s, poops=0, hyg=100)
@@ -234,15 +250,15 @@ def pet_stats(s):
     is_state(s, full=60, asleep=1)
     bar_to(s, "Play", "Clean", "Wake")
     act(s, "Wake")
-    is_state(s, asleep=0, full=60, age=180)
+    is_state(s, asleep=0, full=60, age=HATCH + 180)
 
 
 def pet_sick(s):
     boot(s)
     tick_hours(s, 9)
-    is_state(s, poops=3, sick=0, age=540)
+    is_state(s, poops=3, sick=0, age=HATCH + 540)
     tick_hours(s, 1)
-    is_state(s, poops=3, sick=1, age=600)  # 15 minutes with 3 poops makes it sick
+    is_state(s, poops=3, sick=1, age=HATCH + 600)  # 15 minutes with 3 poops makes it sick
     bar_to(s, "Play")
     press(s, "a", "Action: Play (refused)", "Bar: hide (action)")  # a sick pet won't play
     is_state(s, sick=1)
@@ -262,7 +278,7 @@ def stats_screen(s):
     press(s, "a", "Open stats")
     press(s, "b", never=["Close stats", "Bar:"])  # B does nothing here
     tick_hours(s, 1)                              # the pet lives on behind the screen
-    is_state(s, mode="stats", full=65, age=60)
+    is_state(s, mode="stats", full=65, age=HATCH + 60)
     press(s, "A", "Close stats", never=["Open settings"])  # hold A goes back to the pet
     is_state(s, mode="pet")
 
@@ -275,7 +291,7 @@ def save_catchup(s):
     act(s, "Play")          # full 75, happy 100, hyg 95, energy 90
     bar_to(s, "Clean", "Sleep")
     act(s, "Sleep")         # asleep, energy rises 2 a minute
-    before = is_state(s, full=75, happy=100, hyg=95, energy=90, asleep=1, age=0)
+    before = is_state(s, full=75, happy=100, hyg=95, energy=90, asleep=1, age=HATCH)
     lines = boot(s, new_pet=False, hold=HOLD_S)
     after = state(s)
     lived = after["age"] - before["age"]
@@ -292,7 +308,7 @@ def save_catchup(s):
     check(2 <= lived <= 4, f"{HOLD_S} s off should be 2 to 4 minutes, the pet lived {lived}")
     # Asleep from minute 0: energy +2 a minute, fullness -1 per 8, happiness and hygiene hold
     is_state(s, full=75, happy=100, hyg=95, energy=90 + 2 * lived, poops=0, asleep=1,
-             sick=0, age=lived)
+             sick=0, age=HATCH + lived)
 
 
 def save_triggers(s):
@@ -306,7 +322,7 @@ def save_triggers(s):
     bar_to(s, "Play", "Clean", "Sleep", "Stats")
     press(s, "a", "Open stats", "Saved: screen")
     press(s, "a", "Close stats", never=["Saved"])
-    before = is_state(s, full=85, age=60)
+    before = is_state(s, full=85, age=HATCH + 60)
     lines = boot(s, new_pet=False)
     check(any("caught up 0 min" in line for line in lines), f"boot printed {lines}")
     check(not any("Saved" in line for line in lines), f"an unchanged pet was written: {lines}")
@@ -414,7 +430,7 @@ def power_sleep(s):
     the pet has lived exactly the minutes the RTC counted, as after a reset."""
     boot(s)
     press(s, "t", "[hook] t")  # an hour passes for the pet, and that alone is not saved
-    before = is_state(s, full=65, age=60, power="awake", usb=1)
+    before = is_state(s, full=65, age=HATCH + 60, power="awake", usb=1)
     press(s, "u", "[hook] u")
     is_state(s, usb=0)
     press(s, "f", "[hook] f")
@@ -445,7 +461,7 @@ def power_care(s):
     """The timer wake that finds a pet in need beeps and stays awake with the screen on."""
     boot(s)
     tick_hours(s, 4)
-    is_state(s, full=20, age=240)  # under 25: hungry enough to need care
+    is_state(s, full=20, age=HATCH + 240)  # under 25: hungry enough to need care
     press(s, "u", "[hook] u")
     press(s, "f", "[hook] f")
     need(s, "Power: sleep", 12)
@@ -513,6 +529,95 @@ def restore(s, start):
     st = state(s)
     if (st["bright"], st["vol"]) != (start["bright"], start["vol"]):
         raise Fail(f"restore failed: now {st}, started {start}")
+
+
+def egg(s):
+    """Section 8: a new pet is an Egg. It takes no care, its stats hold, and on its fifth minute
+    it hatches into a Baby with the new pet's stats, which is saved at once."""
+    boot(s, new_pet=False)
+    press(s, "n", "Pet: new", "Saved: change")
+    is_state(s, stage="Egg", form="Egg", full=80, happy=80, hyg=100, energy=100, age=0)
+    bar_to(s)
+    press(s, "a", "Action: Feed (refused)", "Bar: hide (action)")
+    for minute in range(1, HATCH):
+        press(s, "m", "[hook] m", never=["Stage:"])
+        is_state(s, stage="Egg", form="Egg", full=80, happy=80, age=minute)
+    press(s, "m", "Stage: Egg -> Baby, form Baby", "Saved: stage")
+    is_state(s, stage="Baby", form="Baby", full=80, happy=80, hyg=100, energy=100, age=HATCH)
+    boot(s, new_pet=False)
+    is_state(s, stage="Baby", form="Baby", age=HATCH)
+
+
+def do(s, name):
+    """Show the bar, press B until it lands on `name`, and do that action."""
+    press(s, "b", "Bar: show")
+    on = state(s)["bar"]
+    for _ in range(7):
+        if on == name:
+            return act(s, name)
+        lines = press(s, "b", "Bar: ")
+        on = next(line.split("Bar: ", 1)[1] for line in lines if "Bar: " in line)
+    raise Fail(f"the bar never showed {name}")
+
+
+def no_stall(s, jingle):
+    """A jingle has just started. It is still playing at the next [state], and by the one after
+    it has ended. Through both, the bob kept its 500 ms and no loop stalled."""
+    first = state(s)
+    s.wait(1.6 if jingle == "death" else 1.0)
+    last = state(s)
+    s.note("--", f"{jingle}: sound={first['sound']}->{last['sound']} bob_ms={first['bob_ms']},"
+                 f"{last['bob_ms']} loop_ms={first['loop_ms']},{last['loop_ms']}")
+    check(first["sound"] == 1 and last["sound"] == 0, f"the {jingle} jingle: {first}, then {last}")
+    for st in (first, last):
+        check(BOB_MS[0] <= st["bob_ms"] < BOB_MS[1], f"the bob slowed during the {jingle}: {st}")
+        check(st["loop_ms"] < LOOP_MS, f"a loop stalled during the {jingle}: {st}")
+
+
+def grow_and_die(s):
+    """Section 8 on the Stick, with the hook's hour warps. One visit halfway through the first
+    day keeps the Baby alive to 1 day, when it grows into a Child. Left alone after that, 12
+    hours of neglect in a row make it Gone. Both jingles play without stalling the loop."""
+    boot(s)
+    tick_hours(s, DAY // 2)
+    is_state(s, stage="Baby", sick=1, full=0)  # alone since it hatched: starving, dirty, sick
+    for name in ("Medicine", "Clean", "Play", "Feed", "Feed", "Feed", "Feed", "Sleep"):
+        do(s, name)
+    is_state(s, stage="Baby", sick=0, poops=0, asleep=1)
+    tick_hours(s, DAY // 2 - 1)
+    is_state(s, stage="Baby")
+    press(s, "t", "Stage: Baby -> Child, form Child", "Saved: stage")
+    no_stall(s, "evolve")
+    is_state(s, stage="Child", form="Child")
+    for _ in range(6):  # its neglect began hours ago, so it is gone within a few more
+        lines = press(s, "t", "[hook] t")
+        if any("Stage: Child -> Gone, form Gone" in line for line in lines):
+            check(any("Saved: stage" in line for line in lines), f"the death wasn't saved: {lines}")
+            break
+    else:
+        raise Fail("six more hours alone and the Child is still alive")
+    no_stall(s, "death")
+    is_state(s, stage="Gone", form="Gone")
+
+
+def start_over(s):
+    """Invariant 3 on the Stick: a Gone pet takes no care and no time. A on the pet screen starts
+    over with a new egg, which is saved. Runs right after grow-and-die."""
+    gone = is_state(s, stage="Gone", form="Gone")
+    bar_to(s)
+    press(s, "a", "(refused)", "Bar: hide (action)")
+    tick_hours(s, 2)
+    st = state(s)
+    check({k: st[k] for k in PET_FIELDS} == {k: gone[k] for k in PET_FIELDS},
+          f"a Gone pet changed: {gone} -> {st}")
+    press(s, "a", "BtnA: start over", "Stage: Gone -> Egg, form Egg", "Saved: change",
+          never=["BtnA: hop"])
+    is_state(s, stage="Egg", form="Egg", full=80, happy=80, hyg=100, energy=100, age=0,
+             mistakes=0, sick=0, poops=0)
+    boot(s, new_pet=False)
+    is_state(s, stage="Egg", form="Egg", age=0)
+    hatch(s)
+    press(s, "a", "BtnA: hop", never=["start over"])  # a living pet hops again
 
 
 def esptool(port, *args):
@@ -588,6 +693,9 @@ def main():
                          ("power-idle", lambda: power_idle(s)),
                          ("power-sleep", lambda: power_sleep(s)),
                          ("power-care", lambda: power_care(s)),
+                         ("egg", lambda: egg(s)),
+                         ("grow-and-die", lambda: grow_and_die(s)),
+                         ("start-over", lambda: start_over(s)),
                          ("settings", lambda: settings_cycle(s, start)),
                          ("settings-persistence", lambda: persistence(s, start)),
                          ("settings-hold-a-closes", lambda: hold_a_closes(s))):

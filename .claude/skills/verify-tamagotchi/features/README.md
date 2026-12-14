@@ -11,10 +11,11 @@ This directory is the maintained source for verifying the pet's user-facing beha
 ## Driving conventions
 
 - Start every recipe with `--reset`, so it begins on the pet screen right after `Booted: kitty!`.
-- Buttons are serial chars: `a` A click, `A` A hold, `b` B press, `p` PWR click, `?` print state. `t` makes an hour pass for the pet, and `n` starts a new pet. `f` shortens power's timers to seconds and `u` makes power act unplugged, both until the next reset.
+- Buttons are serial chars: `a` A click, `A` A hold, `b` B press, `p` PWR click, `?` print state. `t` makes an hour pass for the pet, `m` a minute, and `n` starts a new pet. `f` shortens power's timers to seconds and `u` makes power act unplugged, both until the next reset.
 - Read state with `?` and assert on the `[state]` line, not on timing.
 - Recipes that change brightness or volume put them back before they end.
 - The pet is saved (milestone 5), so `--reset` brings back the last pet. A recipe that needs a known pet sends `n` right after its `--reset`. That replaces the user's pet: `regress.py` copies the NVS first and writes it back at the end. By hand, do the same (SKILL.md, Cleanup).
+- From milestone 7, `n` makes an egg, which takes no care. A recipe that needs a Baby sends `nmmmmm`: the fifth minute hatches it (`Stage: Egg -> Baby`), and its `age=` starts at 5.
 - The pet also lives one minute per real minute. A recipe that asserts exact stats finishes inside a minute of its `n` and checks `age=` too, so a real-time tick shows up as a wrong age.
 
 ## Proof and skip reporting
@@ -40,3 +41,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Save and catch-up](./save-catchup.md): the pet survives a reset and lives exactly the minutes the Stick was off. Saves happen on a change, a screen change, and every 5 minutes, and never for an unchanged pet.
 - [Set clock](./set-clock.md): Settings' Time item sets the clock without the pet living or losing that time.
 - [Power](./power.md): the screen dims and turns off when idle, and on battery the Stick saves the pet and deep sleeps. A press only wakes the screen. The hourly timer wake beeps when the pet needs care and otherwise sleeps again. On USB the Stick stays awake.
+- [Evolution and sound](./evolution.md): a new pet is an egg that hatches at 5 minutes, grows by age into a Child, Teen, and an Adult whose form its care mistakes pick, and 12 hours of neglect make it Gone until A starts over. Each step plays a jingle that never stalls the loop.
