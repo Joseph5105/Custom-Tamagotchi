@@ -6,6 +6,10 @@ Usage (outside the sandbox, test build flashed):
 
 Writes one transcript to .claude/verify-evidence/regress-<timestamp>.log.
 Exit 0 = every recipe passed and settings are back to where they started.
+
+The pet is not saved until milestone 5, so every reset starts a new one and there is no pet
+to restore. Recipes that check exact pet stats finish well inside a minute of their reset,
+before the first real-time tick. They check `age` too, so a stray tick fails loudly.
 """
 import argparse, os, re, sys, time
 
@@ -14,7 +18,8 @@ from drive import Session, find_port  # noqa: E402
 
 BRIGHT = [20, 40, 60, 80, 100]
 VOLUME = ["Off", "Low", "Med", "High"]
-ICONS = ["Feed", "Play", "Clean", "Sleep", "Stats"]  # action bar, left to right
+ICONS = ["Feed", "Play", "Clean", "Sleep", "Stats"]  # action bar, left to right, healthy pet
+PET_NUMBERS = ("full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age", "mistakes")
 STATE = re.compile(r"\[state\] (.*)")
 
 
@@ -47,6 +52,9 @@ def state(s):
             s.pending.clear()
             st = dict(field.split("=", 1) for field in m[1].split())
             st["bright"] = int(st["bright"].rstrip("%"))
+            for key in PET_NUMBERS:
+                if key in st:
+                    st[key] = int(st[key])
             return st
     raise Fail("no [state] line")
 
@@ -76,6 +84,31 @@ def bar_is(s, want):
         raise Fail(f"bar={got}, want bar={want}")
 
 
+def is_state(s, **want):
+    """Read [state] and check the given fields, such as is_state(s, mode="pet", full=65)."""
+    st = state(s)
+    got = {k: st.get(k) for k in want}
+    if got != want:
+        raise Fail(f"want {want}, got {got}")
+
+
+def tick_hours(s, n):
+    for _ in range(n):
+        press(s, "t", "[hook] t")
+
+
+def bar_to(s, *names):
+    """Show the bar, then press B once per name and check each icon it lands on."""
+    press(s, "b", "Bar: show")
+    for name in names:
+        press(s, "b", f"Bar: {name}")
+
+
+def act(s, name):
+    """A on the shown bar does `name`, and the pet accepts it."""
+    press(s, "a", f"Action: {name}", "Bar: hide (action)", never=["(refused)", "BtnA: hop"])
+
+
 def pet_actions(s):
     boot(s)
     for c, line in (("a", "BtnA: hop"), ("p", "BtnPWR: squeak")):
@@ -94,13 +127,23 @@ def action_bar(s):
     for name in ICONS[1:] + ICONS[:1]:  # Play to Stats, then wrap to Feed
         press(s, "b", f"Bar: {name}")
     bar_is(s, "Feed")
-    # A does the selected action and hides the bar. B reopens it on the same icon.
-    for i, name in enumerate(ICONS):
+    # A does the selected pet action and hides the bar. B reopens it on the same icon.
+    for i, name in enumerate(ICONS[:-1]):
         if i:
-            press(s, "b", "Bar: show")
-            press(s, "b", f"Bar: {name}")
-        press(s, "a", f"Action: {name}", "Bar: hide (action)", never=["BtnA: hop"])
+            bar_to(s, name)
+        act(s, name)
         bar_is(s, "hidden")
+    # Stats is navigation, not an action: A opens the Stats screen, then A or PWR comes back
+    bar_to(s, "Stats")
+    press(s, "a", "Bar: hide (leave)", "Open stats", never=["Action: Stats"])
+    is_state(s, mode="stats", bar="hidden")
+    press(s, "a", "Close stats")
+    is_state(s, mode="pet", bar="hidden")
+    press(s, "b", "Bar: show")
+    bar_is(s, "Stats")
+    press(s, "a", "Open stats")
+    press(s, "p", "Close stats", never=["BtnPWR: squeak"])
+    is_state(s, mode="pet", bar="hidden")
     press(s, "b", "Bar: show")
     press(s, "p", "Bar: hide (pwr)", never=["BtnPWR: squeak"])
     bar_is(s, "hidden")
@@ -121,6 +164,65 @@ def action_bar_timeout(s):
     s.wait(3)                   # 6.6 s after the show, 3.6 s after the last B
     bar_is(s, "Play")
     need(s, "Bar: hide (timeout)", 2)  # due 5 s after the last B, about 1 s from now
+
+
+def pet_stats(s):
+    boot(s)
+    is_state(s, stage="Baby", full=80, happy=80, hyg=100, energy=100, poops=0, asleep=0,
+             sick=0, age=0, mistakes=0)
+    tick_hours(s, 1)
+    is_state(s, full=80 - 15, age=60)  # an awake hour costs exactly 15 fullness
+    bar_to(s)
+    act(s, "Feed")
+    is_state(s, full=65 + 25, age=60)
+    tick_hours(s, 2)
+    is_state(s, full=90 - 30, poops=1, age=180)  # a poop every 3 awake hours
+    bar_to(s, "Play", "Clean")
+    act(s, "Clean")
+    is_state(s, poops=0, hyg=100)
+    bar_to(s, "Sleep")
+    act(s, "Sleep")
+    is_state(s, asleep=1)
+    # Asleep, the Sleep item reads Wake and every other action is refused
+    press(s, "b", "Bar: show")
+    bar_is(s, "Wake")
+    press(s, "b", "Bar: Stats")
+    press(s, "b", "Bar: Feed")
+    press(s, "a", "Action: Feed (refused)", "Bar: hide (action)")
+    is_state(s, full=60, asleep=1)
+    bar_to(s, "Play", "Clean", "Wake")
+    act(s, "Wake")
+    is_state(s, asleep=0, full=60, age=180)
+
+
+def pet_sick(s):
+    boot(s)
+    tick_hours(s, 9)
+    is_state(s, poops=3, sick=0, age=540)
+    tick_hours(s, 1)
+    is_state(s, poops=3, sick=1, age=600)  # 15 minutes with 3 poops makes it sick
+    bar_to(s, "Play")
+    press(s, "a", "Action: Play (refused)", "Bar: hide (action)")  # a sick pet won't play
+    is_state(s, sick=1)
+    bar_to(s, "Clean", "Sleep", "Medicine")  # Medicine shows up, just before Stats
+    act(s, "Medicine")
+    is_state(s, sick=0)
+    # Cured: the bar reopens on the item after Medicine, and Medicine is gone from the cycle
+    press(s, "b", "Bar: show")
+    bar_is(s, "Stats")
+    for name in ICONS:
+        press(s, "b", f"Bar: {name}")
+
+
+def stats_screen(s):
+    boot(s)
+    bar_to(s, *ICONS[1:])
+    press(s, "a", "Open stats")
+    press(s, "b", never=["Close stats", "Bar:"])  # B does nothing here
+    tick_hours(s, 1)                              # the pet lives on behind the screen
+    is_state(s, mode="stats", full=65, age=60)
+    press(s, "A", "Close stats", never=["Open settings"])  # hold A goes back to the pet
+    is_state(s, mode="pet")
 
 
 def settings_cycle(s, start):
@@ -199,6 +301,9 @@ def main():
         for name, fn in (("pet-actions", lambda: pet_actions(s)),
                          ("action-bar", lambda: action_bar(s)),
                          ("action-bar-timeout", lambda: action_bar_timeout(s)),
+                         ("pet-stats", lambda: pet_stats(s)),
+                         ("pet-sick", lambda: pet_sick(s)),
+                         ("stats-screen", lambda: stats_screen(s)),
                          ("settings", lambda: settings_cycle(s, start)),
                          ("settings-persistence", lambda: persistence(s, start)),
                          ("settings-hold-a-closes", lambda: hold_a_closes(s))):
