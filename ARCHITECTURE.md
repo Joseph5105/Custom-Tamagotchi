@@ -234,9 +234,9 @@ flowchart TB
 | 🟪 | **Buzzer** | Passive piezo | Beeps, jingles, rough sound clips |
 | 🟪 | **IR LED** | Transmitter | Fun extra: "talk" to TVs or other pets |
 | 🟨 | **Buttons** | A (front), B (side), Power ✅ | Select / confirm / cancel |
-| 🟨 | **Clock** | BM8563 RTC ⚠️ | Pet ages and gets hungry while asleep. **Reads fail on this Stick, see § 13** |
+| 🟨 | **Clock** | BM8563 RTC ✅ at I²C 0x51 | Pet ages and gets hungry while the Stick is off. It came never set, so reads failed until Set clock wrote it (§ 13, risk 1) |
 | 🟨 | **Mic** | SPM1423 PDM | Could record sounds or react to noise |
-| 🟥 | **Power** | AXP192 PMIC + 120 mAh LiPo | Charge with USB-C, use deep sleep to save battery |
+| 🟥 | **Power** | AXP192 PMIC ✅ at I²C 0x34 + 120 mAh LiPo | Charge with USB-C, use deep sleep to save battery |
 | ⬛ | **Not on SE** | No motion sensor (IMU) | No "shake to play" |
 
 ✅ = read directly from **your** device or from the build output. ⚠️ = documented but not confirmed on your device.
@@ -577,8 +577,8 @@ flowchart LR
 
 | # | Risk / question | How to settle it |
 |---|---|---|
-| 1 | **The RTC doesn't answer on this Stick.** Measured 2026-12-13: M5Unified loads an RTC driver (`M5.Rtc.isEnabled()` is true), but every `getDateTime()` read fails, so the Settings screen shows "no RTC" and serial shows `rtc=none`. One suspect: `board = m5stick-c` defines the original StickC, not the Plus, so M5Unified may have picked the wrong board setup. | Before M5: print `M5.getBoard()` in the test build's `[state]` line, then try `board = m5stick-c-plus` (a guess, check it exists) and see whether reads succeed. If the RTC really is missing, use the fallback clock (§ 10) plus Set clock / NTP. Then catch-up can't count time while the Stick is powered off. |
-| 2 | Is the PMIC really an AXP192 on the SE? That changes how deep sleep and power-off work. | Read `M5.getBoard()` and `M5.Power.getType()` the same way, before M6. |
+| 1 | ✅ **Settled before M5 (2026-12-13): the RTC works. It had never been set.** Every `getDateTime()` read failed although `M5.Rtc.isEnabled()` was true. A throwaway probe build found why. **(a)** M5Unified detects the board as M5StickCPlus (`M5.getBoard()` = 4). The `board =` value never reaches it: `m5stick-c` defines `ARDUINO_M5STACK_STICKC`, while M5Unified 0.3.1 and M5GFX only look for `ARDUINO_M5STICK_C` or `ARDUINO_M5STICK_C_PLUS`, then autodetect from the display and the I²C bus. A probe built with `board = m5stack-stickc-plus` (it exists in espressif32 9.0.0) also got board 4. **(b)** An I²C scan of the internal bus (SDA 21, SCL 22) finds 0x34 (the AXP192) and 0x51 (the BM8563). The chip answers. **(c)** Its raw registers had the voltage-low flag set and month 0, though the seconds were counting. M5Unified's PCF8563 driver checks every field (month 1–12, weekday 0–6) and returns false, so a chip that was never set fails every read. **(d)** One `setDateTime()` fixed it: reads succeed, the flag clears, and the time keeps counting through resets and reflashing. | No build change: `board = m5stick-c` stays. Set clock (M5) writes the RTC, and `clock` treats a failed read or the voltage-low flag as "no RTC time" and falls back to the save (§ 10). Evidence: `.claude/verify-evidence/rtc-probe-20261213-205252.log` (local). **Still open:** whether the RTC keeps time through a full power-off (hold PWR 6 s). That needs a person to press the button. |
+| 2 | Is the PMIC really an AXP192 on the SE? That changes how deep sleep and power-off work. | ✅ Measured during the risk 1 probe: `M5.Power.getType()` is AXP192, and it answers at I²C 0x34. M6 can use the AXP192 paths. |
 | 3 | Controls change in M3 (B shows the action bar, and blink moves to idle). | Built in 3b as § 9 proposes. The autonomous build run chose it, and the operator has not confirmed it yet. To change it, edit `src/screens/pet_screen.cpp`. |
 | 4 | Catch-up cap (7 days) and the decay rates | Game design. Tune them by playing. The time-warp command makes this fast. |
 
