@@ -11,9 +11,11 @@ This directory is the maintained source for verifying the pet's user-facing beha
 ## Driving conventions
 
 - Start every recipe with `--reset`, so it begins on the pet screen right after `Booted: kitty!`.
-- Buttons are serial chars: `a` A click, `A` A hold, `b` B press, `p` PWR click, `?` print state.
+- Buttons are serial chars: `a` A click, `A` A hold, `b` B press, `p` PWR click, `?` print state. `t` makes an hour pass for the pet.
 - Read state with `?` and assert on the `[state]` line, not on timing.
 - Recipes that change brightness or volume put them back before they end.
+- The pet is not saved until milestone 5. Every `--reset` starts a new pet, so a recipe has no pet to restore.
+- The pet also lives one minute per real minute. A recipe that asserts exact stats finishes inside a minute of its `--reset` and checks `age=` too, so a real-time tick shows up as a wrong age.
 
 ## Proof and skip reporting
 
@@ -30,6 +32,8 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 ## Features
 
 - [Pet actions](./pet-actions.md): hop, squeak, and the idle blink on the pet screen.
-- [Action bar](./action-bar.md): show the bar with B, move through the five icons, do an action with A, hide with PWR or the 5 s timeout.
+- [Action bar](./action-bar.md): show the bar with B, move through the icons, do an action or open Stats with A, hide with PWR or the 5 s timeout.
+- [Pet stats](./pet-stats.md): the stats decay with time, Feed, Clean, Sleep and Wake change them, neglect makes the pet sick, and Medicine cures it.
+- [Stats screen](./stats-screen.md): the bar's Stats item opens a screen of the pet's numbers. A, hold A, or PWR returns to the pet.
 - [Settings screen](./settings.md): open and close Settings, move between items, change brightness and volume, see the live info line.
 - [Settings persistence](./settings-persistence.md): brightness and volume survive a reset.

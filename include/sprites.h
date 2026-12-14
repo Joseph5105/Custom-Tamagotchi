@@ -64,7 +64,7 @@ const uint8_t CAT_PIXELS[CAT_H][CAT_W] = {
   {0,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,0},  // .......KKKKKK......KKKKKK.......
 };
 
-// Action-bar icons (10 x 10), drawn x2 along the bottom of the pet screen, in Action order.
+// 10 x 10 icons, drawn x2: the action bar, the pet's need cues, and its poops.
 // Same format as the kitten: each pixel is an index into ICON_PALETTE, 0 = transparent.
 
 constexpr int ICON_SIZE = 10;
@@ -81,6 +81,8 @@ const uint16_t ICON_PALETTE[] = {
   0xF32B,  // 8 R red bar rgb(240, 100, 90)
   0x5E8F,  // 9 g green bar rgb(90, 210, 120)
   0x5D1F,  // 10 b blue bar rgb(90, 160, 250)
+  0x8AA5,  // 11 P poop rgb(140, 85, 40)
+  0x59A3,  // 12 p poop shadow rgb(95, 55, 25)
 };
 
 const uint8_t ICON_FEED[ICON_SIZE][ICON_SIZE] = {
@@ -146,4 +148,30 @@ const uint8_t ICON_STATS[ICON_SIZE][ICON_SIZE] = {
   {0,8,8,0,9,9,0,10,10,0},  // .RR.gg.bb.
   {0,8,8,0,9,9,0,10,10,0},  // .RR.gg.bb.
   {1,1,1,1,1,1,1,1,1,1},  // WWWWWWWWWW
+};
+
+const uint8_t ICON_MEDICINE[ICON_SIZE][ICON_SIZE] = {
+  {0,1,1,1,1,1,1,1,1,0},  // .WWWWWWWW.
+  {1,1,1,1,8,8,1,1,1,1},  // WWWWRRWWWW
+  {1,1,1,1,8,8,1,1,1,1},  // WWWWRRWWWW
+  {1,1,1,1,8,8,1,1,1,1},  // WWWWRRWWWW
+  {1,8,8,8,8,8,8,8,8,1},  // WRRRRRRRRW
+  {1,8,8,8,8,8,8,8,8,1},  // WRRRRRRRRW
+  {1,1,1,1,8,8,1,1,1,1},  // WWWWRRWWWW
+  {1,1,1,1,8,8,1,1,1,1},  // WWWWRRWWWW
+  {1,1,1,1,8,8,1,1,1,1},  // WWWWRRWWWW
+  {0,1,1,1,1,1,1,1,1,0},  // .WWWWWWWW.
+};
+
+const uint8_t ICON_POOP[ICON_SIZE][ICON_SIZE] = {
+  {0,0,0,0,11,11,0,0,0,0},       // ....PP....
+  {0,0,0,11,11,11,0,0,0,0},      // ...PPP....
+  {0,0,11,11,11,11,11,11,0,0},   // ..PPPPPP..
+  {0,0,12,12,12,12,12,12,0,0},   // ..pppppp..
+  {0,11,11,11,11,11,11,11,11,0}, // .PPPPPPPP.
+  {0,11,11,11,11,11,11,11,11,0}, // .PPPPPPPP.
+  {0,12,12,12,12,12,12,12,12,0}, // .pppppppp.
+  {11,11,11,11,11,11,11,11,11,11},  // PPPPPPPPPP
+  {11,11,11,11,11,11,11,11,11,11},  // PPPPPPPPPP
+  {0,11,11,11,11,11,11,11,11,0}, // .PPPPPPPP.
 };

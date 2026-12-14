@@ -13,7 +13,8 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `A` | A hold | front button held 1 s |
 | `b` | B press | right-side button |
 | `p` | PWR click | left-side button, short press |
-| `?` | print state | prints `[state] mode=<pet\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume> bar=<hidden\|Feed\|Play\|Clean\|Sleep\|Stats>` |
+| `?` | print state | prints `[state] mode=<pet\|stats\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume> bar=<hidden\|Feed\|Play\|Clean\|Sleep\|Wake\|Medicine\|Stats> stage=<Baby\|…> full=<0-100> happy=<0-100> hyg=<0-100> energy=<0-100> poops=<0-4> asleep=<0\|1> sick=<0\|1> age=<minutes> mistakes=<N>` |
+| `t` | time warp | the pet lives one hour at once, the same `petTick(pet, 60)` that 60 real minutes run. No button does this |
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
 

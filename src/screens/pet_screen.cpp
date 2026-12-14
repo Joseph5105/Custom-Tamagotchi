@@ -1,4 +1,5 @@
 #include <M5Unified.h>
+#include <optional>
 #include "display.h"
 #include "input.h"
 #include "pet.h"
@@ -11,33 +12,43 @@ constexpr int SPR_H = CAT_H * SCALE;      // 160
 constexpr int CAT_TOP = 36;               // kitten's top edge at rest
 constexpr int BOB_PX = 3;                 // idle bob moves it down this far
 constexpr int HOP_PX = 12;                // a hop lifts it this far
-constexpr uint16_t BG = lgfx::color565(30, 35, 60);  // soft night blue
+constexpr uint16_t BG = lgfx::color565(30, 35, 60);         // soft night blue
+constexpr uint16_t BG_ASLEEP = lgfx::color565(12, 14, 26);  // lights off while the pet sleeps
+
+// 10x10 icons drawn x2: the action bar, need cues along the top, poops along the bottom
+constexpr int ICON_SCALE = 2;
+constexpr int ICON_PX = ICON_SIZE * ICON_SCALE;  // 20
+constexpr int CUE_TOP = 4;
+constexpr int POOP_TOP = 210;
+constexpr int NEED_BELOW = 25;            // a stat under this shows the icon of the action it needs
 
 // Action bar along the bottom: the selected icon's name over a row of icons
 constexpr int BAR_H = 38;
-constexpr int ICON_SCALE = 2;             // 10x10 icons drawn 20x20
 constexpr uint32_t BAR_TIMEOUT_MS = 5000;
 constexpr uint16_t BAR_BG = lgfx::color565(15, 18, 32);
 constexpr uint16_t SEL_BG = lgfx::color565(70, 55, 30);
 constexpr uint16_t ACCENT = lgfx::color565(255, 140, 0);
-static_assert(CAT_TOP - HOP_PX >= 0 && CAT_TOP + BOB_PX + SPR_H <= 240 - BAR_H,
-              "the kitten stays on the 240 px screen and above the bar");
+static_assert(CAT_TOP - HOP_PX >= CUE_TOP + ICON_PX && CAT_TOP + BOB_PX + SPR_H <= 240 - BAR_H,
+              "the kitten stays below the need cues and above the bar");
+static_assert(CAT_TOP + BOB_PX + SPR_H <= POOP_TOP && POOP_TOP + ICON_PX <= 240,
+              "the poops sit between the kitten and the bottom edge");
 
+// A bar item does a pet action, or opens the Stats screen when it has none.
 struct BarItem {
-  const char* name;                       // on screen and in the serial lines
   const uint8_t (*icon)[ICON_SIZE];
-  uint16_t toneHz;                        // plays when A does the action
+  uint16_t toneHz;                        // plays when A does the pet action
+  std::optional<Action> action;
 };
 
-static const BarItem BAR[] = {            // in Action order
-  {"Feed",  ICON_FEED,  2600},
-  {"Play",  ICON_PLAY,  3200},
-  {"Clean", ICON_CLEAN, 2300},
-  {"Sleep", ICON_SLEEP,  800},
-  {"Stats", ICON_STATS, 1800},
+static const BarItem BAR[] = {
+  {ICON_FEED,     2600, Action::Feed},
+  {ICON_PLAY,     3200, Action::Play},
+  {ICON_CLEAN,    2300, Action::Clean},
+  {ICON_SLEEP,     800, Action::Sleep},     // a toggle: Wake while the pet sleeps
+  {ICON_MEDICINE, 2000, Action::Medicine},  // shown only while the pet is sick
+  {ICON_STATS,       0, std::nullopt},
 };
 constexpr int NUM_BAR = sizeof(BAR) / sizeof(BAR[0]);
-static_assert(NUM_BAR == static_cast<int>(Action::Stats) + 1, "one bar item per Action");
 
 // Animation state
 static bool bobUp = false;                // 2-frame idle bob
@@ -50,10 +61,27 @@ static bool wasAnimating = false;
 
 // Action bar state
 static bool barShown = false;
-static Action selected = Action::Feed;    // kept while hidden, so B reopens the bar on the last icon
+static int selected = 0;                  // index into BAR, kept while hidden so B reopens on the last icon
 static uint32_t barInputAt = 0;           // last show or B press, for the timeout
 
-static const BarItem& item(Action a) { return BAR[static_cast<int>(a)]; }
+// What A on item i does now. The Sleep item sends Wake while the pet sleeps.
+static std::optional<Action> itemAction(int i) {
+  if (BAR[i].action == Action::Sleep && pet.asleep) return Action::Wake;
+  return BAR[i].action;
+}
+
+// The name on screen and in the serial lines
+static const char* itemName(int i) {
+  std::optional<Action> a = itemAction(i);
+  return a ? actionName(*a) : "Stats";
+}
+
+static bool itemShown(int i) { return BAR[i].action != Action::Medicine || pet.sick; }
+
+static int nextShown(int i) {
+  do i = (i + 1) % NUM_BAR; while (!itemShown(i));
+  return i;
+}
 
 static void drawCat(int top, bool eyesClosed) {
   int left = (canvas.width() - SPR_W) / 2;
@@ -82,27 +110,49 @@ static void drawIcon(const uint8_t (*icon)[ICON_SIZE], int left, int top) {
 
 static void drawBar() {
   const int top = canvas.height() - BAR_H;
-  const int cellW = canvas.width() / NUM_BAR;   // 27
-  const int iconPx = ICON_SIZE * ICON_SCALE;    // 20
+  int shown = 0;
+  for (int i = 0; i < NUM_BAR; i++) shown += itemShown(i);
+  const int cellW = canvas.width() / shown;     // 27 for five icons, 22 for six
+  int x = (canvas.width() - cellW * shown) / 2;
   canvas.fillRect(0, top, canvas.width(), BAR_H, BAR_BG);
   canvas.setTextSize(1);
   canvas.setTextColor(ACCENT);
-  canvas.drawCenterString(item(selected).name, canvas.width() / 2, top + 3);
+  canvas.drawCenterString(itemName(selected), canvas.width() / 2, top + 3);
   for (int i = 0; i < NUM_BAR; i++) {
-    int x = i * cellW;
-    if (i == static_cast<int>(selected)) {
-      canvas.fillRoundRect(x + 1, top + 12, cellW - 2, iconPx + 4, 3, SEL_BG);
-      canvas.drawRoundRect(x + 1, top + 12, cellW - 2, iconPx + 4, 3, ACCENT);
+    if (!itemShown(i)) continue;
+    const int iconX = x + (cellW - ICON_PX) / 2;
+    if (i == selected) {
+      canvas.fillRoundRect(iconX - 2, top + 12, ICON_PX + 4, ICON_PX + 4, 3, SEL_BG);
+      canvas.drawRoundRect(iconX - 2, top + 12, ICON_PX + 4, ICON_PX + 4, 3, ACCENT);
     }
-    drawIcon(BAR[i].icon, x + (cellW - iconPx) / 2, top + 14);
+    drawIcon(BAR[i].icon, iconX, top + 14);
+    x += cellW;
   }
+}
+
+// The pet's condition: a cue for each need, Zz while it sleeps, and its poops
+static void drawCondition() {
+  int x = 4;
+  auto cue = [&x](bool need, const uint8_t (*icon)[ICON_SIZE]) {
+    if (!need) return;
+    drawIcon(icon, x, CUE_TOP);
+    x += ICON_PX + 4;
+  };
+  cue(pet.fullness < NEED_BELOW, ICON_FEED);
+  cue(pet.happiness < NEED_BELOW, ICON_PLAY);
+  cue(pet.hygiene < NEED_BELOW, ICON_CLEAN);
+  cue(!pet.asleep && pet.energy < NEED_BELOW, ICON_SLEEP);
+  cue(pet.sick, ICON_MEDICINE);
+  if (pet.asleep) drawIcon(ICON_SLEEP, canvas.width() - 4 - ICON_PX, CUE_TOP);
+  for (int i = 0; i < pet.poops; i++) drawIcon(ICON_POOP, 4 + i * (ICON_PX + 4), POOP_TOP);
 }
 
 static void redraw(uint32_t now) {
   int y = bobUp ? BOB_PX : 0;
   if (now < hopUntil) y = -HOP_PX;
-  canvas.fillScreen(BG);
-  drawCat(CAT_TOP + y, now < blinkUntil);
+  canvas.fillScreen(pet.asleep ? BG_ASLEEP : BG);
+  drawCondition();
+  drawCat(CAT_TOP + y, pet.asleep || now < blinkUntil);
   if (barShown) drawBar();
   canvas.pushSprite(0, 0);
 }
@@ -113,7 +163,7 @@ static void hideBar(const char* why) {
 }
 
 const char* petBarName() {
-  return barShown ? item(selected).name : "hidden";
+  return barShown ? itemName(selected) : "hidden";
 }
 
 static void petEnter() {
@@ -142,15 +192,23 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
 
   if (barShown) {
     if (in.bPress) {                      // B: next icon, wrapping after Stats
-      selected = static_cast<Action>((static_cast<int>(selected) + 1) % NUM_BAR);
+      selected = nextShown(selected);
       barInputAt = now;
       M5.Speaker.tone(1200, 30);
-      Serial.printf("Bar: %s\n", item(selected).name);
+      Serial.printf("Bar: %s\n", itemName(selected));
       dirty = true;
-    } else if (in.aClick) {               // A: do the action. Feedback only until M4 adds the stats
-      M5.Speaker.tone(item(selected).toneHz, 100);
-      hopUntil = now + 200;
-      Serial.printf("Action: %s\n", item(selected).name);
+    } else if (in.aClick) {               // A: do the selected item
+      const char* name = itemName(selected);  // before the action turns Sleep into Wake
+      std::optional<Action> action = itemAction(selected);
+      if (!action) return ScreenId::Stats;  // exit() hides the bar
+      if (petApply(pet, *action)) {
+        M5.Speaker.tone(BAR[selected].toneHz, 100);
+        hopUntil = now + 200;
+        Serial.printf("Action: %s\n", name);
+      } else {
+        M5.Speaker.tone(300, 150);        // low buzz: the pet won't do that now
+        Serial.printf("Action: %s (refused)\n", name);
+      }
       hideBar("action");
       dirty = true;
     } else if (in.pwrClick) {
@@ -163,6 +221,7 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
     }
   } else if (in.bPress) {                 // B: show the bar
     barShown = true;
+    if (!itemShown(selected)) selected = nextShown(selected);  // Medicine left once cured
     barInputAt = now;
     M5.Speaker.tone(1200, 30);
     Serial.println("Bar: show");

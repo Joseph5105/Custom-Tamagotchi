@@ -52,3 +52,26 @@ jobs:
           name: firmware-${{ matrix.env }}-${{ github.sha }}
           path: .pio/build/${{ matrix.env }}/firmware.bin
           retention-days: 30
+
+  native-tests:
+    name: native tests (pet model)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-native-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio==6.2.0
+
+      - name: Run the pet model tests
+        run: pio test -e native

@@ -10,7 +10,8 @@ InputEvents readInput() {
 
 #ifdef TAMA_TEST_HOOK
   // Test build only: one serial character = one button event.
-  //   a = A click, A = A hold, b = B press, p = PWR click, ? = print state
+  //   a = A click, A = A hold, b = B press, p = PWR click, ? = print state,
+  //   t = time warp (the pet lives an hour)
   // One event per loop, so a burst like "bbb" acts as three separate presses.
   if (Serial.available()) {
     char c = Serial.read();
@@ -20,6 +21,7 @@ InputEvents readInput() {
       case 'b': in.bPress = true;   break;
       case 'p': in.pwrClick = true; break;
       case '?': in.query = true;    break;
+      case 't': in.timeWarp = true; break;
       default: return in;  // ignore newlines and anything else
     }
     Serial.printf("[hook] %c\n", c);
