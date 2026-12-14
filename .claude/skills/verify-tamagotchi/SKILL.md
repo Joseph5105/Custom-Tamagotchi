@@ -99,7 +99,7 @@ The recipes overwrite the user's pet, so `regress.py` saves it first. Before any
 - The pet is saved. `--reset` brings back the same pet, not a new one. Start a recipe with `send:n` when it needs a known pet.
 - This Stick's RTC came never set (month 0 and the voltage-low flag), so every read failed until Set clock first wrote it on 2026-12-13. Since then `clock=rtc`. If `[state]` ever shows `clock=millis`, the RTC lost its time: set it again with Set clock. Don't assert on the time of day itself.
 - Opening the serial port resets this Stick (seen 2026-12-13), even though `drive.py` sets DTR and RTS low. A run without `--reset` still starts with a boot.
-- Keep the Mac awake for long runs. A sleeping Mac stretches `wait:` and `--hold` (a 130 s hold once took 10 minutes). `regress.py` runs `caffeinate` for itself. Wrap your own long `drive.py` runs in `caffeinate -i`.
+- Keep the Mac awake for long runs. A sleeping Mac stretches `wait:` and `--hold` (a 130 s hold once took 10 minutes, and on 2026-12-13 another took 15 under `caffeinate -i`, while the Mac cycled through dark wakes). `regress.py` runs `caffeinate -i -s` for itself (`-s` only holds on AC power). Wrap your own long `drive.py` runs in `caffeinate -i -s`, and check `pmset -g log | grep -E ' (Sleep|DarkWake) '` when a run's times look stretched.
 - esptool reads the NVS at its default 115200 baud. At 1500000 the read failed with "No more data to read from the serial port".
 - There is one Stick and one serial port, so two runs can't share it. Never run two `drive.py` at once.
 - Every button event beeps at the saved volume.

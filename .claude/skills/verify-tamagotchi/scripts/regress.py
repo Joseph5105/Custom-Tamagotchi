@@ -562,7 +562,8 @@ def main():
         print("no Stick found", file=sys.stderr)
         return 2
     if shutil.which("caffeinate"):  # a sleeping Mac would stretch waits and the reset hold
-        subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+        # -i alone let the Mac fall back asleep from a dark wake; -s holds it awake on AC power
+        subprocess.Popen(["caffeinate", "-i", "-s", "-w", str(os.getpid())])
     os.makedirs(".claude/verify-evidence", exist_ok=True)
     path = time.strftime(".claude/verify-evidence/regress-%Y%m%d-%H%M%S.log")
     backup = path.replace(".log", "-nvs.bin")
