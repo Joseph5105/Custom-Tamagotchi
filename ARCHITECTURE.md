@@ -7,7 +7,7 @@
 
 This document has three parts:
 
-- **Part A: How it works today.** The toolchain, the hardware, and the code as of milestone 6.
+- **Part A: How it works today.** The toolchain, the hardware, and the code as of milestone 7.
 - **Part B: Proposed design.** The structure and decisions that carry the project through milestones 3–8.
 - **Part C: Milestone plan.** What each milestone builds, in which module, and how to prove it works.
 
@@ -103,7 +103,7 @@ There are two build environments:
 
 ---
 
-## 3. 🧠 What the Code Does Today (milestone 6)
+## 3. 🧠 What the Code Does Today (milestone 7)
 
 ```mermaid
 flowchart TD
@@ -115,7 +115,7 @@ flowchart TD
         S1["M5.begin(cfg)"]
         S2["loadSettings()<br/>brightness, volume from flash"]
         S4["loadPet() · clockBegin()<br/>petCatchUp(pet, clockNow())<br/>or petNew() if no save · save"]
-        S5["powerBegin(): screen on, or dark when a<br/>timer wake finds no need · applySettings()"]
+        S5["powerBegin(): screen on, or dark when a<br/>timer wake finds no need · applySettings()<br/>care jingle · grew while off? → its jingle"]
         S3["displayBegin(): one full-screen canvas<br/>Pet enter(): draw kitten"]
         S0 --> S1 --> S2 --> S4 --> S5 --> S3
     end
@@ -124,13 +124,13 @@ flowchart TD
 
     subgraph LOOP["loop() · ~100× per second"]
         direction TB
-        L1["M5.update()"]
+        L1["M5.update() · soundUpdate()<br/>(next note of a melody)"]
         L2["readInput()<br/>buttons → InputEvents<br/>(+ serial in test build)"]
-        LT["petCatchUp(pet, clockNow()): a minute at a time<br/>(test build: t = petTick(pet, 60), n = new pet)"]
+        LT["petCatchUp(pet, clockNow()): a minute at a time<br/>(test build: t = petTick(pet, 60), m = 1 min, n = new pet)"]
         LP{"powerUpdate(): idle 30 s dim · 60 s off<br/>5 min sleep (not on USB)<br/>a press that wakes the screen is dropped"}
         LZ(["exit() · save · deep sleep<br/>until A or the hourly timer"])
-        L3["next = current screen's update(in, now)<br/>Pet: bob · blink · hop · squeak · condition · action bar → petApply(), Stats item → Stats, hold A → Settings<br/>Stats: A / hold A / PWR → Pet<br/>Settings: B next · A change · Time → Set clock, hold A / PWR → Pet"]
-        LS["pet changed? → save<br/>5 min since a save? → save"]
+        L3["next = current screen's update(in, now)<br/>Pet: bob · blink · hop · squeak · condition · action bar → petApply(), Stats item → Stats, hold A → Settings, A on a Gone pet → start over<br/>Stats: A / hold A / PWR → Pet<br/>Settings: B next · A change · Time → Set clock, hold A / PWR → Pet"]
+        LS["pet changed? → save<br/>stage changed? → Stage line · jingle · save<br/>5 min since a save? → save"]
         L4{"next ≠ current?"}
         L5["change tone<br/>old exit() · new enter() · save<br/>(Settings exit saves settings)"]
         L6["delay(10 ms)"]
@@ -154,12 +154,13 @@ flowchart TD
 
 | File | Owns |
 |---|---|
-| `src/main.cpp` | `setup()`, `loop()`, the screen table, the only code that changes screens, the one `PetState`, its catch-up, when it is saved (deep sleep included), the timer wake's care check, `setClock()`, and the `[state]` test-hook line |
+| `src/main.cpp` | `setup()`, `loop()`, the screen table, the only code that changes screens, the one `PetState`, its catch-up, when it is saved (deep sleep included), the jingle for each new stage, the timer wake's care check, `setClock()`, and the `[state]` test-hook line |
 | `include/screen.h` | `ScreenId` and `Screen {enter, update, exit}` |
-| `src/screens/pet_screen.cpp` | The pet screen, its animation timers, the pet's condition cues, the action bar, and the `bar=` field of `[state]` |
-| `src/screens/stats_screen.cpp` | The Stats screen: the four stats as bars, then stage, age, poops, sleep, health, and care mistakes |
+| `src/screens/pet_screen.cpp` | The pet screen: each form's look (sprite, palette, scale), its animation timers, the pet's condition cues, the action bar and its jingles, start over, and the `bar=` and `bob_ms=` fields of `[state]` |
+| `src/screens/stats_screen.cpp` | The Stats screen: the four stats as bars, then stage (and an adult's form), age, poops, sleep, health, and care mistakes |
 | `src/screens/settings_screen.cpp` | The Settings screen, its cursor, the Set clock editor, and the `[settings]` info line |
-| `src/settings.cpp` | The brightness and volume values. The volume goes to the speaker, the brightness through `power` |
+| `src/settings.cpp` | The brightness and volume values. The volume goes to `sound`, the brightness through `power` |
+| `include/sound.h`, `src/sound.cpp` | The melody player: `soundPlay()`, `soundTone()`, `soundUpdate()`, the volume, and the jingles. The only code that uses `M5.Speaker` |
 | `include/power.h`, `src/power.cpp` | The idle timers, the backlight (dim, off), deep sleep and its wake sources, the wake cause, USB detection, and the `f` and `u` test-hook overrides |
 | `include/idle.h` | The idle state machine: `PowerState`, the 30 s / 60 s / 5 min times, and the rule that a press that wakes the screen does nothing else. Plain C++ |
 | `include/clock.h`, `src/clock.cpp` | `clockNow()`: Unix seconds from the RTC, or from the save when the RTC has no time, then counting `millis()`. `clockSet()` for Set clock |
@@ -168,9 +169,9 @@ flowchart TD
 | `include/calendar.h` | Calendar date ↔ Unix seconds, for the RTC and Set clock. Plain C++ |
 | `src/display.cpp` | The one full-screen `M5Canvas` that every screen draws into |
 | `src/input.cpp` | `readInput()`: turns M5 button state (and test-build serial chars) into one `InputEvents` per loop |
-| `include/pet.h`, `src/pet.cpp` | `PetState`, `petNew()`, `petTick()`, `petCatchUp()`, `petApply()`, `petNeedsCare()`: the decay rates, the catch-up guards, the action table, and what counts as needing care. Plain C++ with no M5 include |
+| `include/pet.h`, `src/pet.cpp` | `PetState`, `petNew()`, `petTick()`, `petCatchUp()`, `petApply()`, `petNeedsCare()`, `petStartOver()`: the decay rates, the growth table and neglect death, the catch-up guards, the action table, and what counts as needing care. Plain C++ with no M5 include |
 | `test/test_pet/`, `test/test_save/`, `test/test_calendar/`, `test/test_idle/` | Native unit tests for the pet model, the save blob, the calendar math, and the idle rules, run on the Mac with `pio test -e native` |
-| `include/sprites.h` | The 32×40 kitten, drawn ×4, and the 10×10 icons, drawn ×2: the action bar, Medicine, and the poop |
+| `include/sprites.h` | The 32×40 kitten and a palette for each adult, the Elder, and the ghost. The 16×20 egg. The 10×10 icons, drawn ×2: the action bar, Medicine, and the poop |
 
 > 💡 **Key idea:** every microcontroller program has this shape. `setup()` prepares
 > everything once, then `loop()` repeats forever. The design below keeps that shape.
@@ -348,13 +349,13 @@ flowchart TB
 
 | Module | Files | Owns | Never does |
 |---|---|---|---|
-| `pet` | `include/pet.h` ✅, `src/pet.cpp` ✅ | `PetState`, the decay and action rules, evolution (M7) | Touch M5, the screen, flash, or time sources |
+| `pet` | `include/pet.h` ✅, `src/pet.cpp` ✅ | `PetState`, the decay and action rules, evolution ✅ | Touch M5, the screen, flash, or time sources |
 | `clock` | `src/clock.cpp` ✅ | Current Unix time, from the RTC or a fallback | Know about the pet |
 | `storage` | `src/storage.cpp` ✅, `src/save_format.cpp` ✅ | Serializing `PetState` and `Settings` to NVS | Decide *when* to save (`main` decides) |
 | `input` | `src/input.cpp` ✅ exists | One `InputEvents` per loop | Know which screen is showing |
 | `display` | `src/display.cpp` ✅ exists | The single full-screen `M5Canvas` | Hold game state |
 | `screens/*` | `src/screens/*.cpp` ✅ pet, stats, settings | Their own cursor and animation timers | Change the screen directly. They *return* the next screen |
-| `sound` | `src/sound.cpp` | A non-blocking melody player | Block the loop |
+| `sound` | `include/sound.h` ✅, `src/sound.cpp` ✅ | A non-blocking melody player | Block the loop |
 | `power` | `src/power.cpp` ✅, `include/idle.h` ✅ | Idle timers, the backlight, entering deep sleep, the wake cause | Save the pet (`main` saves before it sleeps) |
 | `net` | `src/net.cpp` (M8) | Wi-Fi and the web server | Change `PetState` directly |
 
@@ -439,7 +440,7 @@ stateDiagram-v2
     end note
 ```
 
-Evolution is **a table, not `if` statements**: `{fromStage, minAgeMinutes, maxCareMistakes, toStage, spriteId}`. Adding a form means adding a row.
+Evolution is **a table, not `if` statements**: `{fromStage, minAgeMinutes, maxCareMistakes, toStage, spriteId}`. Adding a form means adding a row. Built in M7 as `GROWTH` in `pet.cpp`, with a `Form` where the design has `spriteId` (Notes from 7).
 
 **Invariants.** These must always hold. Unit tests check them, and a formal verification skill can prove them later:
 
@@ -526,7 +527,7 @@ sequenceDiagram
 
 **Clock.** `clockNow()` returns Unix seconds. If the RTC has a valid time, it uses the RTC. If not, it uses `millis()` added to the last saved time, which keeps play working but can't count time while the Stick is off. Milestone 8 can set the RTC from the internet (NTP) the first time Wi-Fi connects. Until then, a "Set clock" item in Settings sets it.
 
-**Guards on catch-up.** If time appears to go backwards (RTC reset), skip catch-up and keep the state. If more than 7 days pass, cap it so a long trip doesn't mean a dead pet. *The cap is a game-design choice. Revisit it.*
+**Guards on catch-up.** If time appears to go backwards (RTC reset), skip catch-up and keep the state. If more than 7 days pass, cap it so a long trip doesn't mean a dead pet. *The cap is a game-design choice. Revisit it.* Since M7 the cap bounds the work but no longer saves the pet: 12 hours of neglect kill it during catch-up as they would live (Notes from 7).
 
 **Save format.** One NVS blob, `tama/pet`, written with `putBytes`: `{magic, version, PetState, crc16}`. Settings stay as their own keys (`bright`, `volume`), as today.
 
@@ -538,6 +539,7 @@ sequenceDiagram
 - the pet's state changes after an action
 - every 5 minutes of play
 - the screen changes
+- the pet hatches, grows, or dies (M7)
 - just before deep sleep
 
 That's a few hundred writes a day, well within what NVS handles. NVS spreads writes across the flash to limit wear.
@@ -564,9 +566,9 @@ stateDiagram-v2
 
 **Decision: no deep sleep on USB power.** The screen still dims and turns off, but the Stick stays awake. On USB, sleep saves no battery and costs the user: only A wakes a sleeping Stick, after a reboot of about half a second, while any button wakes a dark screen at once. It also keeps `pio device monitor` talking. The design said "not charging". The code asks the AXP192 whether USB is present instead, because a full battery stops charging while the Stick is still plugged in. The cost: while plugged in with the screen off, nothing beeps for care, because only the sleep's timer wake checks.
 
-## 12. 🔊 Sound and 📡 Wi-Fi (milestones 7–8)
+## 12. 🔊 Sound (milestone 7) ✅ and 📡 Wi-Fi (milestone 8)
 
-**Sound.** `soundPlay(const Note* melody)` starts a melody. `soundUpdate()` runs each loop and starts the next note when the current one ends. A melody is a `const` array of `{freqHz, ms}` stored in flash. Every effect goes through `sound`, so the volume setting is applied in one place.
+**Sound.** `soundPlay(const Note* melody)` starts a melody. `soundUpdate()` runs each loop and starts the next note when the current one ends. A melody is a `const` array of `{freqHz, ms}` stored in flash. Every effect goes through `sound`, so the volume setting is applied in one place. Built in M7 (Notes from 7): one voice, and a new melody or tone replaces the one playing.
 
 **Wi-Fi companion app.** Off by default. Turned on from Settings because it drains the battery.
 
@@ -601,7 +603,7 @@ flowchart LR
 | 1 | ✅ **Settled before M5 (2026-12-13): the RTC works. It had never been set.** Every `getDateTime()` read failed although `M5.Rtc.isEnabled()` was true. A throwaway probe build found why. **(a)** M5Unified detects the board as M5StickCPlus (`M5.getBoard()` = 4). The `board =` value never reaches it: `m5stick-c` defines `ARDUINO_M5STACK_STICKC`, while M5Unified 0.3.1 and M5GFX only look for `ARDUINO_M5STICK_C` or `ARDUINO_M5STICK_C_PLUS`, then autodetect from the display and the I²C bus. A probe built with `board = m5stack-stickc-plus` (it exists in espressif32 9.0.0) also got board 4. **(b)** An I²C scan of the internal bus (SDA 21, SCL 22) finds 0x34 (the AXP192) and 0x51 (the BM8563). The chip answers. **(c)** Its raw registers had the voltage-low flag set and month 0, though the seconds were counting. M5Unified's PCF8563 driver checks every field (month 1–12, weekday 0–6) and returns false, so a chip that was never set fails every read. **(d)** One `setDateTime()` fixed it: reads succeed, the flag clears, and the time keeps counting through resets and reflashing. | No build change: `board = m5stick-c` stays. Set clock (M5) writes the RTC, and `clock` treats a failed read or the voltage-low flag as "no RTC time" and falls back to the save (§ 10). Evidence: `.claude/verify-evidence/rtc-probe-20261213-205252.log` (local). **Still open:** whether the RTC keeps time through a full power-off (hold PWR 6 s). That needs a person to press the button. |
 | 2 | Is the PMIC really an AXP192 on the SE? That changes how deep sleep and power-off work. | ✅ Measured during the risk 1 probe: `M5.Power.getType()` is AXP192, and it answers at I²C 0x34. M6 can use the AXP192 paths. |
 | 3 | Controls change in M3 (B shows the action bar, and blink moves to idle). | Built in 3b as § 9 proposes. The autonomous build run chose it, and the operator has not confirmed it yet. To change it, edit `src/screens/pet_screen.cpp`. |
-| 4 | Catch-up cap (7 days) and the decay rates | Game design. Tune them by playing. The time-warp command makes this fast. |
+| 4 | Catch-up cap (7 days), the decay rates, and M7's growth: the adult cut-offs (24 and 72 mistakes), death after 12 h of neglect, and old age at 21 days | Game design. Tune them by playing. The time-warp commands make this fast. |
 
 ---
 
@@ -616,7 +618,7 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 | **4** ✅ | Stats + decay, the Stats screen | `pet` (full), `screens/stats_screen`, `[env:native]` + `test/test_pet/` | Native: the 4 invariants (§ 8) pass. Device: time warp `t` (+60 min) lowers `fullness` by 15 in `[state]`, and Feed raises it |
 | **5** ✅ | Save + RTC catch-up | `storage`, `clock`, Set clock in Settings | Device: change stats, `--reset`, and `[state]` shows the same stats minus exactly the elapsed decay. Risk #1 resolved first |
 | **6** ✅ | Dim, screen off, deep sleep, timer wake | `power` | Device: after the idle timeouts, serial shows `sleep`, then on button A `Booted` + catch-up. Battery % measured over a night. *Built and checked with the timer wake and a reset in place of button A. Button A and the night's battery still need a person (Notes from 6)* |
-| **7** | Evolution, jingles | evolution table in `pet`, `sound`, new sprites | Native: a scripted 6-day tick sequence reaches Adult and the right form for a given mistake count. Device: the jingle plays without stalling the loop (bob stays at 500 ms) |
+| **7** ✅ | Evolution, jingles | evolution table in `pet`, `sound`, new sprites | Native: a scripted 6-day tick sequence reaches Adult and the right form for a given mistake count. Device: the jingle plays without stalling the loop (bob stays at 500 ms). *Built and checked. The sound and the look of each form need a person (Notes from 7)* |
 | **8** | Wi-Fi companion app | `net`, LittleFS `data/` | Device: `curl http://192.168.4.1/api/pet` returns the same stats as `[state]`. POST Feed changes both. Free heap stays > 60 KB with Wi-Fi on |
 
 **Notes from 3a.** Where the code differs from the design above, and why:
@@ -692,7 +694,26 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 - Free heap with Settings open: 228 KB before M6, 226 KB after. Flash use grew 13.7 KB (548,339 to 561,995 B, 43 % of the app slot), mostly ESP-IDF's sleep code, and static RAM 296 B.
 - Needs a person: button A waking the Stick from deep sleep (the hook can't drive GPIO 37), the look of dim and off and the dark timer wake, the beep, and a night's battery drain.
 
-**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4). M5 added `n`, a new pet as at a first boot, so recipes don't depend on the saved pet, and `[state]` fields `epoch=`, `clock=rtc|millis`, `last=` (the pet's last tick), and `board=`. `regress.py` copies the NVS before its recipes and writes it back after, so the user's pet returns. M6 added `f` (power's timers in seconds) and `u` (act unplugged), and `[state]` fields `power=`, `usb=`, `usb_ma=`, and `bat_ma=`.
+**Notes from 7.**
+
+- Evolution is the `GROWTH` table in `pet.cpp`, one row per step: `{from, minimum age, most care mistakes, to, form}`. After each minute the first row that matches wins. An Egg hatches at 5 minutes, then the pet is a Child at 1 day, a Teen at 3, an Adult at 6, and an Elder at 14. The design's `spriteId` is `Form`, a second field in `PetState`: Egg, Baby, Child, Teen, Golden, Tabby, Scruffy, Elder, Gone. The stage says what the pet can do and the form what it looks like, since the stage alone can't tell the three adults apart.
+- The adult forms. § 8 gave no counts, so a calibration run of `pet.cpp` simulated owners. One who visits every 7 hours or less makes 0 to 6 care mistakes by day 6. Four visits a day with a 9-hour night make 46 to 52, and three a day make 130. So 24 or fewer is Golden, 25 to 72 Tabby, and more Scruffy. Native tests raise a pet for 6 days with visits every 3, 7.5, and 9 hours, and get each form in turn.
+- An Egg only ages. Nothing decays, it never poops or counts neglect, it refuses every action, and it needs no care. It hatches with `petNew()`'s stats, so the Baby starts where M4 tuned it.
+- Death by neglect. § 8 draws neglect leading to Gone but gives no rule. The rule: 12 hours of neglect in a row, by the care mistake's test (a stat at 0, or 3+ poops), and the pet is Gone. `neglectMinutes` now counts the whole streak (2 bytes, it was 1), and every 15 minutes of it is still a care mistake. A streak, not a lifetime count, means a pet cared for each day never dies of old mistakes. A hatchling left alone dies at about 27 hours old, with 74 care mistakes, the same on the Stick as in the native model.
+- Old age is a table row: an Elder is Gone at 21 days, a week after it turned Elder.
+- **The 7-day catch-up cap no longer keeps a pet alive.** § 10 also promises that catch-up equals live play, and the native tests check that. Sparing the pet during catch-up would break it, so 12 hours of neglect kill the pet while the Stick is off, as they would while it is on. A week away kills a pet no one feeds. The cap still bounds the boot's work. This is a game-design call for the operator (risk 4).
+- Start over. A Gone pet shows a ghost (the kitten in pale blue, eyes shut) and "A: start over" in place of the condition cues. A with the bar hidden calls `petStartOver(pet, clockNow())`, which makes a new egg and prints `BtnA: start over`. It is the only way out of Gone, and the invariant 3 property test now starts pets over and checks that each comes back as `petNew(now)`.
+- Save version 2, 33 bytes. It adds `form` after `stage`, and `neglectMinutes` takes 2 bytes. `eachField()` in `save_format.cpp` lists the fields once for a given version, so encoding, decoding, and the version 1 layout share one list. A version 1 save (M5, M6) still loads with every value kept and the form of its stage. It is written as version 2 at the next save, and the boot prints `Pet: save v1 read as v2`. The operator's pet moved over this way. M6 firmware reads a version 2 save as "no save", so going back to it starts a new pet.
+- When the stage changes, `main` prints `Stage: <was> -> <now>, form <form>`, plays the stage's jingle, and saves (`Saved: stage`). Hatching plays Hatch. Child, Teen, Adult, and Elder play Evolve, and Gone plays Death. A new egg from start over is quiet beyond the button's beep. Growth while the Stick was off plays at the boot, except on a dark timer wake.
+- Sound. `sound` has one voice: a new melody or tone replaces the one playing. `soundUpdate()` runs every loop right after `M5.update()` and starts the next note when one ends. `M5.Speaker.tone()` hands the note to the speaker's own task, so nothing waits. `soundTone()` plays a one-note melody. Every beep in the code goes through `sound`, the only file that uses the speaker, and `settings` sets the volume through `soundVolume()`. M6's care beep is `jingle::Care`, the same 2400 Hz for 300 ms. Each bar action has a short jingle in place of M3's single tone. The "sound clips" in the README's old status row (`playRaw`) were not built.
+- Looks. Each form is a sprite, a palette, and a scale (`LOOKS` in `pet_screen.cpp`). The egg is 16×20 drawn ×4. The kitten is drawn ×2 as a Baby, ×3 as a Child, and ×4 from Teen on. The three adults, the Elder, and the ghost recolor the kitten with a palette each instead of new art. Every form stands on the grown kitten's feet line, so the cues, poops, and bar never move, and a `static_assert` checks that each one fits. The Stats screen's Stage row reads "Adult (Tabby)" when the form isn't the stage's name.
+- The jingle doesn't stall the loop. `[state]` gained `bob_ms` and `loop_ms`, the longest gap between two bobs and between two loops since the last `[state]`. In the `grow-and-die` recipe, `[state]` during the Evolve and Death jingles (`sound=1`) and after them shows `bob_ms` between 500 and 530 (the bob is every 500 ms, checked each 10 ms loop) and `loop_ms` about 34 (a canvas push), the same as with no jingle.
+- Test hook: `m` ticks one minute, to hatch an egg (`nmmmmm`) and to land on a birthday. Recipes that need a known pet now start with `n` and five `m`. New recipes: `egg`, `grow-and-die`, and `start-over`.
+- Native tests: 70 (`test_pet` 32 to 45, `test_save` 7 to 10, `test_idle` 12, `test_calendar` 3). A throwaway script planted 15 bugs in `pet.cpp` and `save_format.cpp`, one at a time: wrong hatch time, wrong cut-offs, rows out of order, no death, death too soon, a Gone pet that ticks, an egg that lives or takes care, a refused or misread version 1 save, and more. Every one failed at least one test.
+- Free heap with Settings open: 226 KB before M7 and after. Flash use grew 2.1 KB (561,995 to 564,139 B, 43 % of the app slot), and static RAM 32 B.
+- Needs a person: hearing the jingles (hatch, evolve, death, care, and each action) and seeing each form, the ghost with "A: start over", and Stats' "Adult (form)". Also whether the adult cut-offs, the 12-hour death, and death during a long absence feel right.
+
+**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4). M5 added `n`, a new pet as at a first boot, so recipes don't depend on the saved pet, and `[state]` fields `epoch=`, `clock=rtc|millis`, `last=` (the pet's last tick), and `board=`. `regress.py` copies the NVS before its recipes and writes it back after, so the user's pet returns. M6 added `f` (power's timers in seconds) and `u` (act unplugged), and `[state]` fields `power=`, `usb=`, `usb_ma=`, and `bat_ma=`. M7 added `m` (`petTick(pet, 1)`, to hatch an egg and land on a birthday), and `[state]` fields `form=`, `sound=` (a melody playing), `bob_ms=`, and `loop_ms=`.
 
 ---
 
@@ -706,12 +727,13 @@ flowchart TD
     SRC --> MAIN["main.cpp ✅<br/>conductor: screen table, save timing"]
     SRC --> INP["input.cpp ✅ · display.cpp ✅"]
     SRC --> SET["settings.cpp ✅<br/>values + NVS save"]
-    SRC --> PETD["pet.cpp ✅<br/>decay, catch-up, action rules"]
+    SRC --> PETD["pet.cpp ✅<br/>decay, growth, catch-up, action rules"]
     SRC --> SAVE["clock.cpp ✅ · storage.cpp ✅<br/>save_format.cpp ✅"]
     SRC --> PWRC["power.cpp ✅<br/>idle timers, backlight, deep sleep"]
-    SRC --> PETC["sound.cpp · net.cpp"]
+    SRC --> SND["sound.cpp ✅<br/>melody player, jingles"]
+    SRC --> PETC["net.cpp"]
     SRC --> SCR["📁 screens/ ✅<br/>pet_screen · stats_screen · settings_screen"]
-    ROOT --> INC["📁 include/<br/>sprites.h ✅ · settings.h ✅ · input.h ✅<br/>screen.h ✅ · display.h ✅ · pet.h ✅<br/>clock.h ✅ · storage.h ✅ · save_format.h ✅ · calendar.h ✅<br/>power.h ✅ · idle.h ✅ · …"]
+    ROOT --> INC["📁 include/<br/>sprites.h ✅ · settings.h ✅ · input.h ✅<br/>screen.h ✅ · display.h ✅ · pet.h ✅<br/>clock.h ✅ · storage.h ✅ · save_format.h ✅ · calendar.h ✅<br/>power.h ✅ · idle.h ✅ · sound.h ✅"]
     ROOT --> TEST["📁 test/ ✅<br/>test_pet · test_save · test_calendar · test_idle<br/>native unit tests"]
     ROOT --> DATA["📁 data/<br/>web app files for LittleFS (M8)"]
     ROOT --> DOC["📄 ARCHITECTURE.md · README.md"]
@@ -719,7 +741,7 @@ flowchart TD
     classDef done fill:#166534,stroke:#4ade80,color:#fff
     classDef cfg fill:#1e3a8a,stroke:#60a5fa,color:#fff
     classDef future fill:#6b21a8,stroke:#c084fc,color:#fff
-    class MAIN,INP,SET,PETD,SAVE,PWRC,SCR,TEST done
+    class MAIN,INP,SET,PETD,SAVE,PWRC,SND,SCR,TEST done
     class INI,ROOT,SRC,INC,DOC cfg
     class PETC,DATA future
 ```
@@ -739,16 +761,15 @@ flowchart LR
     M4["✅ 4. Pet model +<br/>stats + native tests"]
     M5["✅ 5. Save +<br/>RTC catch-up"]
     M6["✅ 6. Dim, screen off,<br/>deep sleep"]
-    M7["7. Evolution<br/>+ sound"]
+    M7["✅ 7. Evolution<br/>+ sound"]
     M8["8. 📡 Wi-Fi app"]
     M0 --> M1 --> M2 --> M3 --> M4 --> M5 --> M6 --> M7 --> M8
 
     classDef done fill:#166534,stroke:#4ade80,color:#fff
     classDef next fill:#c2410c,stroke:#fdba74,color:#fff
     classDef later fill:#1e3a8a,stroke:#60a5fa,color:#fff
-    class M0,M1,M2,M3,M4,M5,M6 done
-    class M7 next
-    class M8 later
+    class M0,M1,M2,M3,M4,M5,M6,M7 done
+    class M8 next
 ```
 
 ---
