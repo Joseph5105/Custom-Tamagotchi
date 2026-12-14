@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Drive the Tamagotchi test firmware over serial and record a transcript.
+
+Usage:
+  ~/.platformio/penv/bin/python drive.py [--port P] [--reset] [--log FILE] [--timeout S] STEP...
+
+Steps, run in order:
+  send:<chars>   send each char as one button event (a, A, b, p, ?), 0.4 s apart
+  expect:<text>  wait until a received line contains <text>; fail after --timeout
+  wait:<secs>    just listen
+
+Exit codes: 0 every expect matched, 1 an expect timed out, 2 no port or port busy.
+"""
+import argparse, glob, sys, time
+
+import serial
+
+PORT_GLOBS = ["/dev/cu.usbserial-*", "/dev/cu.wchusbserial*", "/dev/cu.usbmodem*"]
+
+
+def find_port():
+    for pattern in PORT_GLOBS:
+        hits = sorted(glob.glob(pattern))
+        if hits:
+            return hits[0]
+    return None
+
+
+class Session:
+    def __init__(self, port, log):
+        self.log = log
+        self.buf = b""
+        self.pending = []  # lines received but not yet checked by an expect
+        self.ser = serial.Serial()
+        self.ser.port = port
+        self.ser.baudrate = 115200
+        self.ser.timeout = 0.05
+        self.ser.dtr = False  # opening must not reset the ESP32
+        self.ser.rts = False
+        self.ser.open()
+        self.t0 = time.time()
+
+    def note(self, kind, text):
+        line = f"{time.time() - self.t0:7.2f} {kind} {text}"
+        print(line, flush=True)
+        self.log.write(line + "\n")
+        self.log.flush()
+
+    def reset(self):
+        self.note("--", "reset (EN pulse)")
+        self.ser.rts = True
+        time.sleep(0.1)
+        self.ser.rts = False
+
+    def read_lines(self, until):
+        """Yield each received line until the `until` time."""
+        while time.time() < until:
+            self.buf += self.ser.read(256)
+            while b"\n" in self.buf:
+                raw, self.buf = self.buf.split(b"\n", 1)
+                text = raw.decode("utf-8", "replace").rstrip("\r")
+                self.note("<<", text)
+                self.pending.append(text)
+                yield text
+
+    def wait(self, secs):
+        for _ in self.read_lines(time.time() + secs):
+            pass
+
+    def expect(self, needle, timeout):
+        self.note("--", f"expect {needle!r}")
+        for i, text in enumerate(self.pending):
+            if needle in text:
+                del self.pending[: i + 1]
+                return True
+        self.pending.clear()
+        for text in self.read_lines(time.time() + timeout):
+            if needle in text:
+                self.pending.clear()
+                return True
+        self.note("!!", f"timed out after {timeout}s waiting for {needle!r}")
+        return False
+
+    def send(self, chars):
+        for c in chars:
+            self.note(">>", c)
+            self.ser.write(c.encode())
+            self.wait(0.4)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port", help="serial port (default: first /dev/cu.usbserial-*)")
+    ap.add_argument("--reset", action="store_true", help="reset the Stick first and wait for 'Booted: kitty!'")
+    ap.add_argument("--log", help="also write the transcript to this file")
+    ap.add_argument("--timeout", type=float, default=3.0, help="seconds per expect (default 3)")
+    ap.add_argument("steps", nargs="*")
+    args = ap.parse_args()
+
+    port = args.port or find_port()
+    if not port:
+        print("no Stick found: plug it in with a data cable and turn it on (ls /dev/cu.*)", file=sys.stderr)
+        return 2
+
+    log = open(args.log, "a") if args.log else open("/dev/null", "w")
+    try:
+        s = Session(port, log)
+    except serial.SerialException as e:
+        hint = ("a sandbox is blocking the serial device: run outside it" if "not permitted" in str(e)
+                else "close 'pio device monitor' or any other serial monitor first")
+        print(f"cannot open {port}: {e}\n{hint}", file=sys.stderr)
+        return 2
+
+    s.note("--", f"port {port}")
+    if args.reset:
+        s.reset()
+        if not s.expect("Booted: kitty!", 8):
+            return 1
+        s.wait(0.5)
+
+    for step in args.steps:
+        kind, _, arg = step.partition(":")
+        if kind == "send":
+            s.send(arg)
+        elif kind == "expect":
+            if not s.expect(arg, args.timeout):
+                return 1
+        elif kind == "wait":
+            s.wait(float(arg))
+        else:
+            print(f"unknown step {step!r}", file=sys.stderr)
+            return 2
+    s.note("--", "all steps passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
