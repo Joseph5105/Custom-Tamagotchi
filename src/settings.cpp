@@ -37,6 +37,12 @@ void applySettings() {
   M5.Speaker.setVolume(VOLUME_VALUES[settings.volumeLevel]);
 }
 
+// True only when the clock chip answered. M5Unified's convenience getter
+// returns -1 in every field on a failed read, which looks like a time.
+static bool readRtc(m5::rtc_datetime_t& dt) {
+  return M5.Rtc.isEnabled() && M5.Rtc.getDateTime(&dt);
+}
+
 // ---- Screen --------------------------------------------------------------
 enum Item { ITEM_BRIGHTNESS, ITEM_VOLUME, NUM_ITEMS };
 
@@ -97,8 +103,8 @@ static void drawSettings() {
   bool chg = M5.Power.isCharging();
   row(y, "Charging", chg ? "Yes" : "No", chg ? TFT_YELLOW : TFT_WHITE); y += step;
 
-  if (M5.Rtc.isEnabled()) {
-    auto dt = M5.Rtc.getDateTime();
+  m5::rtc_datetime_t dt;
+  if (readRtc(dt)) {
     snprintf(buf, sizeof(buf), "%02d:%02d:%02d", dt.time.hours, dt.time.minutes, dt.time.seconds);
     row(y, "Time", buf, TFT_WHITE); y += step;
     snprintf(buf, sizeof(buf), "%04d-%02d-%02d", dt.date.year, dt.date.month, dt.date.date);
@@ -125,12 +131,15 @@ static void drawSettings() {
 }
 
 static void printInfo() {
-  auto dt = M5.Rtc.getDateTime();
-  Serial.printf("[settings] bright=%d%% vol=%s | battery=%ld%% %dmV charging=%s | rtc=%02d:%02d:%02d | heap=%luKB\n",
+  char rtc[12] = "none";
+  m5::rtc_datetime_t dt;
+  if (readRtc(dt)) {
+    snprintf(rtc, sizeof(rtc), "%02d:%02d:%02d", dt.time.hours, dt.time.minutes, dt.time.seconds);
+  }
+  Serial.printf("[settings] bright=%d%% vol=%s | battery=%ld%% %dmV charging=%s | rtc=%s | heap=%luKB\n",
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
                 (long)M5.Power.getBatteryLevel(), M5.Power.getBatteryVoltage(),
-                M5.Power.isCharging() ? "yes" : "no",
-                dt.time.hours, dt.time.minutes, dt.time.seconds,
+                M5.Power.isCharging() ? "yes" : "no", rtc,
                 (unsigned long)(ESP.getFreeHeap() / 1024));
 }
 

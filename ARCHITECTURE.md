@@ -226,7 +226,7 @@ flowchart TB
 | 🟪 | **Buzzer** | Passive piezo | Beeps, jingles, rough sound clips |
 | 🟪 | **IR LED** | Transmitter | Fun extra: "talk" to TVs or other pets |
 | 🟨 | **Buttons** | A (front), B (side), Power ✅ | Select / confirm / cancel |
-| 🟨 | **Clock** | BM8563 RTC ⚠️ | Pet ages and gets hungry while asleep. **Unconfirmed on this Stick, see § 13** |
+| 🟨 | **Clock** | BM8563 RTC ⚠️ | Pet ages and gets hungry while asleep. **Reads fail on this Stick, see § 13** |
 | 🟨 | **Mic** | SPM1423 PDM | Could record sounds or react to noise |
 | 🟥 | **Power** | AXP192 PMIC + 120 mAh LiPo | Charge with USB-C, use deep sleep to save battery |
 | ⬛ | **Not on SE** | No motion sensor (IMU) | No "shake to play" |
@@ -567,7 +567,7 @@ flowchart LR
 
 | # | Risk / question | How to settle it |
 |---|---|---|
-| 1 | **The RTC may not be working on this Stick.** The live info line printed `rtc=-1:-1:-1` (2026-12-13). Also, `board = m5stick-c` defines the original StickC, not the Plus, so M5Unified may be starting the wrong board setup. | Before M5: add `board=` and `rtcEnabled=` to the test build's `[state]` line and read them. If the RTC is missing, use the fallback clock (§ 10) plus Set clock / NTP, and catch-up can't count time while the Stick is powered off. |
+| 1 | **The RTC doesn't answer on this Stick.** Measured 2026-12-13: M5Unified loads an RTC driver (`M5.Rtc.isEnabled()` is true), but every `getDateTime()` read fails, so the Settings screen shows "no RTC" and serial shows `rtc=none`. One suspect: `board = m5stick-c` defines the original StickC, not the Plus, so M5Unified may have picked the wrong board setup. | Before M5: print `M5.getBoard()` in the test build's `[state]` line, then try `board = m5stick-c-plus` (a guess, check it exists) and see whether reads succeed. If the RTC really is missing, use the fallback clock (§ 10) plus Set clock / NTP. Then catch-up can't count time while the Stick is powered off. |
 | 2 | Is the PMIC really an AXP192 on the SE? That changes how deep sleep and power-off work. | Read `M5.getBoard()` and `M5.Power.getType()` the same way, before M6. |
 | 3 | Controls change in M3 (B shows the action bar, and blink moves to idle). | Your call, before M3. |
 | 4 | Catch-up cap (7 days) and the decay rates | Game design. Tune them by playing. The time-warp command makes this fast. |
