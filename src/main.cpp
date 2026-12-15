@@ -145,11 +145,13 @@ void loop() {
   // Dim, screen off, and deep sleep when idle (section 11). A press that wakes the screen is
   // cleared from `in`, so it does nothing else. Sleeping leaves the screen, as a screen change
   // does, and saves the pet: the wake runs setup() again, which loads and catches it up.
-  // While Wi-Fi is on the Stick never sleeps, so a phone can always reach it.
-  const PowerState power = powerUpdate(in, now, netOn());
+  // A phone joined to the Stick's Wi-Fi keeps it awake. With none, it sleeps as usual, and the
+  // wake turns Wi-Fi back on, since the setting stays on.
+  const PowerState power = powerUpdate(in, now, netStations() > 0);
   if (power == PowerState::Sleep) {
     screen(current).exit();
     save("sleep");
+    netSet(false);
     powerSleep();
     return;
   }
