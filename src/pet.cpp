@@ -18,6 +18,8 @@ constexpr Rate RATES[2][NUM_STATS] = {
 
 constexpr uint8_t POOP_EVERY_MINUTES = 180;  // counts awake minutes only
 constexpr uint8_t NEGLECT_MINUTES = 15;      // every 15 neglected minutes in a row is a care mistake
+static_assert(NEGLECT_SICK_MINUTES % NEGLECT_MINUTES == 0,
+              "a streak capped at NEGLECT_SICK_MINUTES still makes a mistake every 15 minutes");
 
 // The evolution table (ARCHITECTURE.md section 8). Each minute, the first row that matches the
 // pet's stage, age and care mistakes moves it on. Adding a form means adding a row.
@@ -41,8 +43,15 @@ constexpr Growth GROWTH[] = {
   {Stage::Teen,   6 * DAY,     72,          Stage::Adult, Form::Tabby},    // 12 a day or fewer
   {Stage::Teen,   6 * DAY,    ANY,          Stage::Adult, Form::Scruffy},
   {Stage::Adult, 14 * DAY,    ANY,          Stage::Elder, Form::Elder},
-  {Stage::Elder, 21 * DAY,    ANY,          Stage::Gone,  Form::Gone},     // old age
 };
+
+constexpr bool onlyGrowsUp() {
+  for (const Growth& g : GROWTH) {
+    if (g.to <= g.from) return false;
+  }
+  return true;
+}
+static_assert(onlyGrowsUp(), "every row moves the pet to a later stage, so petGrowUp() ends");
 
 enum class Needs : uint8_t { Awake, AwakeAndWell, AwakeAndSick, Asleep };
 enum class Also  : uint8_t { Nothing, ClearPoops, FallAsleep, WakeUp, Cure };
@@ -66,12 +75,12 @@ constexpr Rule RULES[] = {  // in Action order
 static_assert(sizeof(RULES) / sizeof(RULES[0]) == static_cast<int>(Action::Medicine) + 1,
               "one rule per Action");
 
-constexpr const char* STAGE_NAMES[] = {"Egg", "Baby", "Child", "Teen", "Adult", "Elder", "Gone"};
+constexpr const char* STAGE_NAMES[] = {"Egg", "Baby", "Child", "Teen", "Adult", "Elder"};
 constexpr const char* FORM_NAMES[] = {"Egg", "Baby", "Child", "Teen", "Golden", "Tabby", "Scruffy",
-                                      "Elder", "Gone"};
-static_assert(sizeof(STAGE_NAMES) / sizeof(STAGE_NAMES[0]) == static_cast<int>(Stage::Gone) + 1,
+                                      "Elder"};
+static_assert(sizeof(STAGE_NAMES) / sizeof(STAGE_NAMES[0]) == static_cast<int>(Stage::Elder) + 1,
               "one name per Stage");
-static_assert(sizeof(FORM_NAMES) / sizeof(FORM_NAMES[0]) == static_cast<int>(Form::Gone) + 1,
+static_assert(sizeof(FORM_NAMES) / sizeof(FORM_NAMES[0]) == static_cast<int>(Form::Elder) + 1,
               "one name per Form");
 constexpr const char* ACTION_NAMES[] = {"Feed", "Snack", "Play", "Clean", "Sleep", "Wake", "Medicine"};
 
@@ -87,8 +96,7 @@ bool allowed(Needs needs, const PetState& s) {
   return false;
 }
 
-// An Egg and a Gone pet don't eat, play or poop, and take no care.
-bool living(Stage stage) { return stage != Stage::Egg && stage != Stage::Gone; }
+bool hatched(Stage stage) { return stage != Stage::Egg; }
 
 // A hatched pet's minute: its stats decay, it poops, and a need left alone is neglect.
 void live(PetState& s) {
@@ -112,27 +120,29 @@ void live(PetState& s) {
     s.neglectMinutes = 0;
   } else if (++s.neglectMinutes % NEGLECT_MINUTES == 0) {
     if (s.careMistakes < UINT16_MAX) s.careMistakes++;
-    if (dirty) s.sick = true;  // hunger, boredom and tiredness only count the mistake
+    const bool tooLong = s.neglectMinutes >= NEGLECT_SICK_MINUTES;
+    if (tooLong) s.neglectMinutes = NEGLECT_SICK_MINUTES;  // it counts no further, so it can't wrap
+    if (dirty || tooLong) s.sick = true;  // hunger, boredom and tiredness take 12 hours to do it
   }
 }
 
-void stepMinute(PetState& s) {
-  if (living(s.stage)) live(s);  // an egg only waits to hatch
-  s.ageMinutes++;
-  s.lastTickEpoch += 60;
-
-  if (s.neglectMinutes >= NEGLECT_DEATH_MINUTES) {
-    s.stage = Stage::Gone;
-    s.form = Form::Gone;
-    return;
-  }
+// Moves the pet one row along the evolution table. false = no row matches.
+bool grow(PetState& s) {
   for (const Growth& g : GROWTH) {
     if (g.from == s.stage && s.ageMinutes >= g.minAgeMinutes && s.careMistakes <= g.maxCareMistakes) {
       s.stage = g.to;
       s.form = g.form;
-      return;
+      return true;
     }
   }
+  return false;
+}
+
+void stepMinute(PetState& s) {
+  if (hatched(s.stage)) live(s);
+  s.ageMinutes++;
+  s.lastTickEpoch += 60;
+  grow(s);
 }
 
 }  // namespace
@@ -151,11 +161,10 @@ PetState petNew(uint32_t nowEpoch) {
 }
 
 void petTick(PetState& s, uint32_t minutes) {
-  for (uint32_t i = 0; i < minutes && s.stage != Stage::Gone; i++) stepMinute(s);
+  for (uint32_t i = 0; i < minutes; i++) stepMinute(s);
 }
 
 void petCatchUp(PetState& s, uint32_t nowEpoch) {
-  if (s.stage == Stage::Gone) return;
   if (nowEpoch < s.lastTickEpoch) {
     s.lastTickEpoch = nowEpoch;
     return;
@@ -170,7 +179,7 @@ void petCatchUp(PetState& s, uint32_t nowEpoch) {
 
 bool petApply(PetState& s, Action a) {
   const Rule& rule = RULES[static_cast<uint8_t>(a)];
-  if (!living(s.stage) || !allowed(rule.needs, s)) return false;
+  if (!hatched(s.stage) || !allowed(rule.needs, s)) return false;
   for (int i = 0; i < NUM_STATS; i++) s.*STAT[i] = clampStat(s.*STAT[i] + rule.delta[i]);
   switch (rule.also) {
     case Also::Nothing:    break;
@@ -182,14 +191,11 @@ bool petApply(PetState& s, Action a) {
   return true;
 }
 
-bool petStartOver(PetState& s, uint32_t nowEpoch) {
-  if (s.stage != Stage::Gone) return false;
-  s = petNew(nowEpoch);
-  return true;
+void petGrowUp(PetState& s) {
+  while (grow(s)) {}
 }
 
 bool petNeedsCare(const PetState& s) {
-  if (s.stage == Stage::Gone) return false;
   return s.fullness < NEED_BELOW || s.happiness < NEED_BELOW || s.hygiene < NEED_BELOW ||
          (!s.asleep && s.energy < NEED_BELOW) || s.sick || s.poops >= TOO_MANY_POOPS;
 }

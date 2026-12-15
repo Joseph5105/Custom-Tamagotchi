@@ -14,5 +14,6 @@ using SaveBlob = std::array<uint8_t, SAVE_SIZE>;
 
 SaveBlob                encodeSave(const PetState& s);
 // Empty: no usable save. A version 1 save loads as version 2, in the form its stage starts in.
+// A pet saved as Gone loads alive, at the stage and form its age and care mistakes reach.
 std::optional<PetState> decodeSave(const uint8_t* data, size_t size);
 uint16_t                crc16(const uint8_t* data, size_t size);  // CRC-16/CCITT-FALSE

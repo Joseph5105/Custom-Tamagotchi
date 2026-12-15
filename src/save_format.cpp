@@ -41,7 +41,10 @@ static_assert(sizeof(PetState::careMistakes) == 2 && sizeof(PetState::ageMinutes
 
 // A version 1 pet takes the form its stage starts in. No version 1 pet was ever an Adult.
 constexpr Form V1_FORM[] = {Form::Egg, Form::Baby, Form::Child, Form::Teen, Form::Tabby,
-                            Form::Elder, Form::Gone};  // in Stage order
+                            Form::Elder};  // in Stage order
+
+// The stage byte M7's first build saved for a pet that had died (Gone)
+constexpr uint8_t GONE = 6;
 
 }  // namespace
 
@@ -85,11 +88,15 @@ std::optional<PetState> decodeSave(const uint8_t* data, size_t size) {
     for (size_t i = 0; i < bytes; i++) bits |= uint32_t(data[at++]) << (8 * i);
     v = static_cast<std::remove_reference_t<decltype(v)>>(bits);
   });
-  if (s.stage > Stage::Gone) return std::nullopt;
-  if (version == 1) {
-    s.version = PET_VERSION;
-    s.form = V1_FORM[static_cast<uint8_t>(s.stage)];
+  s.version = PET_VERSION;
+  if (static_cast<uint8_t>(s.stage) == GONE) {
+    s.stage = Stage::Egg;
+    s.form = Form::Egg;
+    petGrowUp(s);
+    return s;
   }
-  if (s.form > Form::Gone) return std::nullopt;
+  if (s.stage > Stage::Elder) return std::nullopt;
+  if (version == 1) s.form = V1_FORM[static_cast<uint8_t>(s.stage)];
+  if (s.form > Form::Elder) return std::nullopt;
   return s;
 }

@@ -19,7 +19,7 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 4. Pet model: stats that decay, care actions, Stats screen, native tests | ✅ Done |
 | 5. Save data + RTC catch-up, Set clock | ✅ Done |
 | 6. Dim, screen off, deep sleep, hourly care check | ✅ Done (a night's battery drain not measured yet) |
-| 7. Egg, evolution, neglect death, start over, jingles | ✅ Done (sound clips not built) |
+| 7. Egg, evolution, neglect sickness, jingles | ✅ Done (sound clips not built) |
 | 8. Wi-Fi companion web app (the Stick's own network, a page at 192.168.4.1) | ✅ Done |
 
 ---
@@ -28,7 +28,7 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 
 | Screen | Button | Does |
 |---|---|---|
-| 🐱 Pet | **A** (front), short press | Kitten hops. If the pet is gone, start over with a new egg |
+| 🐱 Pet | **A** (front), short press | Kitten hops |
 | 🐱 Pet | **B** (right side) | Show the action bar |
 | 🐱 Pet | **PWR** (left side), click | Squeak |
 | 🐱 Pet | **Hold A** for 1 s | Open ⚙️ Settings (also with the bar shown) |
@@ -68,7 +68,7 @@ The pet has four stats from 0 to 100: fullness, happiness, hygiene, and energy. 
 A sleeping pet refuses everything but Wake. A refused action buzzes instead of hopping. Each action plays its own short jingle.
 Leave a stat at 0, or 3 poops, for 15 minutes and that counts as a care mistake. A pet left dirty that long also gets sick.
 The icons at the top of the pet screen show what the pet needs. Poops sit along the bottom.
-Neglect the pet for 12 hours in a row (a stat stuck at 0, or 3 poops) and it dies. Any care that fixes the need ends the streak.
+Neglect the pet for 12 hours in a row (a stat stuck at 0, or 3 poops) and it gets sick, whatever it needs. It never dies. Any care that fixes the need ends the streak, and Medicine cures it.
 The pet is saved to flash. Turn the Stick off and on and it comes back as you left it, and it lives the time it was off (up to 7 days), so set the clock first: hold A, B twice to Time, A. Without a set clock, the pet simply picks up where it stopped.
 
 ### Growing up
@@ -81,7 +81,7 @@ A new pet is an egg. It hatches 5 minutes later and grows by age: Baby, Child at
 | 25 to 72 | Tabby |
 | 73 or more | Scruffy |
 
-An egg takes no care: it refuses every action, and nothing decays. Hatching, growing up, and dying each play a jingle. An Elder dies of old age at 21 days. A pet that is gone shows a ghost and "A: start over". Press A for a new egg. The Stats screen shows the stage and, for an adult, its form.
+An egg takes no care: it refuses every action, and nothing decays. Hatching and growing up each play a jingle. An Elder stays an Elder. The Stats screen shows the stage and, for an adult, its form.
 
 ### Wi-Fi companion app
 
@@ -186,7 +186,7 @@ Custom-Tamagotchi/
 │       ├── stats_screen.cpp     # The Stats screen
 │       └── settings_screen.cpp  # The Settings screen and Set clock
 ├── include/
-│   ├── pet.h          # The pet model: PetState, petNew, petTick, petCatchUp, petApply, petStartOver
+│   ├── pet.h          # The pet model: PetState, petNew, petTick, petCatchUp, petApply, petGrowUp
 │   ├── storage.h      # loadSettings/saveSettings, loadPet/savePet
 │   ├── save_format.h  # encodeSave/decodeSave
 │   ├── clock.h        # clockNow, clockSet

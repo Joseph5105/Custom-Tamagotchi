@@ -584,7 +584,7 @@ def no_stall(s, jingle):
     """A jingle has just started. It is still playing at the next [state], and by the one after
     it has ended. Through both, the bob kept its 500 ms and no loop stalled."""
     first = state(s)
-    s.wait(1.6 if jingle == "death" else 1.0)
+    s.wait(1.0)
     last = state(s)
     s.note("--", f"{jingle}: sound={first['sound']}->{last['sound']} bob_ms={first['bob_ms']},"
                  f"{last['bob_ms']} loop_ms={first['loop_ms']},{last['loop_ms']}")
@@ -594,14 +594,18 @@ def no_stall(s, jingle):
         check(st["loop_ms"] < LOOP_MS, f"a loop stalled during the {jingle}: {st}")
 
 
-def grow_and_die(s):
+CARE = ("Medicine", "Clean", "Play", "Feed", "Feed", "Feed", "Feed", "Sleep")  # one visit
+
+
+def grow_and_neglect(s):
     """Section 8 on the Stick, with the hook's hour warps. One visit halfway through the first
-    day keeps the Baby alive to 1 day, when it grows into a Child. Left alone after that, 12
-    hours of neglect in a row make it Gone. Both jingles play without stalling the loop."""
+    day brings the sick Baby back, and at 1 day it grows into a Child. The evolve jingle plays
+    without stalling the loop. Left alone for a whole day after that, the Child never dies: it
+    is still a Child, starving, dirty, and sick."""
     boot(s)
     tick_hours(s, DAY // 2)
     is_state(s, stage="Baby", sick=1, full=0)  # alone since it hatched: starving, dirty, sick
-    for name in ("Medicine", "Clean", "Play", "Feed", "Feed", "Feed", "Feed", "Sleep"):
+    for name in CARE:
         do(s, name)
     is_state(s, stage="Baby", sick=0, poops=0, asleep=1)
     tick_hours(s, DAY // 2 - 1)
@@ -609,35 +613,21 @@ def grow_and_die(s):
     press(s, "t", "Stage: Baby -> Child, form Child", "Saved: stage")
     no_stall(s, "evolve")
     is_state(s, stage="Child", form="Child")
-    for _ in range(6):  # its neglect began hours ago, so it is gone within a few more
-        lines = press(s, "t", "[hook] t")
-        if any("Stage: Child -> Gone, form Gone" in line for line in lines):
-            check(any("Saved: stage" in line for line in lines), f"the death wasn't saved: {lines}")
-            break
-    else:
-        raise Fail("six more hours alone and the Child is still alive")
-    no_stall(s, "death")
-    is_state(s, stage="Gone", form="Gone")
+    for _ in range(DAY):
+        press(s, "t", "[hook] t", never=["Stage:"])
+    is_state(s, stage="Child", form="Child", sick=1, full=0, happy=0, hyg=0, energy=0, poops=4)
 
 
-def start_over(s):
-    """Invariant 3 on the Stick: a Gone pet takes no care and no time. A on the pet screen starts
-    over with a new egg, which is saved. Runs right after grow-and-die."""
-    gone = is_state(s, stage="Gone", form="Gone")
-    bar_to(s)
-    press(s, "a", "(refused)", "Bar: hide (action)")
-    tick_hours(s, 2)
-    st = state(s)
-    check({k: st[k] for k in PET_FIELDS} == {k: gone[k] for k in PET_FIELDS},
-          f"a Gone pet changed: {gone} -> {st}")
-    press(s, "a", "BtnA: start over", "Stage: Gone -> Egg, form Egg", "Saved: change",
-          never=["BtnA: hop"])
-    is_state(s, stage="Egg", form="Egg", full=80, happy=80, hyg=100, energy=100, age=0,
-             mistakes=0, sick=0, poops=0)
-    boot(s, new_pet=False)
-    is_state(s, stage="Egg", form="Egg", age=0)
-    hatch(s)
-    press(s, "a", "BtnA: hop", never=["start over"])  # a living pet hops again
+def neglect_recovers(s):
+    """Invariant 3 on the Stick: one visit of care brings any pet back to health. Runs right after
+    grow-and-neglect, on its sick and starving Child. An hour later it is still well, and it made
+    no new care mistake, so the visit ended the neglect."""
+    is_state(s, stage="Child", sick=1)
+    for name in CARE:
+        do(s, name)
+    well = is_state(s, stage="Child", sick=0, poops=0, asleep=1)
+    press(s, "t", "[hook] t", never=["Stage:"])
+    is_state(s, stage="Child", sick=0, mistakes=well["mistakes"])
 
 
 def open_wifi_item(s):
@@ -842,8 +832,8 @@ def main():
                          ("power-sleep", lambda: power_sleep(s)),
                          ("power-care", lambda: power_care(s)),
                          ("egg", lambda: egg(s)),
-                         ("grow-and-die", lambda: grow_and_die(s)),
-                         ("start-over", lambda: start_over(s)),
+                         ("grow-and-neglect", lambda: grow_and_neglect(s)),
+                         ("neglect-recovers", lambda: neglect_recovers(s)),
                          ("wifi-toggle", lambda: wifi_toggle(s)),
                          ("wifi-sleep", lambda: wifi_sleep(s)),
                          ("web-action", lambda: web_action(s)),
