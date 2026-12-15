@@ -1,0 +1,45 @@
+# Wi-Fi and the web app
+
+Settings' fourth item turns the Stick's own Wi-Fi network on and off. It is off by default, and the setting is saved. On, the Stick runs a WPA2 access point named `Tamagotchi-XXXX` (the last 4 hex digits of its MAC) at 192.168.4.1, with a 10-character password made once per Stick and shown in Settings while Wi-Fi is on. A phone or laptop that joins it can open `http://192.168.4.1`: a page that shows the pet's stats, stage and form, and has a button per care action. The page reads `GET /api/pet` every 3 s. Each button posts `{"action":"feed"}` (or snack, play, clean, sleep, wake, medicine) to `POST /api/action`, which queues it. The next loop applies it through the same `petAct()` as A on the bar, with its jingle and save, and an egg or a sleeping pet refuses it the same way. A joined phone keeps the Stick out of deep sleep. With none joined, idle on battery still ends in deep sleep, and the wake turns Wi-Fi back on.
+
+## Sub-features
+
+- `wifi-toggle`: A on Settings' Wi-Fi item prints `Wi-Fi: on Tamagotchi-XXXX 192.168.4.1` and `[state]` shows `wifi=1 ip=192.168.4.1`. A again prints `Wi-Fi: off` and `wifi=0 ip=none`. Closing Settings saves it, and a boot with it on prints `Wi-Fi: on` before `Booted: kitty!`.
+- `wifi-heap`: with Wi-Fi on, `heap=` and `heap_min=` stay above 60 KB. Each off returns `heap=` to the same level.
+- `wifi-start-stall`: starting the access point holds the loop that does it for 250 to 340 ms (the radio's start). The loops after it are back to about 34 ms.
+- `wifi-sleep`: Wi-Fi on, no phone, on battery (`u`, `f`): `Power: dim`, `Power: off`, then `Wi-Fi: off` and `Power: sleep`. The next boot prints `Wi-Fi: on` again.
+- `web-action`: the hook's `w` posts `{"action":"feed"}` through the POST handler without the radio: `Web: 202 feed`, then `Action: Feed` and `Saved: change` in the same loop. A sleeping pet or an egg prints `Action: Feed (refused)`. With Wi-Fi on, `bob_ms=` stays 500 to 560 and `loop_ms=` under 100, before and through the jingle.
+- `http-api`, `phone-keeps-awake`: the HTTP side, which needs this Mac joined to the Stick's network. `web_check.py` checks it: `/api/pet` equals `[state]`, POST Feed changes both, bad requests get 400, 404, 405 or 413 and change nothing, the bob holds while a client polls, and a joined phone (`sta=1`) keeps the Stick awake on battery.
+- `page-look`: the page on a phone. **Needs a human.**
+
+`[state]` fields added in M8: `wifi=<0|1>`, `ip=<192.168.4.1|none>`, `sta=` (phones and laptops joined now), `heap=` and `heap_min=` (`ESP.getFreeHeap()` and the lowest it has been since boot). `sel=` gained `wifi`. `[settings]` ends in `| wifi=<on|off>`.
+
+## How to get to it (user POV)
+
+- Hold A for Settings, press B three times to reach Wi-Fi, press A. It reads On, and the rows below show the network's name, its password, the address to open, and how many devices joined.
+- On a phone, join `Tamagotchi-XXXX` with that password, then open `http://192.168.4.1`. The page shows the pet and refreshes itself. Buttons the pet can't take right now are grey.
+- Turn Wi-Fi off the same way. With a phone joined, the Stick stays awake with its radio on, and the battery lasts roughly an hour (an estimate from the current it draws on USB).
+
+## Driving it with drive.py
+
+Preconditions:
+
+- Baseline preconditions from the README.
+- `LOG=.claude/verify-evidence/wifi-$(date +%Y%m%d-%H%M%S).log`
+
+- **Toggle.** Run `DRIVE --reset --log $LOG 'send:A' 'expect:Open settings' 'send:bbb' 'send:a' 'expect:Wi-Fi: on' 'send:?' 'expect:wifi=1 ip=192.168.4.1' 'send:a' 'expect:Wi-Fi: off' 'send:p' 'expect:Close settings'`. Exit `0`. It leaves Wi-Fi off, as it found it.
+- **Web action.** This replaces the user's pet: copy the NVS first (SKILL.md, Cleanup). `DRIVE --reset --log $LOG 'send:nmmmmm' 'expect:Stage: Egg -> Baby' 'send:w' 'expect:Web: 202 feed' 'expect:Action: Feed'`.
+- **HTTP.** `~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/web_check.py --join`. It turns the Stick's Wi-Fi on, joins this Mac to it once, runs the checks, then turns the Stick's Wi-Fi off and puts the Mac back on its own network. The Mac is off its network for about a minute. Without `--join`, join the Stick's network by hand first. It copies the NVS first and writes it back at the end. Transcript: `.claude/verify-evidence/web-check-<timestamp>.log`.
+
+`regress.py` runs `wifi-toggle`, `wifi-sleep`, and `web-action`. `web_check.py` runs the rest.
+
+**Needs a human.** Turn Wi-Fi on, read the name and password off the Stick, join from a phone, and open `http://192.168.4.1`. Check the page fits the phone, the stats match the Stick's Stats screen, and Feed fills the bar and plays the Stick's jingle.
+
+## Gotchas
+
+- The test build prints the password after `pass` in its `Wi-Fi: on` line, for `web_check.py`. `drive.py` masks it in every transcript and on screen. Don't paste raw serial output from `pio device monitor` anywhere. The normal build never prints it.
+- The first time Wi-Fi turns on, the Stick makes its password and saves it in NVS (`tama/wifipass`). An NVS copy restored from before that brings back a Stick with no password, and the next start makes a new one.
+- The first start keeps about 19 KB for good (the network stack stays set up). Later on and off cycles return `heap=` to the same level.
+- `bob_ms=` only counts while the pet screen draws. Web requests are not button presses, so the screen still dims at 30 s and turns off at 60 s. Press a button before reading the bob.
+- `w` works with Wi-Fi off too: it calls the POST handler directly. Only `web_check.py` proves the HTTP path.
+- With the hook's `u`, a joined phone keeps the Stick awake. Without one, it sleeps 10 s after `f` and the access point goes away, which takes a joined Mac off it.

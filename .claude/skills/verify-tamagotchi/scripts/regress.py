@@ -805,7 +805,9 @@ def git_version():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port")
+    ap.add_argument("--only", help="comma-separated recipe names, such as wifi-toggle,web-action")
     args = ap.parse_args()
+    only = set(args.only.split(",")) if args.only else None
     port = args.port or find_port()
     if not port:
         print("no Stick found", file=sys.stderr)
@@ -848,14 +850,17 @@ def main():
                          ("settings", lambda: settings_cycle(s, start)),
                          ("settings-persistence", lambda: persistence(s, start)),
                          ("settings-hold-a-closes", lambda: hold_a_closes(s))):
+            if only and name not in only:
+                continue
             try:
                 fn()
                 results.append((name, "PASS", ""))
             except Fail as e:
                 results.append((name, "FAIL", str(e)))
         try:
-            restore(s, start)
-            results.append(("restore", "PASS", ""))
+            if not only or "settings" in only:  # restore() undoes the settings recipe's steps
+                restore(s, start)
+                results.append(("restore", "PASS", ""))
         except Fail as e:
             results.append(("restore", "FAIL", str(e)))
         s.ser.close()
