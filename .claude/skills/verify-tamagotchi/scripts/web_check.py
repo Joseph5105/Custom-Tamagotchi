@@ -46,7 +46,7 @@ POLL_S = 0.5  # the page polls every 3 s. The timing check polls six times as of
 def curl(s, *args):
     """Run curl against the Stick and log the command and the answer. Returns (status, type, body)."""
     cmd = ["curl", "-s", "-m", "8", "-w", "\n%{http_code} %{content_type}", *args]
-    s.note("$", " ".join(a if len(a) < 120 else a[:60] + f"...({len(a)} chars)" for a in cmd[5:]))
+    s.note("$", " ".join(a if len(a) < 120 else a[:60] + f"...({len(a)} chars)" for a in cmd[6:]))
     out = subprocess.run(cmd, capture_output=True, text=True).stdout
     body, _, tail = out.rpartition("\n")
     status, _, ctype = tail.partition(" ")
