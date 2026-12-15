@@ -13,10 +13,10 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `A` | A hold | front button held 1 s |
 | `b` | B press | right-side button |
 | `p` | PWR click | left-side button, short press |
-| `?` | print state | prints `[state] mode=<pet\|stats\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume\|time> bar=<hidden\|Feed\|Play\|Clean\|Sleep\|Wake\|Medicine\|Stats> stage=<Egg\|Baby\|Child\|Teen\|Adult\|Elder\|Gone> full=<0-100> happy=<0-100> hyg=<0-100> energy=<0-100> poops=<0-4> asleep=<0\|1> sick=<0\|1> age=<minutes> mistakes=<N> epoch=<Unix s> clock=<rtc\|millis> last=<Unix s> board=<N>` |
+| `?` | print state | prints `[state] mode=<pet\|stats\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume\|time> bar=<hidden\|Feed\|Play\|Clean\|Sleep\|Wake\|Medicine\|Stats> stage=<Egg\|Baby\|Child\|Teen\|Adult\|Elder> full=<0-100> happy=<0-100> hyg=<0-100> energy=<0-100> poops=<0-4> asleep=<0\|1> sick=<0\|1> age=<minutes> mistakes=<N> epoch=<Unix s> clock=<rtc\|millis> last=<Unix s> board=<N>` |
 | `t` | time warp | the pet lives one hour at once, the same `petTick(pet, 60)` that 60 real minutes run. No button does this |
 | `m` | minute warp | the pet lives one minute, `petTick(pet, 1)`. Five of them hatch a new egg. No button does this |
-| `n` | new pet | `petNew(now)`, as a first boot with no save does, and saves it: an egg from M7. Recipes use it to start from a known pet, then `mmmmm` to hatch it. On a Gone pet, A ("start over") does the same |
+| `n` | new pet | `petNew(now)`, as a first boot with no save does, and saves it: an egg from M7. Recipes use it to start from a known pet, then `mmmmm` to hatch it |
 | `f` | fast power | from now, the screen dims after 3 s, turns off after 6 s, and the Stick sleeps after 10 s, and the timer wake comes after 60 s, not an hour. Lasts through deep sleep, until a reset |
 | `u` | unplugged | power acts as if on battery (`usb=0`), so the Stick deep sleeps on USB too. Lasts through deep sleep, until a reset |
 
@@ -24,7 +24,7 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 
 `[state]` fields added in M6: `power=<awake|dim|off>`, `usb=<0|1>` (power counts the Stick as on USB power), `usb_ma=` (current in from USB) and `bat_ma=` (battery current, + charging, − discharging), both read from the AXP192. The hook's chars are not button presses: they never wake the screen or restart the idle time.
 
-`[state]` fields added in M7: `form=<Egg|Baby|Child|Teen|Golden|Tabby|Scruffy|Elder|Gone>`, `sound=<0|1>` (a melody is playing), `bob_ms=` and `loop_ms=`, the longest gap between two bobs of the pet and between two runs of `loop()` since the last `[state]`. Reading `[state]` resets those two, so a read before and one after a jingle bound every gap while it played.
+`[state]` fields added in M7: `form=<Egg|Baby|Child|Teen|Golden|Tabby|Scruffy|Elder>`, `sound=<0|1>` (a melody is playing), `bob_ms=` and `loop_ms=`, the longest gap between two bobs of the pet and between two runs of `loop()` since the last `[state]`. Reading `[state]` resets those two, so a read before and one after a jingle bound every gap while it played.
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
 

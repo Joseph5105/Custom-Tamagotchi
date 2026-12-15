@@ -64,7 +64,7 @@ const uint8_t CAT_PIXELS[CAT_H][CAT_W] = {
   {0,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,0},  // .......KKKKKK......KKKKKK.......
 };
 
-// The adult, Elder and Gone forms recolor CAT_PIXELS, index for index. Baby, Child and Teen keep
+// The adult and Elder forms recolor CAT_PIXELS, index for index. Baby, Child and Teen keep
 // CAT_PALETTE and grow by their drawing scale instead.
 
 const uint16_t GOLDEN_PALETTE[] = {  // Golden adult: few care mistakes
@@ -113,18 +113,6 @@ const uint16_t ELDER_PALETTE[] = {  // Elder: silver
   0xE556,  // 6 ears and nose rgb(230, 170, 180)
   0x2946,  // 7 eye rgb(40, 40, 50)
   0xFFFF,  // 8 eye shine rgb(255, 255, 255)
-};
-
-const uint16_t GHOST_PALETTE[] = {  // Gone: a pale ghost, drawn with its eyes shut
-  0x0000,  // 0 transparent
-  0x6C17,  // 1 outline rgb(110, 130, 190)
-  0xCEFF,  // 2 fur rgb(205, 220, 250)
-  0xBE5E,  // 3 stripe rgb(185, 200, 240)
-  0xDF5F,  // 4 paws rgb(220, 232, 255)
-  0xEF9F,  // 5 chest and muzzle rgb(235, 242, 255)
-  0xCE9F,  // 6 ears and nose rgb(200, 210, 250)
-  0x5B32,  // 7 eye rgb(90, 100, 150)
-  0xEF9F,  // 8 eye shine rgb(235, 242, 255)
 };
 
 // The Egg, 16 x 20, drawn x4. Same format as the kitten, with its own palette.

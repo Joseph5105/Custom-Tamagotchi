@@ -18,10 +18,10 @@ static uint32_t lastSaveMs = 0;  // when main last asked storage to save the pet
 static uint32_t lastLoopMs = 0;  // when the last loop() began
 static uint32_t loopGapMs = 0;   // the longest time between two loops since the last [state]
 
-// What reaching each stage plays. A new egg is quiet: the press that made it already beeped.
+// What reaching each stage plays. Only a new pet is an Egg, and it is quiet.
 static const Note* const STAGE_JINGLES[] = {  // in Stage order
-  nullptr, jingle::Hatch, jingle::Evolve, jingle::Evolve, jingle::Evolve, jingle::Evolve, jingle::Death};
-static_assert(sizeof(STAGE_JINGLES) / sizeof(STAGE_JINGLES[0]) == static_cast<int>(Stage::Gone) + 1,
+  nullptr, jingle::Hatch, jingle::Evolve, jingle::Evolve, jingle::Evolve, jingle::Evolve};
+static_assert(sizeof(STAGE_JINGLES) / sizeof(STAGE_JINGLES[0]) == static_cast<int>(Stage::Elder) + 1,
               "one jingle per Stage");
 
 struct ScreenEntry {
@@ -64,7 +64,7 @@ static void save(const char* why) {
   }
 }
 
-// The pet hatched, grew, died, or started over: say so, play its jingle, and save at once.
+// The pet hatched or grew: say so, play its jingle, and save at once.
 static void grew(Stage was) {
   Serial.printf("Stage: %s -> %s, form %s\n", stageName(was), stageName(pet.stage), formName(pet.form));
   if (const Note* tune = STAGE_JINGLES[static_cast<uint8_t>(pet.stage)]) soundPlay(tune);
@@ -111,7 +111,7 @@ void setup() {
   powerBegin(wake, lit);
   applySettings();
   if (care) soundPlay(jingle::Care);
-  // It hatched, grew or died while the Stick was off. A dark timer wake keeps that for later.
+  // It hatched or grew while the Stick was off. A dark timer wake keeps that for later.
   if (lit && saved && pet.stage != saved->stage) grew(saved->stage);
 
   displayBegin();

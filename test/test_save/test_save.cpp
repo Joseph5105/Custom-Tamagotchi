@@ -98,6 +98,35 @@ static void test_a_version_1_baby_loads_as_a_baby() {
   TEST_ASSERT_EQUAL_STRING("Baby", formName(s->form));
 }
 
+// M7's first build saved a pet that died as stage 6 and form 8, the Gone it no longer has.
+static void test_a_pet_saved_as_gone_loads_alive_at_the_stage_its_age_reaches() {
+  constexpr uint32_t DAY = 24 * 60;
+  const struct { uint32_t age; uint16_t mistakes; const char* stage; const char* form; } cases[] = {
+    {DAY + 3 * 60, 60, "Child", "Child"},  // dead of neglect at a day old
+    {12 * 60, 40, "Baby", "Baby"},
+    {7 * DAY, 30, "Adult", "Tabby"},
+    {21 * DAY, 0, "Elder", "Elder"},       // dead of old age
+  };
+  for (auto c : cases) {
+    PetState want = knownPet();
+    want.ageMinutes = c.age;
+    want.careMistakes = c.mistakes;
+    PetState gone = want;
+    gone.stage = static_cast<Stage>(6);
+    gone.form = static_cast<Form>(8);
+    const SaveBlob blob = encodeSave(gone);
+    std::optional<PetState> s = decodeSave(blob.data(), blob.size());
+    TEST_ASSERT_TRUE_MESSAGE(s.has_value(), c.stage);
+    TEST_ASSERT_EQUAL_STRING(c.stage, stageName(s->stage));
+    TEST_ASSERT_EQUAL_STRING(c.form, formName(s->form));
+    want.stage = s->stage;
+    want.form = s->form;
+    TEST_ASSERT_TRUE_MESSAGE(*s == want, c.stage);
+    const SaveBlob again = encodeSave(*s);
+    TEST_ASSERT_TRUE_MESSAGE(decodeSave(again.data(), again.size()) == want, c.stage);
+  }
+}
+
 static uint32_t rng = 0x5A5A5A5u;
 
 static uint32_t rnd(uint32_t n) {  // xorshift32: the same numbers on every machine
@@ -110,8 +139,8 @@ static uint32_t rnd(uint32_t n) {  // xorshift32: the same numbers on every mach
 static void test_every_pet_loads_back_exactly_as_saved() {
   for (int run = 0; run < 1000; run++) {
     PetState s = petNew(rnd(UINT32_MAX));
-    s.stage = static_cast<Stage>(rnd(static_cast<uint32_t>(Stage::Gone) + 1));
-    s.form = static_cast<Form>(rnd(static_cast<uint32_t>(Form::Gone) + 1));
+    s.stage = static_cast<Stage>(rnd(static_cast<uint32_t>(Stage::Elder) + 1));
+    s.form = static_cast<Form>(rnd(static_cast<uint32_t>(Form::Elder) + 1));
     s.fullness = rnd(STAT_MAX + 1);
     s.happiness = rnd(STAT_MAX + 1);
     s.hygiene = rnd(STAT_MAX + 1);
@@ -123,7 +152,7 @@ static void test_every_pet_loads_back_exactly_as_saved() {
     s.ageMinutes = rnd(UINT32_MAX);
     for (auto& m : s.statMinutes) m = rnd(8);
     s.poopMinutes = rnd(180);
-    s.neglectMinutes = rnd(NEGLECT_DEATH_MINUTES);
+    s.neglectMinutes = rnd(UINT16_MAX + 1);
     SaveBlob blob = encodeSave(s);
     std::optional<PetState> back = decodeSave(blob.data(), blob.size());
     TEST_ASSERT_TRUE(back.has_value());
@@ -158,11 +187,11 @@ static void test_an_unknown_version_means_no_save() {
 
 static void test_a_stage_or_form_past_the_last_one_means_no_save() {
   PetState s = knownPet();
-  s.stage = static_cast<Stage>(static_cast<uint8_t>(Stage::Gone) + 1);
+  s.stage = static_cast<Stage>(7);  // past Elder and the old Gone
   SaveBlob blob = encodeSave(s);
   TEST_ASSERT_FALSE(decodeSave(blob.data(), blob.size()).has_value());
   s = knownPet();
-  s.form = static_cast<Form>(static_cast<uint8_t>(Form::Gone) + 1);
+  s.form = static_cast<Form>(static_cast<uint8_t>(Form::Elder) + 1);
   blob = encodeSave(s);
   TEST_ASSERT_FALSE(decodeSave(blob.data(), blob.size()).has_value());
 }
@@ -182,6 +211,7 @@ int main() {
   RUN_TEST(test_the_documented_bytes_load_as_the_pet);
   RUN_TEST(test_a_version_1_save_loads_as_the_same_pet);
   RUN_TEST(test_a_version_1_baby_loads_as_a_baby);
+  RUN_TEST(test_a_pet_saved_as_gone_loads_alive_at_the_stage_its_age_reaches);
   RUN_TEST(test_every_pet_loads_back_exactly_as_saved);
   RUN_TEST(test_any_changed_byte_means_no_save);
   RUN_TEST(test_an_unknown_version_means_no_save);

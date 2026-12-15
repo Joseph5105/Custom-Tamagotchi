@@ -1,7 +1,6 @@
 #include <M5Unified.h>
 #include <algorithm>
 #include <optional>
-#include "clock.h"
 #include "display.h"
 #include "input.h"
 #include "pet.h"
@@ -52,9 +51,8 @@ constexpr Look LOOKS[] = {  // in Form order
   {&CAT_PIXELS[0][0], CAT_W, CAT_H, 4, TABBY_PALETTE},    // Tabby
   {&CAT_PIXELS[0][0], CAT_W, CAT_H, 4, SCRUFFY_PALETTE},  // Scruffy
   {&CAT_PIXELS[0][0], CAT_W, CAT_H, 4, ELDER_PALETTE},    // Elder
-  {&CAT_PIXELS[0][0], CAT_W, CAT_H, 4, GHOST_PALETTE},    // Gone
 };
-static_assert(sizeof(LOOKS) / sizeof(LOOKS[0]) == static_cast<int>(Form::Gone) + 1, "one look per Form");
+static_assert(sizeof(LOOKS) / sizeof(LOOKS[0]) == static_cast<int>(Form::Elder) + 1, "one look per Form");
 
 constexpr bool looksFit() {
   for (const Look& look : LOOKS) {
@@ -187,15 +185,8 @@ static void redraw(uint32_t now) {
   int y = bobUp ? BOB_PX : 0;
   if (now < hopUntil) y = -HOP_PX;
   canvas.fillScreen(pet.asleep ? BG_ASLEEP : BG);
-  const bool gone = pet.stage == Stage::Gone;
-  if (gone) {
-    canvas.setTextSize(1);
-    canvas.setTextColor(ACCENT);
-    canvas.drawCenterString("A: start over", canvas.width() / 2, CUE_TOP + 6);
-  } else {
-    drawCondition();
-  }
-  drawPet(PET_BOTTOM + y, gone || pet.asleep || now < blinkUntil);
+  drawCondition();
+  drawPet(PET_BOTTOM + y, pet.asleep || now < blinkUntil);
   if (barShown) drawBar();
   canvas.pushSprite(0, 0);
 }
@@ -276,11 +267,6 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
     barInputAt = now;
     soundTone(1200, 30);
     Serial.println("Bar: show");
-    dirty = true;
-  } else if (in.aClick && pet.stage == Stage::Gone) {  // A: start over with a new egg
-    petStartOver(pet, clockNow());
-    soundTone(2000, 80);
-    Serial.println("BtnA: start over");
     dirty = true;
   } else if (in.aClick) {                 // A (front), short press: hop with a happy chirp
     soundTone(2000, 80);

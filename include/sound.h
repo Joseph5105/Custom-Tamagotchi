@@ -12,7 +12,7 @@ struct Note {
 
 // The jingles, in src/sound.cpp. Each ends with {0, 0}.
 namespace jingle {
-extern const Note Hatch[], Evolve[], Death[], Care[];
+extern const Note Hatch[], Evolve[], Care[];
 extern const Note Eat[], Play[], Clean[], Sleep[], Medicine[];  // the action bar's actions
 }  // namespace jingle
 

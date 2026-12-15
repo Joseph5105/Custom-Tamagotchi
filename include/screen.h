@@ -19,7 +19,7 @@ extern const Screen statsScreen;     // src/screens/stats_screen.cpp
 extern const Screen settingsScreen;  // src/screens/settings_screen.cpp
 
 // The one pet. main.cpp owns it and moves its time forward. Screens draw it and
-// change it only through petApply() and petStartOver().
+// change it only through petApply().
 extern PetState pet;
 
 // Set clock (main.cpp). The pet's last tick moves with the clock, so setting it passes no time.

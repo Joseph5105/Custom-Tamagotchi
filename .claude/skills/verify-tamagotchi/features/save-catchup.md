@@ -9,7 +9,7 @@ The pet is saved to flash, so it survives a reset, a power-off, and a new firmwa
 - `save-screen`: time passing (`t`) is not written at once. The next screen change writes it (`Saved: screen`), and closing a screen with nothing new writes nothing.
 - `save-boot`: a reset with nothing to catch up writes nothing at boot.
 - `save-timer`: 5 minutes after the last save, a changed pet is written (`Saved: timer`). Not in `regress.py`, because it takes 5 minutes. Run it by hand (below).
-- `save-stage`: a stage change (hatching, growing up, dying, starting over) is written at once (`Saved: stage`), so a reset can't play its jingle twice. `regress.py` checks it in `egg` and `grow-and-die`.
+- `save-stage`: a stage change (hatching, growing up) is written at once (`Saved: stage`), so a reset can't play its jingle twice. `regress.py` checks it in `egg` and `grow-and-neglect`.
 - `save-v1`: milestone 7 saves version 2 (33 bytes). A version 1 save (31 bytes, milestones 5 and 6) still loads: the boot prints `Pet: save v1 read as v2`, the pet keeps every value and takes its stage's form, and `Saved: boot` writes it back as version 2. Not in `regress.py`, which can't make a v1 save. Proven once on the operator's pet: `.claude/verify-evidence/migrate-v1-20261213-235010.log` (local).
 
 ## How to get to it (user POV)
