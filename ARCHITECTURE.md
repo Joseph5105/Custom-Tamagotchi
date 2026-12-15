@@ -600,6 +600,48 @@ flowchart LR
 
 **Decision: use the built-in synchronous `WebServer`, called from the loop, not an async server.** Requests are handled on the same thread as everything else, so `PetState` has one writer and needs no locks. Web actions go through the same `petApply` as button presses.
 
+**No internet, no ISP, no online server.** The Stick doesn't join a Wi-Fi network, and the page isn't hosted online. The Stick *is* the network, and it serves the page itself. A home router does two jobs. It runs a local network: it broadcasts a Wi-Fi name, checks the password, and hands each device an address. It also connects that network to an ISP, which is what reaches the internet.
+
+```mermaid
+flowchart LR
+    PHONE["📱 Phone"] -. "Wi-Fi" .- ROUTER["Home router"] -- "cable" --> ISP["ISP"] --> NET["🌐 Internet"]
+
+    classDef out fill:#6b21a8,stroke:#c084fc,color:#fff
+    classDef svc fill:#1e3a8a,stroke:#60a5fa,color:#fff
+    class PHONE out
+    class ROUTER,ISP,NET svc
+```
+
+The first job needs no ISP, because a Wi-Fi network is just devices talking to each other by radio. The ESP32's radio can run as an access point (SoftAP), which does only that first job. It broadcasts `Tamagotchi-XXXX`, checks the WPA2 password, and gives the phone an address, while the Stick takes 192.168.4.1. There is no cable behind it. So the network has two members, the phone and the Stick, and no internet. That is why a phone warns "no internet" when it joins. Some phones keep using cellular data for everything else.
+
+```mermaid
+flowchart LR
+    PHONE["📱 Phone<br/>192.168.4.2"] -. "Wi-Fi 'Tamagotchi-XXXX'<br/>WPA2" .- STICK["🟧 Stick (access point)<br/>192.168.4.1"]
+
+    classDef out fill:#6b21a8,stroke:#c084fc,color:#fff
+    classDef svc fill:#1e3a8a,stroke:#60a5fa,color:#fff
+    class PHONE out
+    class STICK svc
+```
+
+A web page is files, and a web server is any program that hands them out when a browser asks. The build packs `data/index.html` and `data/app.js` into `firmware.bin` (`board_build.embed_files`), so flashing the Stick puts the page on it. With Wi-Fi on, `net` runs a small web server in the loop, as in the first diagram.
+
+1. The phone opens `http://192.168.4.1`.
+2. The Stick answers with `index.html` and `app.js` from flash.
+3. `app.js` asks `GET /api/pet` every 3 seconds and sends button taps as `POST /api/action`.
+
+Every request crosses a few feet of air and never leaves the room.
+
+**Decision: the Stick runs its own network. It doesn't join one, and it doesn't report to an online server.**
+
+| Option | What it needs | Why not |
+|---|---|---|
+| ✅ Stick as its own access point, page on the Stick | Nothing but the Stick and a phone | Chosen. It works anywhere, even with no Wi-Fi around, and it stores no one else's password |
+| Join the home Wi-Fi, page on the Stick | The home network's password kept on the Stick (NVS) | Only works at home. The password would sit unencrypted in flash. Captive-portal networks (campus, café) need a person to click through a login page, and the Stick has no browser |
+| Join Wi-Fi, page online (a cloud server the Stick reports to) | The password above, a hosted server, and an account or a key for the Stick | Lets you check the pet from anywhere. It costs a server to run and secure, and the web app breaks when the internet or the server is down |
+
+Either of the other two can be added later. The pet only sees the action queue, so changing how requests arrive doesn't change `pet` or `main`.
+
 ## 13. ⚠️ Open Risks and Questions
 
 | # | Risk / question | How to settle it |
