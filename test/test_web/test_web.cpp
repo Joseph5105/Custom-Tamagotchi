@@ -160,12 +160,6 @@ static void test_can_lists_only_the_actions_the_pet_takes_now() {
   PetState sick = hatched();
   sick.sick = true;  // a sick pet won't play, and takes Medicine
   TEST_ASSERT_EQUAL_STRING("[\"feed\",\"snack\",\"clean\",\"sleep\",\"medicine\"]", can(sick).c_str());
-
-  PetState gone = hatched();
-  gone.stage = Stage::Gone;
-  gone.form = Form::Gone;
-  TEST_ASSERT_EQUAL_STRING("[]", can(gone).c_str());
-  TEST_ASSERT_TRUE(json(gone).find("\"stage\":\"Gone\",\"form\":\"Gone\"") != std::string::npos);
 }
 
 static void test_the_longest_pet_fits_and_a_short_buffer_is_never_overrun() {

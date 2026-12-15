@@ -16,8 +16,7 @@ function age(minutes) {
 }
 
 function show(pet) {
-  $("look").textContent = pet.form === "Egg" ? "🥚" : pet.form === "Gone" ? "👻"
-                        : pet.asleep ? "😴" : pet.sick ? "🤒" : "🐱";
+  $("look").textContent = pet.form === "Egg" ? "🥚" : pet.asleep ? "😴" : pet.sick ? "🤒" : "🐱";
   $("stage").textContent = pet.form === pet.stage ? pet.stage : `${pet.stage} (${pet.form})`;
   $("age").textContent = age(pet.age);
   $("stats").replaceChildren(...STATS.map(([key, label]) => {
@@ -34,7 +33,6 @@ function show(pet) {
     return row;
   }));
   const notes = [];
-  if (pet.stage === "Gone") notes.push("Press A on the Stick to start over.");
   if (pet.stage === "Egg") notes.push("It hatches 5 minutes after it was laid.");
   if (pet.asleep) notes.push("Asleep.");
   if (pet.sick) notes.push("Sick: give it medicine.");
