@@ -11,11 +11,17 @@ Steps, run in order:
 
 Exit codes: 0 every expect matched, 1 an expect timed out, 2 no port or port busy.
 """
-import argparse, glob, sys, time
+import argparse, glob, re, sys, time
 
 import serial
 
 PORT_GLOBS = ["/dev/cu.usbserial-*", "/dev/cu.wchusbserial*", "/dev/cu.usbmodem*"]
+SECRET = re.compile(r"(pass )[^\s'\"]+")
+
+
+def mask(text):
+    """The test build prints the Wi-Fi password as `pass <password>`. Keep it out of transcripts."""
+    return SECRET.sub(r"\1********", text)
 
 
 def find_port():
@@ -41,7 +47,7 @@ class Session:
         self.t0 = time.time()
 
     def note(self, kind, text):
-        line = f"{time.time() - self.t0:7.2f} {kind} {text}"
+        line = f"{time.time() - self.t0:7.2f} {kind} {mask(text)}"
         print(line, flush=True)
         self.log.write(line + "\n")
         self.log.flush()
