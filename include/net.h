@@ -8,8 +8,8 @@
 // pet and queues actions. It never changes the pet: main applies each queued action.
 
 // Turns the access point and the server on or off. Off stops the radio and frees its memory.
-// Doing what is already done does nothing. Returns whether it is on now.
-bool netSet(bool on);
+// Doing what is already done does nothing.
+void netSet(bool on);
 void netUpdate();                       // every loop: answer at most one web request
 std::optional<Action> netNextAction();  // the oldest queued web action, for main to apply
 

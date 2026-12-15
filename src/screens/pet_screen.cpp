@@ -211,16 +211,15 @@ static void hideBar(const char* why) {
   Serial.printf("Bar: hide (%s)\n", why);
 }
 
-bool petAct(Action a, uint32_t nowMs) {
+void petAct(Action a, uint32_t nowMs) {
   if (!petApply(pet, a)) {
     soundTone(300, 150);                  // low buzz: the pet won't do that now
     Serial.printf("Action: %s (refused)\n", actionName(a));
-    return false;
+    return;
   }
   soundPlay(ACTION_JINGLES[static_cast<uint8_t>(a)]);
   hopUntil = nowMs + 200;
   Serial.printf("Action: %s\n", actionName(a));
-  return true;
 }
 
 const char* petBarName() {

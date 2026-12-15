@@ -128,7 +128,7 @@ void loop() {
 
   M5.update();
   soundUpdate();
-  netUpdate();                                  // answers a web request; actions wait in its queue
+  netUpdate();
   InputEvents in = readInput();
   uint32_t now = millis();
 

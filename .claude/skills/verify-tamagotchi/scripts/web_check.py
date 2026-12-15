@@ -119,7 +119,7 @@ def checks(s, results):
 
     def bad_requests():
         before = state(s)
-        long_body = '{"action":"feed"' + " " * 48 + "}"  # 65 bytes
+        long_body = '{"action":"feed"' + " " * 48 + "}"
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             f.write('{"action":"feed"' + " " * 100000 + "}")
             huge = f.name

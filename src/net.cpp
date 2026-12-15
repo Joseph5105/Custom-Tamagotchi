@@ -181,8 +181,8 @@ static bool radioOn() {
   return true;
 }
 
-bool netSet(bool on) {
-  if (on == serving) return serving;
+void netSet(bool on) {
+  if (on == serving) return;
   if (!on) {
     radioOff();
     Serial.println("Wi-Fi: off");
@@ -193,7 +193,6 @@ bool netSet(bool on) {
     Serial.printf("Wi-Fi: on %s %s\n", netName(), ip);
 #endif
   }
-  return serving;
 }
 
 void netUpdate() {

@@ -24,7 +24,7 @@ extern PetState pet;
 
 // A pet action from the bar or the web app (pet_screen.cpp): the pet does it with its jingle and a
 // hop, or buzzes when petApply() refuses it. Prints "Action: <name>" or "Action: <name> (refused)".
-bool petAct(Action a, uint32_t nowMs);
+void petAct(Action a, uint32_t nowMs);
 
 // Set clock (main.cpp). The pet's last tick moves with the clock, so setting it passes no time.
 void setClock(uint32_t epoch);
