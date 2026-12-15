@@ -68,7 +68,7 @@ ls /dev/cu.usbserial-* && DRIVE 'send:?' 'expect:[state]'
 
 Recipes for each feature are in [`features/`](features/README.md). Start with the README there. Every recipe starts from a fresh boot (`--reset`) on the pet screen, and most then start a new pet and hatch it (`send:nmmmmm`).
 
-To check that a refactor changed nothing, run every recipe at once. It takes about 11 minutes. Wrap it in `caffeinate -dimsu`, so the Mac can't sleep under it:
+To check that a refactor changed nothing, run every recipe at once. It takes about 12 minutes. Wrap it in `caffeinate -dimsu`, so the Mac can't sleep under it:
 
 ```bash
 ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/regress.py
