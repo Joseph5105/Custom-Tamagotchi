@@ -14,6 +14,11 @@ after hatching, fullness 65). Then curl, against http://192.168.4.1, checks that
   - with a client polling /api/pet and web actions playing their jingles, the bob keeps its
     500 ms and no loop stalls
   - a joined phone keeps the Stick out of deep sleep, even on battery (the hook's u)
+  - POST /api/setup (10a) refuses a missing field, a body over 256 bytes, a Wi-Fi name over 32
+    bytes and a short password, and saves a good form for a home Wi-Fi that doesn't exist. No
+    password from the form ever shows on serial
+Then, with this Mac back on its own network, the Stick goes Online with that saved home Wi-Fi:
+it fails, retries with a longer wait, keeps its heap, and Off and Local still work after it.
 At the end the Stick's settings, Wi-Fi setting and pet go back as they were (an esptool copy of
 the NVS, as regress.py does).
 
@@ -27,13 +32,13 @@ online after that, the script says so loudly.
 Transcript: .claude/verify-evidence/web-check-<timestamp>.log, with the password masked.
 Exit 0 = every check passed and the Mac (with --join) is back online.
 """
-import argparse, json, os, re, subprocess, sys, tempfile, threading, time, urllib.request
+import argparse, json, os, re, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from drive import Session, find_port, mask  # noqa: E402
-from regress import (AP_IP, BOB_MS, HATCH, HEAP_FLOOR, LOOP_MS, NVS, Fail, access_point,  # noqa: E402
-                     check, esptool, first_boot, git_version, hatch, is_state, press, restore_pet,
-                     set_wifi, state)
+from regress import (AP_IP, BOB_MS, HATCH, HEAP_FLOOR, LOOP_MS, NVS, TEST_SSID, Fail,  # noqa: E402
+                     access_point, boot, check, esptool, first_boot, git_version, hatch, is_state,
+                     online_fails, open_wifi_item, press, restore_pet, set_wifi, state)
 
 URL = f"http://{AP_IP}"
 FIELDS = ("stage", "form", "full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age",
@@ -41,6 +46,9 @@ FIELDS = ("stage", "form", "full", "happy", "hyg", "energy", "poops", "asleep", 
 ONLINE_URL = "http://captive.apple.com/hotspot-detect.html"  # what macOS itself checks
 BURST = 20
 POLL_S = 0.5  # the page polls every 3 s. The timing check polls six times as often
+FAKE_PASS = "fake-pass-for-10a"  # the setup form's Wi-Fi password. It must never show on serial
+SETUP = {"ssid": TEST_SSID, "pass": FAKE_PASS, "host": "", "user": "", "key": "",
+         "tz": "PST8PDT,M3.2.0,M11.1.0"}
 
 
 def curl(s, *args):
@@ -56,6 +64,17 @@ def curl(s, *args):
 
 def post(s, body, path="/api/action", ctype="application/json"):
     return curl(s, "-X", "POST", "-H", f"Content-Type: {ctype}", "--data-binary", body, URL + path)
+
+
+def post_form(s, body):
+    """POST /api/setup with a form read from a file, so the transcript names the file and never
+    shows the password in it."""
+    with tempfile.NamedTemporaryFile("w", suffix=".form", delete=False) as f:
+        f.write(body)
+    try:
+        return post(s, "@" + f.name, path="/api/setup", ctype="application/x-www-form-urlencoded")
+    finally:
+        os.unlink(f.name)
 
 
 def status_of(*args):
@@ -210,14 +229,47 @@ def checks(s, results):
         s.wait(13)
         check(not any(t in line for line in s.pending for t in ("Power: sleep", "Wi-Fi: off")),
               f"it slept with a phone joined: {s.pending}")
-        st = is_state(s, power="off", usb=0, wifi=1)
+        st = is_state(s, power="off", usb=0, wifi="local")
         check(st["sta"] >= 1, f"no station joined: {st}")
         polled = status_of(URL + "/api/pet")
         check(polled == 200, f"GET /api/pet after 13 s idle on battery: {polled}")
         press(s, "b", "Power: awake")
         return f"13 s idle on battery with {st['sta']} station(s): power=off, no sleep, GET 200"
 
+    def setup_form():
+        status, _, body = curl(s, URL + "/")
+        check('<form id="setup">' in body, "the page has no setup form")
+        status, _, body = curl(s, URL + "/app.js")
+        check("/api/setup" in body, "app.js never posts /api/setup")
+        good = urllib.parse.urlencode(SETUP)
+        cases = [
+            ("no tz", urllib.parse.urlencode({k: v for k, v in SETUP.items() if k != "tz"}), 400, "tz missing"),
+            ("a 33-byte Wi-Fi name", urllib.parse.urlencode({**SETUP, "ssid": "x" * 33}), 400, "ssid too long"),
+            ("a 7-byte password", urllib.parse.urlencode({**SETUP, "pass": "seven77"}), 400, "pass too short"),
+            ("not a time zone", urllib.parse.urlencode({**SETUP, "tz": "America/Los_Angeles"}), 400,
+             "tz not a time zone"),
+            ("257 bytes", good + "&" + "x" * (256 - len(good)), 413, "too long"),
+        ]
+        wrong = []
+        for label, form, want, line in cases:
+            got = post_form(s, form)[0]
+            lines = serial_lines(s)
+            if got != want or not any(f"Setup: {want} {line}" in l for l in lines):
+                wrong.append(f"{label}: {got}, want {want} and 'Setup: {want} {line}': {lines}")
+            if any("Setup: saved" in l for l in lines):
+                wrong.append(f"{label} was saved")
+        status, _, body = curl(s, URL + "/api/setup")
+        if status != 405:
+            wrong.append(f"GET /api/setup: {status}")
+        check(not wrong, "; ".join(wrong))
+        status, _, body = post_form(s, good)
+        lines = serial_lines(s)
+        check(status == 200 and json.loads(body) == {"saved": True}, f"POST a good setup: {status} {body}")
+        check(any(f"Setup: saved {TEST_SSID}, tz {SETUP['tz']}" in l for l in lines), f"not saved: {lines}")
+        return f"{len(cases)} bad forms refused and GET 405, then {TEST_SSID} saved"
+
     run("web-page", page)
+    run("web-setup", setup_form)
     run("web-get-matches-state", get_matches)
     run("web-post-feed", post_feed)
     run("web-bad-requests", bad_requests)
@@ -323,11 +375,11 @@ def main():
         start_lines = first_boot(s)
         start = state(s)
         s.note("--", f"start {start}")
-        name, password = access_point(start_lines if start["wifi"] else set_wifi(s, True))
+        name, password = access_point(start_lines if start["wifi"] == "local" else set_wifi(s, "local"))
         press(s, "n", "Pet: new")
         hatch(s)
         press(s, "t", "[hook] t")
-        st = is_state(s, full=65, age=HATCH + 60, wifi=1, ip=AP_IP)
+        st = is_state(s, full=65, age=HATCH + 60, wifi="local", ip=AP_IP)
         s.note("--", f"Wi-Fi on: {name}, heap {st['heap']} (min {st['heap_min']})")
 
         dev = before_gateway = None
@@ -345,15 +397,27 @@ def main():
             if dev:
                 try:
                     press(s, "b")  # lights a dark screen, whose first press does nothing else
-                    set_wifi(s, False)  # the Stick's network goes away, so macOS can't stay on it
+                    set_wifi(s, "off")  # the Stick's network goes away, so macOS can't stay on it
                 except Fail as e:
                     s.note("!!", f"couldn't turn the Stick's Wi-Fi off: {e}")
                 results.append(("mac-network", *rejoin(s, dev, name, before_gateway)))
+        try:  # a reset ends phone_keeps_awake's u and f, so Online's waits don't end in deep sleep
+            boot(s, new_pet=False)
+            open_wifi_item(s)
+            results.append(("online-fails-safely", "PASS", online_fails(s, TEST_SSID)))
+            press(s, "p", "Close settings")
+        except Fail as e:
+            results.append(("online-fails-safely", "FAIL", str(e)))
         s.ser.close()
         try:
             results.append(("restore-pet", "PASS", restore_pet(port, log, backup, start_lines, start)))
         except Fail as e:
             results.append(("restore-pet", "FAIL", str(e)))
+        log.flush()
+        with open(path) as f:
+            leaked = FAKE_PASS in f.read()
+        results.append(("setup-password-not-on-serial", "FAIL" if leaked else "PASS",
+                        "the form's Wi-Fi password is in the transcript" if leaked else ""))
         for name_, verdict, why in results:
             line = mask(f"== {verdict} {name_} {why}")
             print(line, flush=True)

@@ -13,13 +13,14 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `A` | A hold | front button held 1 s |
 | `b` | B press | right-side button |
 | `p` | PWR click | left-side button, short press |
-| `?` | print state | prints `[state] mode=<pet\|stats\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume\|time\|wifi> bar=<hidden\|Feed\|Play\|Clean\|Sleep\|Wake\|Medicine\|Stats> stage=<Egg\|Baby\|Child\|Teen\|Adult\|Elder> full=<0-100> happy=<0-100> hyg=<0-100> energy=<0-100> poops=<0-4> asleep=<0\|1> sick=<0\|1> age=<minutes> mistakes=<N> epoch=<Unix s> clock=<rtc\|millis> last=<Unix s> board=<N>` |
+| `?` | print state | prints `[state] mode=<pet\|stats\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume\|time\|wifi> bar=<hidden\|Feed\|Play\|Clean\|Sleep\|Wake\|Medicine\|Stats> stage=<Egg\|Baby\|Child\|Teen\|Adult\|Elder> full=<0-100> happy=<0-100> hyg=<0-100> energy=<0-100> poops=<0-4> asleep=<0\|1> sick=<0\|1> age=<minutes> mistakes=<N> epoch=<Unix s> clock=<rtc\|millis\|ntp> last=<Unix s> board=<N>` |
 | `t` | time warp | the pet lives one hour at once, the same `petTick(pet, 60)` that 60 real minutes run. No button does this |
 | `m` | minute warp | the pet lives one minute, `petTick(pet, 1)`. Five of them hatch a new egg. No button does this |
 | `n` | new pet | `petNew(now)`, as a first boot with no save does, and saves it: an egg from M7. Recipes use it to start from a known pet, then `mmmmm` to hatch it |
 | `f` | fast power | from now, the screen dims after 3 s, turns off after 6 s, and the Stick sleeps after 10 s, and the timer wake comes after 60 s, not an hour. Lasts through deep sleep, until a reset |
 | `u` | unplugged | power acts as if on battery (`usb=0`), so the Stick deep sleeps on USB too. Lasts through deep sleep, until a reset |
 | `w` | web Feed | posts `{"action":"feed"}` to the web app's POST handler, as a phone's `POST /api/action` would, without the radio. Prints `Web: 202 feed`, and the same loop applies it |
+| `h` | home setup | posts the setup form for the home Wi-Fi `tama-test-nonexistent` (open, time zone `UTC0`, no broker) to the `POST /api/setup` handler, without the radio. Prints `Setup: saved tama-test-nonexistent, tz UTC0`. It replaces any home Wi-Fi saved before, so copy the NVS first |
 
 `[state]` fields added in M5: `epoch=` is the clock's time (local time counted as Unix seconds), `clock=rtc` when that time came from the RTC and `millis` when the RTC had none, `last=` is the pet's `lastTickEpoch`, and `board=` is `M5.getBoard()` (4 is M5StickCPlus).
 
@@ -27,7 +28,9 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 
 `[state]` fields added in M7: `form=<Egg|Baby|Child|Teen|Golden|Tabby|Scruffy|Elder>`, `sound=<0|1>` (a melody is playing), `bob_ms=` and `loop_ms=`, the longest gap between two bobs of the pet and between two runs of `loop()` since the last `[state]`. Reading `[state]` resets those two, so a read before and one after a jingle bound every gap while it played.
 
-`[state]` fields added in M8: `wifi=<0|1>`, `ip=<192.168.4.1|none>`, `sta=` (devices joined to the Stick's Wi-Fi now), `heap=` and `heap_min=` (free heap now, and its lowest since boot). With Wi-Fi on, the test build's `Wi-Fi: on Tamagotchi-XXXX 192.168.4.1 pass <password>` line carries the password for `web_check.py`. `drive.py` masks it as `pass ********` everywhere it prints or logs.
+`[state]` fields added in M8: `wifi=`, `ip=<192.168.4.1|none>`, `sta=` (devices joined to the Stick's Wi-Fi now), `heap=` and `heap_min=` (free heap now, and its lowest since boot). In Local, the test build's `Wi-Fi: local Tamagotchi-XXXX 192.168.4.1 pass <password>` line carries the password for `web_check.py`. `drive.py` masks it as `pass ********` everywhere it prints or logs.
+
+`[state]` fields changed in 10a: `wifi=<off|local|online>` (it was `0|1`), the mode running. `ip=` is the home Wi-Fi's address while Online is joined. `clock=` gained `ntp`, when NTP set the clock since the boot. The test build never prints the home Wi-Fi's password or the broker's password.
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
 
@@ -68,7 +71,7 @@ ls /dev/cu.usbserial-* && DRIVE 'send:?' 'expect:[state]'
 
 Recipes for each feature are in [`features/`](features/README.md). Start with the README there. Every recipe starts from a fresh boot (`--reset`) on the pet screen, and most then start a new pet and hatch it (`send:nmmmmm`).
 
-To check that a refactor changed nothing, run every recipe at once. It takes about 12 minutes. Wrap it in `caffeinate -dimsu`, so the Mac can't sleep under it:
+To check that a refactor changed nothing, run every recipe at once. It takes about 15 minutes. Wrap it in `caffeinate -dimsu`, so the Mac can't sleep under it:
 
 ```bash
 ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/regress.py
@@ -76,13 +79,13 @@ To check that a refactor changed nothing, run every recipe at once. It takes abo
 
 It prints one `PASS`/`FAIL` line per recipe, exits `0` only if all pass, and saves the transcript to `.claude/verify-evidence/regress-<timestamp>.log`. The log's first line is the git commit it ran against (`git rev-parse --short HEAD`, plus `-dirty` with uncommitted changes). When you add a recipe to `features/`, add it to `regress.py` too. `--only wifi-toggle,web-action` runs just the named recipes, with the same NVS copy and write-back. That is a check while you work, not the PR's evidence.
 
-The web app's HTTP side needs this Mac on the Stick's own network, so it has its own script. It turns the Stick's Wi-Fi on, joins it once, checks the API, the page, bad requests, the heap, and the bob while a client polls, then turns the Stick's Wi-Fi off and puts the Mac back on its network. The Mac is off its network for about a minute. Without `--join`, join the Stick's network by hand first. See [`features/wifi.md`](features/wifi.md).
+The web app's HTTP side needs this Mac on the Stick's own network, so it has its own script. It turns the Stick's Wi-Fi on, joins it once, checks the API, the page, the setup form, bad requests, the heap, and the bob while a client polls, then turns the Stick's Wi-Fi off and puts the Mac back on its network. The Mac is off its network for about a minute, and so is every other session on this Mac. Run it only while you hold the Stick, and no more often than you need. Without `--join`, join the Stick's network by hand first. Last, with the Mac back on its network, it sends the Stick Online to the home Wi-Fi it saved, which doesn't exist, and checks that the join fails safely. See [`features/wifi.md`](features/wifi.md) and [`features/wifi-modes.md`](features/wifi-modes.md).
 
 ```bash
 ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/web_check.py --join
 ```
 
-The recipes overwrite the user's pet, so `regress.py` saves it first. Before any recipe, esptool copies the NVS partition (`0x9000`, 20 KB: the settings and the pet save) to `regress-<timestamp>-nvs.bin`. At the end it puts the brightness and volume back through Settings, then writes the NVS copy back. The last two lines, `restore` and `restore-pet`, check that the user's settings and the same pet came back. The pet then catches up on the minutes the run took, as it would after being off. If the run dies halfway, put the pet back by hand:
+The recipes overwrite the user's pet, so `regress.py` saves it first. Before any recipe, esptool copies the NVS partition (`0x9000`, 20 KB: the settings and the pet save) to `regress-<timestamp>-nvs.bin`. At the end it puts the brightness and volume back through Settings, then writes the NVS copy back and reads it again before any boot (`-nvs-readback.bin`). The two sha1s must match, and the log records both. The last two lines, `restore` and `restore-pet`, check that the user's settings and the same pet came back. The pet then catches up on the minutes the run took, as it would after being off. If the run dies halfway, put the pet back by hand:
 
 ```bash
 ~/.platformio/packages/tool-esptool/esptool --port /dev/cu.usbserial-<id> write-flash 0x9000 .claude/verify-evidence/regress-<timestamp>-nvs.bin
