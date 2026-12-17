@@ -15,6 +15,7 @@ InputEvents readInput() {
   //   t = time warp (the pet lives an hour), m = the pet lives a minute, n = new pet,
   //   f = power's timers in seconds, u = power acts as if unplugged (both last until a reset),
   //   w = the web app posts {"action":"feed"}, through the same code as a POST over Wi-Fi
+  //   h = the setup form posts the home Wi-Fi tama-test-nonexistent, as w does for an action
   // One event per loop, so a burst like "bbb" acts as three separate presses.
   if (Serial.available()) {
     char c = Serial.read();
@@ -30,6 +31,7 @@ InputEvents readInput() {
       case 'f': in.fastPower = true; break;
       case 'u': in.unplugged = true; break;
       case 'w': in.webFeed = true;  break;
+      case 'h': in.webSetup = true; break;
       default: return in;  // ignore newlines and anything else
     }
     Serial.printf("[hook] %c\n", c);

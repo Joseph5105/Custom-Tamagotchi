@@ -321,6 +321,24 @@ static void test_a_clock_that_went_backwards_keeps_the_stats_and_counts_from_now
   TEST_ASSERT_EQUAL(HATCH_MINUTES + 91, s.ageMinutes);
 }
 
+// Set clock and NTP move the clock by a step. The pet's last tick moves with it (section 14).
+static void test_setting_the_clock_moves_the_last_tick_so_the_pet_lives_no_step() {
+  const int32_t STEPS[] = {3 * 24 * 3600, -2 * 3600};  // a clock found 3 days slow, then 2 hours fast
+  for (int32_t step : STEPS) {
+    PetState s = fresh();
+    const uint32_t was = s.lastTickEpoch + 40;  // 40 s into a minute
+    petCatchUp(s, was);
+    const uint32_t age = s.ageMinutes;
+    const uint32_t now = was + step;
+    petClockMoved(s, was, now);
+    TEST_ASSERT_EQUAL_UINT32(now - 40, s.lastTickEpoch);
+    petCatchUp(s, now);
+    TEST_ASSERT_EQUAL_UINT32(age, s.ageMinutes);  // no jump of days, and no clock gone backwards
+    petCatchUp(s, now + 20);                      // the 40 s before the step and 20 after it
+    TEST_ASSERT_EQUAL_UINT32(age + 1, s.ageMinutes);
+  }
+}
+
 // The cap decides how much time counts: the pet's last tick shows it.
 static void test_a_month_away_counts_only_the_last_7_days() {
   PetState away = fresh();
@@ -695,6 +713,7 @@ int main() {
   RUN_TEST(test_a_sick_pet_will_not_play_but_takes_other_care);
   RUN_TEST(test_catch_up_counts_whole_minutes_and_keeps_the_seconds_left_over);
   RUN_TEST(test_a_clock_that_went_backwards_keeps_the_stats_and_counts_from_now);
+  RUN_TEST(test_setting_the_clock_moves_the_last_tick_so_the_pet_lives_no_step);
   RUN_TEST(test_a_month_away_counts_only_the_last_7_days);
   RUN_TEST(test_a_week_away_is_not_capped_and_a_minute_more_is);
   RUN_TEST(test_a_new_pet_needs_no_care);

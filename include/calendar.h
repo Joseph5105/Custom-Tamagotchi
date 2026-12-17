@@ -1,8 +1,9 @@
 #pragma once
 #include <stdint.h>
+#include <time.h>
 
-// Calendar time <-> Unix seconds, for the RTC and Set clock. Plain C++, tested on the Mac.
-// The Stick has no time zone: it keeps local time and counts it as if it were UTC.
+// Calendar time <-> Unix seconds, for the RTC, Set clock and NTP. Plain C++, tested on the Mac.
+// The Stick keeps local time and counts it as if it were UTC.
 struct DateTime {
   uint16_t year;   // 1970..2105
   uint8_t  month;  // 1..12
@@ -39,4 +40,13 @@ constexpr DateTime fromEpoch(uint32_t epoch) {
   return {uint16_t(era * 400 + yearOfEra + (month <= 2)), uint8_t(month),
           uint8_t(dayOfYear - (153 * mp + 2) / 5 + 1),
           uint8_t(secs / 3600), uint8_t(secs / 60 % 60), uint8_t(secs % 60)};
+}
+
+// The local time at `utc` (true Unix seconds, as NTP gives) in the zone of the TZ environment
+// variable, which configTzTime() sets, counted the way the clock keeps time.
+inline uint32_t localEpoch(time_t utc) {
+  tm t{};
+  localtime_r(&utc, &t);
+  return toEpoch({uint16_t(t.tm_year + 1900), uint8_t(t.tm_mon + 1), uint8_t(t.tm_mday),
+                  uint8_t(t.tm_hour), uint8_t(t.tm_min), uint8_t(t.tm_sec)});
 }

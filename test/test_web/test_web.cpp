@@ -1,8 +1,10 @@
-// Native unit tests for the web app's rules (ARCHITECTURE.md section 12): pio test -e native
-// The action parser and the POST answers, the action queue, and the GET /api/pet JSON.
+// Native unit tests for the web app's rules (ARCHITECTURE.md sections 12 and 14): pio test -e native
+// The action parser and the POST answers, the action queue, the GET /api/pet JSON, the setup
+// form's parser, and the Wi-Fi modes.
 #include <string.h>
 #include <string>
 #include <unity.h>
+#include "net.h"
 #include "web_api.h"
 
 void setUp() {}
@@ -181,6 +183,171 @@ static void test_the_longest_pet_fits_and_a_short_buffer_is_never_overrun() {
   TEST_ASSERT_EQUAL(0, petJson(big, exact.data(), exact.size()));
 }
 
+// ---- The setup form (ARCHITECTURE.md section 14)
+
+static SetupPosted setupOf(const std::string& body) { return postSetup(body.data(), body.size()); }
+
+static const char* const SETUP_KEYS[] = {"ssid", "pass", "host", "user", "key", "tz"};
+static const std::string GOOD_VALUES[] = {"Home", "hunter2hunter2", "abc.s1.eu.hivemq.cloud", "stick",
+                                          "s3cret", "PST8PDT%2CM3.2.0%2CM11.1.0"};
+
+// The good form, with `key` set to `value`, or left out when `value` is null
+static std::string form(const char* key = "", const char* value = "") {
+  std::string body;
+  for (int i = 0; i < 6; i++) {
+    const bool changed = strcmp(SETUP_KEYS[i], key) == 0;
+    if (changed && !value) continue;
+    body += (body.empty() ? "" : "&") + std::string(SETUP_KEYS[i]) + "=" + (changed ? value : GOOD_VALUES[i]);
+  }
+  return body;
+}
+
+static void assertRefused(const std::string& body, int status, const char* field, const char* error) {
+  const SetupPosted p = setupOf(body);
+  TEST_ASSERT_EQUAL_MESSAGE(status, p.status, body.c_str());
+  TEST_ASSERT_EQUAL_STRING_MESSAGE(field, p.field, body.c_str());
+  TEST_ASSERT_EQUAL_STRING_MESSAGE(error, p.error, body.c_str());
+  TEST_ASSERT_EQUAL_STRING_MESSAGE("", p.setup.pass, "a refused form must hand back no password");
+}
+
+static void test_a_good_setup_is_decoded_field_by_field() {
+  const SetupPosted p = setupOf(
+    "tz=PST8PDT%2CM3.2.0%2CM11.1.0&key=k%2Bey&user=stick&host=abc.s1.eu.hivemq.cloud"
+    "&pass=p%40ss+word%26%3D1&ssid=My+Home%20Wi-Fi");  // any order
+  TEST_ASSERT_EQUAL(200, p.status);
+  TEST_ASSERT_NULL(p.error);
+  TEST_ASSERT_EQUAL_STRING("My Home Wi-Fi", p.setup.ssid);
+  TEST_ASSERT_EQUAL_STRING("p@ss word&=1", p.setup.pass);
+  TEST_ASSERT_EQUAL_STRING("abc.s1.eu.hivemq.cloud", p.setup.host);
+  TEST_ASSERT_EQUAL_STRING("stick", p.setup.user);
+  TEST_ASSERT_EQUAL_STRING("k+ey", p.setup.key);
+  TEST_ASSERT_EQUAL_STRING("PST8PDT,M3.2.0,M11.1.0", p.setup.tz);
+}
+
+static void test_each_missing_field_is_refused_by_name() {
+  TEST_ASSERT_EQUAL(200, setupOf(form()).status);
+  for (const char* key : SETUP_KEYS) assertRefused(form(key, nullptr), 400, key, "missing");
+  assertRefused("", 400, "ssid", "missing");
+}
+
+static void test_a_body_over_256_bytes_gets_413_even_if_it_starts_well() {
+  // 32 bytes of name and a 62-byte password, both escaped, make a valid form of exactly 256 bytes
+  std::string ssid, pass;
+  for (int i = 0; i < 32; i++) ssid += "%41";
+  for (int i = 0; i < 31; i++) pass += "%42";
+  pass += std::string(31, 'B');
+  const std::string body = "ssid=" + ssid + "&pass=" + pass + "&host=&user=&key=&tz=UTC0";
+  TEST_ASSERT_EQUAL(SETUP_BODY_MAX, body.size());
+  TEST_ASSERT_EQUAL(200, setupOf(body).status);
+  const SetupPosted p = postSetup(body.data(), SETUP_BODY_MAX + 1);  // its first bytes, one more to come
+  TEST_ASSERT_EQUAL(413, p.status);
+  TEST_ASSERT_EQUAL_STRING("too long", p.error);
+}
+
+static void test_a_wifi_name_over_32_bytes_is_refused() {
+  TEST_ASSERT_EQUAL(200, setupOf(form("ssid", std::string(32, 'A').c_str())).status);
+  assertRefused(form("ssid", std::string(33, 'A').c_str()), 400, "ssid", "too long");
+  std::string accents;  // the limit counts bytes: each é is two
+  for (int i = 0; i < 16; i++) accents += "%C3%A9";
+  const SetupPosted p = setupOf(form("ssid", accents.c_str()));
+  TEST_ASSERT_EQUAL(200, p.status);
+  TEST_ASSERT_EQUAL(32, strlen(p.setup.ssid));
+  assertRefused(form("ssid", (accents + "%C3%A9").c_str()), 400, "ssid", "too long");
+}
+
+static void test_each_field_keeps_to_its_length() {
+  assertRefused(form("ssid", ""), 400, "ssid", "empty");
+  assertRefused(form("tz", ""), 400, "tz", "empty");
+  TEST_ASSERT_EQUAL(200, setupOf(form("pass", "")).status);  // an open network
+  assertRefused(form("pass", "seven77"), 400, "pass", "too short");  // WPA2 needs 8
+  TEST_ASSERT_EQUAL(200, setupOf(form("pass", std::string(63, 'p').c_str())).status);
+  assertRefused(form("pass", std::string(64, 'p').c_str()), 400, "pass", "too long");
+  for (const char* key : {"host", "user", "key"}) TEST_ASSERT_EQUAL(200, setupOf(form(key, "")).status);
+  assertRefused(form("host", std::string(64, 'h').c_str()), 400, "host", "too long");
+  assertRefused(form("user", std::string(33, 'u').c_str()), 400, "user", "too long");
+  assertRefused(form("key", std::string(65, 'k').c_str()), 400, "key", "too long");
+}
+
+static void test_a_malformed_form_is_refused() {
+  assertRefused(form() + "&extra=1", 400, "", "unknown");
+  assertRefused(form() + "&ssid=Again", 400, "ssid", "twice");
+  assertRefused(form() + "&tz", 400, "", "unknown");  // no =
+  assertRefused("ssid=Home&&" + form("ssid", nullptr), 400, "", "unknown");
+  assertRefused(form("ssid", "Ho%G1me"), 400, "ssid", "bad encoding");
+  assertRefused(form("pass", "hunter2hunter2%4"), 400, "pass", "bad encoding");
+  assertRefused(form("pass", "hunter2hunter2%"), 400, "pass", "bad encoding");
+  assertRefused(form("ssid", "Ho%00me"), 400, "ssid", "bad encoding");  // a NUL can't be stored
+  assertRefused("SSID=Home&pass=&host=&user=&key=&tz=UTC0", 400, "", "unknown");  // keys are lowercase
+  assertRefused("{\"ssid\":\"Home\"}", 400, "", "unknown");  // JSON is not a form
+}
+
+static void test_the_time_zone_must_look_like_a_posix_one() {
+  for (const char* tz : {"UTC0", "JST-9", "IST-5:30", "%3C%2B0530%3E-5:30",
+                         "AEST-10AEDT%2CM10.1.0%2CM4.1.0/3", "GMT0BST%2CM3.5.0/1%2CM10.5.0"}) {
+    TEST_ASSERT_EQUAL_MESSAGE(200, setupOf(form("tz", tz)).status, tz);
+  }
+  for (const char* tz : {"PST", "8PST", "America/Los_Angeles", "-8", "UTC0%3B"}) {
+    assertRefused(form("tz", tz), 400, "tz", "not a time zone");
+  }
+}
+
+// ---- Wi-Fi modes (ARCHITECTURE.md section 14)
+
+static void test_an_m8_wifi_on_loads_as_local() {
+  TEST_ASSERT_EQUAL(static_cast<int>(WifiMode::Local), static_cast<int>(savedWifiMode(std::nullopt, true)));
+  TEST_ASSERT_EQUAL(static_cast<int>(WifiMode::Off), static_cast<int>(savedWifiMode(std::nullopt, false)));
+  TEST_ASSERT_EQUAL(static_cast<int>(WifiMode::Off), static_cast<int>(savedWifiMode(std::nullopt, std::nullopt)));
+  TEST_ASSERT_EQUAL(static_cast<int>(WifiMode::Online), static_cast<int>(savedWifiMode(2, true)));  // the new key wins
+  TEST_ASSERT_EQUAL(static_cast<int>(WifiMode::Off), static_cast<int>(savedWifiMode(7, std::nullopt)));  // not a mode
+}
+
+// A radio that runs whatever wifiPlan() tells it to, as netSet() drives the real one
+struct FakeRadio {
+  bool running[NUM_WIFI_MODES] = {};  // by WifiMode. Off never runs
+  int changes = 0;
+
+  int count() const { return running[1] + running[2]; }
+  WifiMode mode() const { return running[1] ? WifiMode::Local : running[2] ? WifiMode::Online : WifiMode::Off; }
+
+  void set(WifiMode wanted) {
+    const RadioPlan plan = wifiPlan(mode(), wanted);
+    if (plan.stop) {
+      for (bool& r : running) r = false;
+      changes++;
+    }
+    if (plan.start != WifiMode::Off) {
+      running[static_cast<int>(plan.start)] = true;
+      changes++;
+    }
+  }
+};
+
+static void test_each_mode_change_leaves_one_mode_running() {
+  constexpr WifiMode MODES[] = {WifiMode::Off, WifiMode::Local, WifiMode::Online};
+  for (WifiMode from : MODES) {
+    for (WifiMode to : MODES) {
+      FakeRadio radio;
+      radio.set(from);
+      radio.set(to);
+      TEST_ASSERT_EQUAL(to == WifiMode::Off ? 0 : 1, radio.count());
+      TEST_ASSERT_EQUAL(static_cast<int>(to), static_cast<int>(radio.mode()));
+      const int changes = radio.changes;
+      radio.set(to);  // asking for what runs does nothing
+      TEST_ASSERT_EQUAL(changes, radio.changes);
+    }
+  }
+}
+
+static void test_the_settings_item_steps_off_local_online_and_back() {
+  FakeRadio radio;
+  const WifiMode want[] = {WifiMode::Local, WifiMode::Online, WifiMode::Off, WifiMode::Local};
+  for (WifiMode w : want) {
+    radio.set(nextWifiMode(radio.mode()));
+    TEST_ASSERT_EQUAL(static_cast<int>(w), static_cast<int>(radio.mode()));
+    TEST_ASSERT_TRUE(radio.count() <= 1);
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_each_action_key_parses_to_its_action);
@@ -194,5 +361,15 @@ int main() {
   RUN_TEST(test_pet_json_carries_the_state_line_fields);
   RUN_TEST(test_can_lists_only_the_actions_the_pet_takes_now);
   RUN_TEST(test_the_longest_pet_fits_and_a_short_buffer_is_never_overrun);
+  RUN_TEST(test_a_good_setup_is_decoded_field_by_field);
+  RUN_TEST(test_each_missing_field_is_refused_by_name);
+  RUN_TEST(test_a_body_over_256_bytes_gets_413_even_if_it_starts_well);
+  RUN_TEST(test_a_wifi_name_over_32_bytes_is_refused);
+  RUN_TEST(test_each_field_keeps_to_its_length);
+  RUN_TEST(test_a_malformed_form_is_refused);
+  RUN_TEST(test_the_time_zone_must_look_like_a_posix_one);
+  RUN_TEST(test_an_m8_wifi_on_loads_as_local);
+  RUN_TEST(test_each_mode_change_leaves_one_mode_running);
+  RUN_TEST(test_the_settings_item_steps_off_local_online_and_back);
   return UNITY_END();
 }

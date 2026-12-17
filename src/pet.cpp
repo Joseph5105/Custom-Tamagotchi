@@ -177,6 +177,10 @@ void petCatchUp(PetState& s, uint32_t nowEpoch) {
   petTick(s, minutes);
 }
 
+void petClockMoved(PetState& s, uint32_t was, uint32_t now) {
+  s.lastTickEpoch += now - was;  // unsigned: a step back wraps around and lands right
+}
+
 bool petApply(PetState& s, Action a) {
   const Rule& rule = RULES[static_cast<uint8_t>(a)];
   if (!hatched(s.stage) || !allowed(rule.needs, s)) return false;
