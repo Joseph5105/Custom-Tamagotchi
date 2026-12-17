@@ -11,7 +11,7 @@ This directory is the maintained source for verifying the pet's user-facing beha
 ## Driving conventions
 
 - Start every recipe with `--reset`, so it begins on the pet screen right after `Booted: kitty!`.
-- Buttons are serial chars: `a` A click, `A` A hold, `b` B press, `p` PWR click, `?` print state. `t` makes an hour pass for the pet, `m` a minute, and `n` starts a new pet. `f` shortens power's timers to seconds and `u` makes power act unplugged, both until the next reset. `w` posts a web Feed, as `POST /api/action` would. `h` saves the home Wi-Fi `tama-test-nonexistent` and the broker `broker.invalid`, as `POST /api/setup` would. `q` hands a Feed to the MQTT message handler, as the broker would.
+- Buttons are serial chars: `a` A click, `A` A hold, `b` B press, `p` PWR click, `?` print state. `t` makes an hour pass for the pet, `m` a minute, and `n` starts a new pet. `f` shortens power's timers to seconds and `u` makes power act unplugged, both until the next reset. `w` posts a web Feed, as `POST /api/action` would. `h` saves the home Wi-Fi `tama-test-nonexistent` and the broker `broker.invalid`, as `POST /api/setup` would. `q` hands a Feed to the MQTT message handler, as the broker would. `s` prints the screen, which drive.py's `shot:<path.png>` step saves as a PNG.
 - Read state with `?` and assert on the `[state]` line, not on timing.
 - Recipes that change brightness or volume put them back before they end.
 - The pet is saved (milestone 5), so `--reset` brings back the last pet. A recipe that needs a known pet sends `n` right after its `--reset`. That replaces the user's pet: `regress.py` copies the NVS first and writes it back at the end. By hand, do the same (SKILL.md, Cleanup).
@@ -23,7 +23,7 @@ This directory is the maintained source for verifying the pet's user-facing beha
 - Log every run with `--log .claude/verify-evidence/<feature-id>-<timestamp>.log`.
 - A proof shows the input (`>>`), the firmware's response (`<<`), and a `[state]` line after it.
 - A flash-saved value needs a `[state]` line read after `--reset`.
-- Serial output can't show the display. Report visual behavior as "needs a human look", not as verified.
+- Serial text can't show the display. A screenshot can (see [Screenshots](./screenshot.md)): check its pixels, or read the PNG yourself. Report anything else visual, such as motion or color on the real panel, as "needs a human look", not as verified.
 - If the doctor fails, report its output and the unmet precondition. Don't fall back to a compile-only check and call it verified.
 
 ## Feature entry contract
@@ -34,6 +34,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 - [Pet actions](./pet-actions.md): hop, squeak, and the idle blink on the pet screen.
 - [Action bar](./action-bar.md): show the bar with B, move through the icons, do an action or open Stats with A, hide with PWR or the 5 s timeout.
+- [Action scenes](./scenes.md): Feed plays a 1.5 s scene with props, one scene at a time, and a shot during it shows where `sceneAt()` put each prop.
 - [Pet stats](./pet-stats.md): the stats decay with time, Feed, Clean, Sleep and Wake change them, neglect makes the pet sick, and Medicine cures it.
 - [Stats screen](./stats-screen.md): the bar's Stats item opens a screen of the pet's numbers. A, hold A, or PWR returns to the pet.
 - [Settings screen](./settings.md): open and close Settings, move between items, change brightness and volume, see the live info line.
@@ -46,3 +47,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Wi-Fi modes and the clock](./wifi-modes.md): Net steps Off, Local, and Online. The local page's setup form saves the home Wi-Fi. Online joins it, retries a failed join with a longer wait each time, and sets the clock over NTP without the pet living the step.
 - [The MQTT link and the check-in](./mqtt.md): Online connects to the broker over TLS, publishes the pet, takes actions from it as button presses, and on battery checks in at each timer wake.
 - [The page online](./online-page.md): the same page on GitHub Pages reaches the Stick through the broker over secure WebSocket, with a login kept in the browser, and shows online or last seen. From 192.168.4.1 it still uses HTTP.
+- [Screenshots](./screenshot.md): the test build's `s` prints the canvas, and `tools/shot.py` turns it into a PNG. A fresh kitten's shot has the eye color at each eye's center on the night-blue background. `[state]` gains `scene=` and `fps=`.

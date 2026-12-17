@@ -1,5 +1,6 @@
 #include <M5Unified.h>
 #include <algorithm>
+#include "anim.h"
 #include "calendar.h"
 #include "clock.h"
 #include "display.h"
@@ -43,10 +44,17 @@ static const Screen& screen(ScreenId id) { return *entry(id).screen; }
 // Test hook: one [state] line. Add new fields at the end so older recipes still match.
 // bob_ms and loop_ms are the longest gaps since the last [state], which this line resets.
 static void printState() {
+#ifdef TAMA_TEST_HOOK
+  const Scene* scene = petScene(millis());
+#endif
   Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s stage=%s full=%u happy=%u"
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
-                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s\n",
+                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s"
+#ifdef TAMA_TEST_HOOK
+                " scene=%s fps=%u"
+#endif
+                "\n",
                 entry(current).mode,
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
                 settingsSelName(), petBarName(), stageName(pet.stage), pet.fullness,
@@ -57,7 +65,11 @@ static void printState() {
                 (int)M5.Power.Axp192.getVBUSCurrent(), (long)M5.Power.getBatteryCurrent(),
                 formName(pet.form), soundPlaying(), (unsigned long)petBobGapMs(),
                 (unsigned long)loopGapMs, WIFI_MODE_NAMES[static_cast<uint8_t>(netMode())], netIp(), netStations(),
-                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink());
+                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink()
+#ifdef TAMA_TEST_HOOK
+                , scene ? scene->name : "none", displayFps()
+#endif
+                );
   loopGapMs = 0;
 }
 
@@ -197,8 +209,11 @@ void loop() {
     Serial.printf("Clock: ntp %04u-%02u-%02u %02u:%02u:%02u, step %+lld s\n", t.year, t.month, t.day,
                   t.hour, t.minute, t.second, (long long)step);
   }
-  // A web action is a button press: the same petApply(), jingle, and save as A on the bar
-  if (std::optional<Action> action = netNextAction()) petAct(*action, now);
+  // A web action is a button press: the same petApply(), jingle, and save as A on the bar.
+  // It waits in the queue while a scene plays.
+  if (!petScene(now)) {
+    if (std::optional<Action> action = netNextAction()) petAct(*action, now);
+  }
 
   // The only place the screen changes. Nothing draws while the screen is off.
   ScreenId next = power == PowerState::Off ? current : screen(current).update(in, now);

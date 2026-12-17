@@ -4,6 +4,7 @@
 #include "pet.h"
 
 struct InputEvents;
+struct Scene;
 
 enum class ScreenId : uint8_t { Pet, Stats, Settings };
 
@@ -23,9 +24,13 @@ extern const Screen settingsScreen;  // src/screens/settings_screen.cpp
 // change it only through petApply().
 extern PetState pet;
 
-// A pet action from the bar or the web app (pet_screen.cpp): the pet does it with its jingle and a
-// hop, or buzzes when petApply() refuses it. Prints "Action: <name>" or "Action: <name> (refused)".
+// A pet action from the bar or the web app (pet_screen.cpp): the pet does it with its jingle and its
+// scene, or buzzes and plays the Refused scene when petApply() refuses it (an Egg only buzzes).
+// A scene plays only on the pet screen. Prints "Action: <name>" or "Action: <name> (refused)".
 void petAct(Action a, uint32_t nowMs);
+
+// The scene playing now, or nullptr. main leaves web actions queued while one plays.
+const Scene* petScene(uint32_t nowMs);
 
 // The pet's last tick moves with the clock, so setting it passes no time.
 void setClock(uint32_t epoch, ClockSetBy by);
