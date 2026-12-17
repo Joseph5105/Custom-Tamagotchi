@@ -957,7 +957,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 - [x] Builds: the `s` hook and `tools/shot.py`, which turns a dump into a PNG. Test build only.
 - [x] You see: no change on the Stick.
 - [x] Unit: `tools/shot.py --self-test` round-trips a known image through the encoder and decoder.
-- [ ] Live: on a fresh `nmmmmm` pet, `s` gives a 135×240 PNG. The pixel at each eye's center has palette color 7, and the background has `BG`. All 23 regress recipes pass.
+- [x] Live: on a fresh `nmmmmm` pet, `s` gives a 135×240 PNG. The pixel at each eye's center has palette color 7, and the background has `BG`. All 23 regress recipes pass.
 - [x] Perf: a shot takes under 3 s over serial. `loop_ms` stays under 60 outside the shot. The normal build's size doesn't change.
 
 **Notes from 9a.**
@@ -969,6 +969,8 @@ The two chains branch from M8 and touch different files, except for small edits 
 - Live. `regress.py --only shot-pet` (`regress-20261216-222205.log`) passed. The fresh Baby's shot took 0.31 s from `s` to `[shot end]`, 27 lines. The kitten's box is 64 x 80 at (35, 116), and both eye centers read `0x1882`. The PNG shows the orange Baby on the night-blue background, checked by eye.
 - Perf. The shot's own loop took 260 ms, the `loop_ms=` of the `[state]` read right after it. One second later `loop_ms=34`, and the idle pet screen shows `fps=2`. A shot's time follows its size, at about 11.5 KB a second over serial. The operator's Teen on the pet screen, with five need cues and four poops, took 0.68 s (62 lines). Settings, mostly text, took 1.33 s (123 lines). Both are in `shot-heavy-20261216-222302.log`.
 - That Settings shot showed the Wi-Fi password in its pixels, and drive.py masks the password only in text. The PNG and its dump lines were deleted, and the verify skill now warns about it.
+- Regress. All 24 lines pass at 9202fac (`regress-20261216-225651.log`): the 22 recipes with the new `shot-pet`, then `restore` and `restore-pet`, which reads "the user's pet, 13 min older". In that run `shot-pet` took 0.30 s, with `loop_ms` 34 before the shot, 260 across it, and 34 a second after. An earlier run at the same commit was stopped by hand during the power recipes. Its NVS copy was written back with esptool (hash verified) before the run above started.
+- NVS. The run's start copy has sha1 `d07722f9adce14f7a79ec0e2a83b4ce1d59f829a`. The partition read back after the run has sha1 `15cda3cc67270c76eec0481749458fc0340010f4`. They differ because `restore-pet` boots the Stick after the write-back, and that boot saves the pet caught up 13 minutes. NVS writes the new entry to a fresh slot, so 5,916 bytes differ from offset 0x2000 on. `restore-pet` checks the content: the settings are equal, the stage is the same, and the last tick moved exactly 60 s for each minute lived.
 
 #### 9b. Scene engine and the Feed scene
 
