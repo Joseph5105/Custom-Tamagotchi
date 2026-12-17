@@ -115,7 +115,7 @@ flowchart TD
         S1["M5.begin(cfg)"]
         S2["loadSettings()<br/>brightness, volume from flash"]
         S4["loadPet() · clockBegin()<br/>petCatchUp(pet, clockNow())<br/>or petNew() if no save · save"]
-        S5["powerBegin(): screen on, or dark when a<br/>timer wake finds no need · applySettings()<br/>(Wi-Fi on? start the access point)<br/>care jingle · grew while off? → its jingle"]
+        S5["powerBegin(): screen on, or dark when a<br/>timer wake finds no need · applySettings()<br/>(Wi-Fi Local or Online? start it)<br/>care jingle · grew while off? → its jingle"]
         S3["displayBegin(): one full-screen canvas<br/>Pet enter(): draw kitten"]
         S0 --> S1 --> S2 --> S4 --> S5 --> S3
     end
@@ -124,13 +124,13 @@ flowchart TD
 
     subgraph LOOP["loop() · ~100× per second"]
         direction TB
-        L1["M5.update() · soundUpdate()<br/>(next note of a melody)<br/>netUpdate(): answer one web request"]
+        L1["M5.update() · soundUpdate()<br/>(next note of a melody)<br/>netUpdate(): answer one web request,<br/>or take the home Wi-Fi join one step"]
         L2["readInput()<br/>buttons → InputEvents<br/>(+ serial in test build)"]
         LT["petCatchUp(pet, clockNow()): a minute at a time<br/>(test build: t = petTick(pet, 60), m = 1 min, n = new pet)"]
         LP{"powerUpdate(): idle 30 s dim · 60 s off<br/>5 min sleep (not on USB, not with a phone joined)<br/>a press that wakes the screen is dropped"}
         LZ(["exit() · save · Wi-Fi off · deep sleep<br/>until A or the hourly timer"])
         L3["next = current screen's update(in, now)<br/>Pet: bob · blink · hop · squeak · condition · action bar → petApply(), Stats item → Stats, hold A → Settings<br/>Stats: A / hold A / PWR → Pet<br/>Settings: B next · A change · Time → Set clock, hold A / PWR → Pet"]
-        LW["a web action queued? → petAct(): petApply()<br/>· its jingle · a hop, as A on the bar"]
+        LW["NTP synced? → setClock(), the last tick moves too<br/>a web action queued? → petAct(): petApply()<br/>· its jingle · a hop, as A on the bar"]
         LS["pet changed? → save<br/>stage changed? → Stage line · jingle · save<br/>5 min since a save? → save"]
         L4{"next ≠ current?"}
         L5["change tone<br/>old exit() · new enter() · save<br/>(Settings exit saves settings)"]
@@ -155,25 +155,25 @@ flowchart TD
 
 | File | Owns |
 |---|---|
-| `src/main.cpp` | `setup()`, `loop()`, the screen table, the only code that changes screens, the one `PetState`, its catch-up, when it is saved (deep sleep included), the jingle for each new stage, the timer wake's care check, applying web actions, `setClock()`, and the `[state]` test-hook line |
+| `src/main.cpp` | `setup()`, `loop()`, the screen table, the only code that changes screens, the one `PetState`, its catch-up, when it is saved (deep sleep included), the jingle for each new stage, the timer wake's care check, applying web actions, `setClock()` (from Set clock or NTP), and the `[state]` test-hook line |
 | `include/screen.h` | `ScreenId` and `Screen {enter, update, exit}` |
 | `src/screens/pet_screen.cpp` | The pet screen: each form's look (sprite, palette, scale), its animation timers, the pet's condition cues, the action bar and its jingles, `petAct()` (an action with its jingle, from the bar or the web), and the `bar=` and `bob_ms=` fields of `[state]` |
 | `src/screens/stats_screen.cpp` | The Stats screen: the four stats as bars, then stage (and an adult's form), age, poops, sleep, health, and care mistakes |
-| `src/screens/settings_screen.cpp` | The Settings screen, its cursor, the Set clock editor, the Wi-Fi item and its join rows, and the `[settings]` info line |
-| `src/settings.cpp` | The brightness, volume and Wi-Fi values. The volume goes to `sound`, the brightness through `power`, Wi-Fi to `net` |
-| `include/net.h`, `src/net.cpp` | Wi-Fi: the WPA2 access point, its name and password, the web server and its routes, the action queue. The only code that uses the radio |
-| `include/web_api.h`, `src/web_api.cpp` | The web app's rules: the POST body parser, the action queue, the answers, and the pet as JSON. Plain C++ |
+| `src/screens/settings_screen.cpp` | The Settings screen, its cursor, the Set clock editor, the Net item (Off, Local, Online), the rows each mode shows, and the `[settings]` info line |
+| `include/settings.h`, `src/settings.cpp` | The brightness, volume and Wi-Fi mode (`WifiMode`). The volume goes to `sound`, the brightness through `power`, the Wi-Fi mode to `net` |
+| `include/net.h`, `src/net.cpp` | Wi-Fi: one mode at a time. Local is the WPA2 access point, its name and password, the web server and its routes, and the action queue. Online joins the home Wi-Fi, retries with backoff, and starts NTP. The only code that uses the radio |
+| `include/web_api.h`, `src/web_api.cpp` | The web app's rules: the action body parser, the setup form parser, the action queue, the answers, and the pet as JSON. Plain C++ |
 | `data/index.html`, `data/app.js` | The web page, built into `firmware.bin` |
 | `include/sound.h`, `src/sound.cpp` | The melody player: `soundPlay()`, `soundTone()`, `soundUpdate()`, the volume, and the jingles. The only code that uses `M5.Speaker` |
 | `include/power.h`, `src/power.cpp` | The idle timers, the backlight (dim, off), deep sleep and its wake sources, the wake cause, USB detection, and the `f` and `u` test-hook overrides |
 | `include/idle.h` | The idle state machine: `PowerState`, the 30 s / 60 s / 5 min times, and the rule that a press that wakes the screen does nothing else. Plain C++ |
-| `include/clock.h`, `src/clock.cpp` | `clockNow()`: Unix seconds from the RTC, or from the save when the RTC has no time, then counting `millis()`. `clockSet()` for Set clock |
-| `include/storage.h`, `src/storage.cpp` | NVS namespace `tama`: the settings keys (`bright`, `volume`, `wifi`), the Wi-Fi password `wifipass`, and the pet blob `pet`. Skips a pet write that would change nothing |
+| `include/clock.h`, `src/clock.cpp` | `clockNow()`: Unix seconds from the RTC, or from the save when the RTC has no time, then counting `millis()`. `clockSet()` for Set clock and NTP, and `clockSource()`: millis, RTC, or NTP |
+| `include/storage.h`, `src/storage.cpp` | NVS namespace `tama`: the settings keys (`bright`, `volume`, `wifimode`, and M8's `wifi`, moved on the first load), the Wi-Fi password `wifipass`, the home setup (`homessid`, `homepass`, `mqtthost`, `mqttuser`, `mqttpass`, `tz`), and the pet blob `pet`. Skips a pet write that would change nothing |
 | `include/save_format.h`, `src/save_format.cpp` | The pet blob's bytes: encode, decode, CRC-16. Plain C++ |
-| `include/calendar.h` | Calendar date ↔ Unix seconds, for the RTC and Set clock. Plain C++ |
+| `include/calendar.h` | Calendar date ↔ Unix seconds, for the RTC and Set clock, and NTP's UTC as local time in the saved zone. Plain C++ |
 | `src/display.cpp` | The one full-screen `M5Canvas` that every screen draws into |
 | `src/input.cpp` | `readInput()`: turns M5 button state (and test-build serial chars) into one `InputEvents` per loop |
-| `include/pet.h`, `src/pet.cpp` | `PetState`, `petNew()`, `petTick()`, `petCatchUp()`, `petApply()`, `petNeedsCare()`, `petGrowUp()`: the decay rates, the growth table, neglect and sickness, the catch-up guards, the action table, and what counts as needing care. Plain C++ with no M5 include |
+| `include/pet.h`, `src/pet.cpp` | `PetState`, `petNew()`, `petTick()`, `petCatchUp()`, `petApply()`, `petNeedsCare()`, `petGrowUp()`, `petClockMoved()`: the decay rates, the growth table, neglect and sickness, the catch-up guards, the action table, and what counts as needing care. Plain C++ with no M5 include |
 | `test/test_pet/`, `test/test_save/`, `test/test_calendar/`, `test/test_idle/`, `test/test_web/` | Native unit tests for the pet model, the save blob, the calendar math, the idle rules, and the web app's rules, run on the Mac with `pio test -e native` |
 | `include/sprites.h` | The 32×40 kitten and a palette for each adult and the Elder. The 16×20 egg. The 10×10 icons, drawn ×2: the action bar, Medicine, and the poop |
 
@@ -747,20 +747,23 @@ MQTT is the usual messaging protocol for small devices. Each side connects out t
 | A tunnel (Cloudflare Tunnel, ngrok) to the Stick's page | It needs a computer running at home to host the tunnel. The Stick can't run one |
 | Vercel and Supabase | The extra parts described above |
 
-**Wi-Fi modes.** The Settings Wi-Fi item cycles **Off → Local → Online**.
+**Wi-Fi modes.** The Settings Wi-Fi item cycles **Off → Local → Online**. As built in 10a, the item reads Net, because "Wi-Fi" runs into "Online" at text size 2.
 
 - **Local** is M8 as it is: the Stick's own WPA2 network and its page at `192.168.4.1`.
 - **Online** joins your home Wi-Fi as a normal device (station mode) and connects to the broker. Only one mode runs at a time.
 
-An enum `WifiMode {Off, Local, Online}` replaces `bool wifi` in `Settings`. The NVS key `wifi` becomes `wifimode`, and a saved `wifi=1` reads as Local.
+An enum `WifiMode {Off, Local, Online}` replaces `bool wifi` in `Settings`. The NVS key `wifi` becomes `wifimode`, and a saved `wifi=1` reads as Local. The first load writes `wifimode` and removes `wifi`, so M8 firmware put back on the Stick reads Wi-Fi as off.
 
-**Setup, with no secrets in the repo.** You create the HiveMQ cluster and two credentials in its web console: `stick` and `phone`. Then you switch the Stick to Local, join its network, and open its page. A new setup form takes your home Wi-Fi name and password, the broker's host name, the `stick` credential, and a time zone. `POST /api/setup` saves them in NVS. Only someone who can read the Stick's screen knows the password of its network, so only they can reach the form. The online page asks for the broker host and the `phone` credential once and keeps them in the browser's `localStorage`. Nothing secret is in the repo or on GitHub Pages.
+In 10a, Online joins and sets the clock, with no broker yet. A join that fails waits 15 s, then 30 s, doubling up to 10 min, and Settings shows why: not found, bad password, or no answer. Joining never holds the loop: `esp_wifi_connect()` returns at once, and `netUpdate()` checks for an address each pass.
+
+**Setup, with no secrets in the repo.** You create the HiveMQ cluster and two credentials in its web console: `stick` and `phone`. Then you switch the Stick to Local, join its network, and open its page. A new setup form takes your home Wi-Fi name and password, the broker's host name, the `stick` credential, and a time zone. `POST /api/setup` saves them in NVS. Only someone who can read the Stick's screen knows the password of its network, so only they can reach the form. As built, the form posts a URL-encoded form body (`ssid`, `pass`, `host`, `user`, `key`, `tz`), which the browser encodes with `URLSearchParams`. Six text fields need no JSON parser, only percent decoding. The online page asks for the broker host and the `phone` credential once and keeps them in the browser's `localStorage`. Nothing secret is in the repo or on GitHub Pages.
 
 **Security.**
 
 - **TLS everywhere.** The Stick checks the broker's certificate against the ISRG Root X1 certificate (Let's Encrypt's root, which is public) built into the firmware. It never turns verification off.
 - **The cluster is yours alone.** A client without one of your two credentials can't connect. You can revoke either credential in the console at any time.
 - **One parser.** An action from the broker goes through the same parser as `POST /api/action`: exactly `{"action":"<key>"}`, 64 bytes at most. Anything else is dropped and logged.
+- **The setup form is bounded too.** `POST /api/setup` keeps 256 bytes at most and checks each field's length after decoding: the Wi-Fi name 32 bytes, its password empty or 8 to 63. Neither password is ever printed on serial, in either build.
 - **Known risk: the secrets in NVS are not encrypted.** Anyone holding the Stick and a USB cable can read the home Wi-Fi password and the `stick` credential with one `esptool` command. A guest network limits the damage, and the broker credential can be revoked. ESP32 flash encryption would fix it, but it burns eFuses and can't be undone, so it is not part of this plan.
 - **Known limit: no captive portals.** Campus and café networks that need a login page won't work, because the Stick has no browser.
 
@@ -773,7 +776,7 @@ An enum `WifiMode {Off, Local, Online}` replaces `bool wifi` in `Settings`. The 
 
 **Decision: the MQTT client runs in the loop, like the web server.** `PubSubClient` is synchronous, so `netUpdate()` calls its `loop()` each pass, and `PetState` keeps one writer. The cost: a TLS connect blocks the loop for an estimated 1 to 2 s. Connects happen at boot, at the dark timer wake, or after a reconnect delay that backs off from 15 s to 10 min, and never during a scene. If 10b measures a stall that people notice, the connect moves to its own task.
 
-**The clock gets fixed too.** Online can reach the internet's time servers, so it sets the RTC with `configTzTime()` and the time zone from setup. Set clock stays for Local and Off. This closes the NTP gap from the M5 and M8 notes.
+**The clock gets fixed too.** Online can reach the internet's time servers, so it sets the RTC with `configTzTime()` and the time zone from setup. Set clock stays for Local and Off. This closes the NTP gap from the M5 and M8 notes. As built, `configTzTime()` sets the zone and starts SNTP once the Stick has an address. At each sync (the first, then every 3 hours, ESP-IDF's `CONFIG_LWIP_SNTP_UPDATE_DELAY`), `main` writes the local time through `setClock()`, the path Set clock uses, and the pet's last tick moves by the same step, so a clock fix neither ages the pet nor sends it back in time. Not yet seen live: it needs the operator's home Wi-Fi.
 
 **The page has one UI and two transports.** `data/app.js` checks where it was loaded from. From `192.168.4.1` it uses HTTP, as today. From GitHub Pages it loads `mqtt.min.js` and talks to the broker. The firmware never holds `mqtt.min.js`, only the few lines that choose the transport.
 
@@ -927,7 +930,7 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 - Test hook: `w` posts `{"action":"feed"}` through the POST handler, without the radio. `[state]` gained `wifi=`, `ip=`, `sta=`, `heap=`, and `heap_min=`. New recipes: `wifi-toggle`, `wifi-sleep`, and `web-action`. The HTTP side has its own script, `web_check.py`, since it needs the Mac on the Stick's network.
 - Needs a person: the page on a phone (its layout, stats that match the Stick, the buttons), the Settings rows with Wi-Fi on, and whether the pet screen should show that Wi-Fi is on.
 
-**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4). M5 added `n`, a new pet as at a first boot, so recipes don't depend on the saved pet, and `[state]` fields `epoch=`, `clock=rtc|millis`, `last=` (the pet's last tick), and `board=`. `regress.py` copies the NVS before its recipes and writes it back after, so the user's pet returns. M6 added `f` (power's timers in seconds) and `u` (act unplugged), and `[state]` fields `power=`, `usb=`, `usb_ma=`, and `bat_ma=`. M7 added `m` (`petTick(pet, 1)`, to hatch an egg and land on a birthday), and `[state]` fields `form=`, `sound=` (a melody playing), `bob_ms=`, and `loop_ms=`. M8 added `w` (a web Feed through the POST handler), and `[state]` fields `wifi=`, `ip=`, `sta=` (devices joined), `heap=`, and `heap_min=`.
+**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4). M5 added `n`, a new pet as at a first boot, so recipes don't depend on the saved pet, and `[state]` fields `epoch=`, `clock=rtc|millis`, `last=` (the pet's last tick), and `board=`. `regress.py` copies the NVS before its recipes and writes it back after, so the user's pet returns. M6 added `f` (power's timers in seconds) and `u` (act unplugged), and `[state]` fields `power=`, `usb=`, `usb_ma=`, and `bat_ma=`. M7 added `m` (`petTick(pet, 1)`, to hatch an egg and land on a birthday), and `[state]` fields `form=`, `sound=` (a melody playing), `bob_ms=`, and `loop_ms=`. M8 added `w` (a web Feed through the POST handler), and `[state]` fields `wifi=`, `ip=`, `sta=` (devices joined), `heap=`, and `heap_min=`. 10a added `h` (a home setup through the setup handler), `wifi=off|local|online`, and `clock=ntp`.
 
 
 ### Plan for milestones 9 and 10
