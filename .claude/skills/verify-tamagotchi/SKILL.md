@@ -20,7 +20,8 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `f` | fast power | from now, the screen dims after 3 s, turns off after 6 s, and the Stick sleeps after 10 s, and the timer wake comes after 60 s, not an hour. Lasts through deep sleep, until a reset |
 | `u` | unplugged | power acts as if on battery (`usb=0`), so the Stick deep sleeps on USB too. Lasts through deep sleep, until a reset |
 | `w` | web Feed | posts `{"action":"feed"}` to the web app's POST handler, as a phone's `POST /api/action` would, without the radio. Prints `Web: 202 feed`, and the same loop applies it |
-| `h` | home setup | posts the setup form for the home Wi-Fi `tama-test-nonexistent` (open, time zone `UTC0`, no broker) to the `POST /api/setup` handler, without the radio. Prints `Setup: saved tama-test-nonexistent, tz UTC0`. It replaces any home Wi-Fi saved before, so copy the NVS first |
+| `h` | home setup | posts the setup form for the home Wi-Fi `tama-test-nonexistent` (open, time zone `UTC0`, the made-up broker `broker.invalid` with user `stick`) to the `POST /api/setup` handler, without the radio. Prints `Setup: saved tama-test-nonexistent, tz UTC0`. It replaces any home Wi-Fi and broker saved before, so copy the NVS first |
+| `q` | MQTT Feed | hands `{"action":"feed"}` on `tama/<id>/action` to the MQTT message handler, as the broker would, without the broker. Prints `MQTT: 202 feed`, and the same loop applies it |
 
 `[state]` fields added in M5: `epoch=` is the clock's time (local time counted as Unix seconds), `clock=rtc` when that time came from the RTC and `millis` when the RTC had none, `last=` is the pet's `lastTickEpoch`, and `board=` is `M5.getBoard()` (4 is M5StickCPlus).
 
@@ -31,6 +32,8 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 `[state]` fields added in M8: `wifi=`, `ip=<192.168.4.1|none>`, `sta=` (devices joined to the Stick's Wi-Fi now), `heap=` and `heap_min=` (free heap now, and its lowest since boot). In Local, the test build's `Wi-Fi: local Tamagotchi-XXXX 192.168.4.1 pass <password>` line carries the password for `web_check.py`. `drive.py` masks it as `pass ********` everywhere it prints or logs.
 
 `[state]` fields changed in 10a: `wifi=<off|local|online>` (it was `0|1`), the mode running. `ip=` is the home Wi-Fi's address while Online is joined. `clock=` gained `ntp`, when NTP set the clock since the boot. The test build never prints the home Wi-Fi's password or the broker's password.
+
+`[state]` field added in 10b: `mqtt=<off|wait|up>`, the broker link. `off` when Online isn't joined or no broker is saved, `wait` until the next connect, `up` while connected. Neither build prints the broker's host, user, or password: the host's first label is the cluster's id.
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
 
@@ -85,7 +88,21 @@ The web app's HTTP side needs this Mac on the Stick's own network, so it has its
 ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/web_check.py --join
 ```
 
-The recipes overwrite the user's pet, so `regress.py` saves it first. Before any recipe, esptool copies the NVS partition (`0x9000`, 20 KB: the settings and the pet save) to `regress-<timestamp>-nvs.bin`. At the end it puts the brightness and volume back through Settings, then writes the NVS copy back and reads it again before any boot (`-nvs-readback.bin`). The two sha1s must match, and the log records both. The last two lines, `restore` and `restore-pet`, check that the user's settings and the same pet came back. The pet then catches up on the minutes the run took, as it would after being off. If the run dies halfway, put the pet back by hand:
+`web_check.py`'s `setup-password-not-on-serial` greps the raw serial lines, which `drive.py` keeps in memory (`RAW_LINES`) before it masks `pass <x>`, and the transcript too. Grepping only the masked transcript would miss a password the Stick printed after `pass `.
+
+The MQTT side of Online has its own script too, and a venv for its one dependency. It reads the broker host and both logins from `.claude/online.env` (git-ignored) and prints none of them. Make the venv once:
+
+```bash
+python3 -m venv .claude/mqtt-venv && .claude/mqtt-venv/bin/pip install paho-mqtt==2.2.0 pyserial==3.5
+```
+
+Without `--stick` it checks the broker from this Mac on throwaway topics, with no Stick. With `--stick` it checks the firmware on the broker, which needs the Stick Online and joined to the operator's home Wi-Fi. See [`features/mqtt.md`](features/mqtt.md).
+
+```bash
+.claude/mqtt-venv/bin/python .claude/skills/verify-tamagotchi/scripts/online_check.py [--stick]
+```
+
+The recipes overwrite the user's pet, so `regress.py` saves it first. Before any recipe, esptool copies the NVS partition (`0x9000`, 20 KB: the settings and the pet save) to `regress-<timestamp>-nvs.bin`. At the end it puts the brightness and volume back through Settings, then writes the NVS copy back and reads it again before any boot (`-nvs-readback.bin`). The two sha1s must match, and the log records both. The last two lines, `restore` and `restore-pet`, check that the user's settings and the same pet came back. The pet then catches up on the minutes the run took, as it would after being off. After that verified restore, it deletes both `.bin` files: once a home Wi-Fi or a broker is saved, they hold those passwords in plain text, and the Stick already holds the same bytes. The log keeps the sha1s. `web_check.py` and `online_check.py --stick` restore and delete the same way. If the run dies halfway, the copy stays, so put the pet back by hand:
 
 ```bash
 ~/.platformio/packages/tool-esptool/esptool --port /dev/cu.usbserial-<id> write-flash 0x9000 .claude/verify-evidence/regress-<timestamp>-nvs.bin
