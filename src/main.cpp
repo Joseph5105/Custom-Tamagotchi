@@ -189,10 +189,11 @@ void loop() {
   if (in.query) printState();
 
   // The question shows over the screen and takes every button, and the screen under it doesn't
-  // run. Once it goes, the screen draws itself again.
+  // run. The hook's n is its B, so it starts no new pet. Once it goes, the screen draws itself
+  // again. Network events (the hook's w, h and q) still arrive.
   if (asking) {
     setupPromptUpdate(in);
-    in = InputEvents{};
+    in.aClick = in.aHold = in.bPress = in.pwrClick = in.newPet = false;
   } else if (asked) {
     screen(current).enter();
   }
