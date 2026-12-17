@@ -21,7 +21,7 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 6. Dim, screen off, deep sleep, hourly care check | ✅ Done (a night's battery drain not measured yet) |
 | 7. Egg, evolution, neglect sickness, jingles | ✅ Done (sound clips not built) |
 | 8. Wi-Fi companion web app (the Stick's own network, a page at 192.168.4.1) | ✅ Done |
-| 9. Action scenes: a fish for Feed, a ball for Play, bubbles for Clean, and more ([plan](ARCHITECTURE.md#13--action-animations-milestone-9-planned)) | ⬜ Planned |
+| 9. Action scenes: a fish for Feed, a ball for Play, bubbles for Clean, and more ([plan](ARCHITECTURE.md#13--action-animations-milestone-9-planned)) | ✅ Done (the motion on the Stick not yet watched by a person) |
 | 10. Online play: the page on GitHub Pages, the Stick through a free HiveMQ broker ([plan](ARCHITECTURE.md#14--online-play-milestone-10-planned)) | ⬜ Planned |
 
 ---

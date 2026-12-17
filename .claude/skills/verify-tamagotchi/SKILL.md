@@ -22,6 +22,7 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `w` | web Feed | posts `{"action":"feed"}` to the web app's POST handler, as a phone's `POST /api/action` would, without the radio. Prints `Web: 202 feed`, and the same loop applies it |
 | `h` | home setup | posts the setup form for the home Wi-Fi `tama-test-nonexistent` (open, time zone `UTC0`, the made-up broker `broker.invalid` with user `stick`) to the `POST /api/setup` handler, without the radio. Prints `Setup: saved tama-test-nonexistent, tz UTC0`. It replaces any home Wi-Fi and broker saved before, so copy the NVS first |
 | `q` | MQTT Feed | hands `{"action":"feed"}` on `tama/<id>/action` to the MQTT message handler, as the broker would, without the broker. Prints `MQTT: 202 feed`, and the same loop applies it |
+| `s` | screenshot | prints the canvas as the last loop drew it, between `[shot begin] w=135 h=240 scene=<name\|none> t=<ms>` and `[shot end] crc=<8 hex digits>`. A scene frame's header adds `at=<ms into the scene> props=<prop>:<x>,<y>/...`. `tools/shot.py` turns it into a PNG. Use drive.py's `shot:` step |
 
 `[state]` fields added in M5: `epoch=` is the clock's time (local time counted as Unix seconds), `clock=rtc` when that time came from the RTC and `millis` when the RTC had none, `last=` is the pet's `lastTickEpoch`, and `board=` is `M5.getBoard()` (4 is M5StickCPlus).
 
@@ -33,7 +34,9 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 
 `[state]` fields changed in 10a: `wifi=<off|local|online>` (it was `0|1`), the mode running. `ip=` is the home Wi-Fi's address while Online is joined. `clock=` gained `ntp`, when NTP set the clock since the boot. The test build never prints the home Wi-Fi's password or the broker's password.
 
-`[state]` field added in 10b: `mqtt=<off|wait|up>`, the broker link. `off` when Online isn't joined or no broker is saved, `wait` until the next connect, `up` while connected. Neither build prints the broker's host, user, or password: the host's first label is the cluster's id.
+`[state]` fields added in 9a: `scene=<feed|none>` (the action scene playing, from 9b) and `fps=` (canvas pushes in the last second, about 2 on the idle pet screen, 20 or more in a scene). A scene drops short presses of A, B and PWR, so wait it out (1.5 s for Feed) before the next press. See [`features/scenes.md`](features/scenes.md).
+
+`[state]` field added in 10b: `mqtt=<off|wait|up>`, the broker link. `off` when Online isn't joined or no broker is saved, `wait` until the next connect, `up` while connected. Neither build prints the broker's host, user, or password: the host's first label is the cluster's id. Both builds print it, so it comes before the test build's `scene=` and `fps=`.
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
 
@@ -43,7 +46,7 @@ Throughout, `DRIVE` is this shell function. Define it at the start of every Bash
 DRIVE() { ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/drive.py "$@"; }
 ```
 
-Run everything from the repo root. `drive.py` finds the first `/dev/cu.usbserial-*` port, opens it, and runs steps in order: `send:<chars>`, `expect:<text>` (default timeout 3 s, `--timeout` to change), `wait:<secs>`. `--reset` restarts the Stick first and waits for `Booted: kitty!`. `--hold S` keeps it in reset for S seconds first: the CPU stops and loses `millis()`, but the RTC keeps counting, as if the Stick were off. `--log FILE` appends the transcript. Exit `0` = every expect matched, `1` = an expect timed out, `2` = no port or port busy. Quote steps that contain `?` or `[`, because zsh treats them as globs.
+Run everything from the repo root. `drive.py` finds the first `/dev/cu.usbserial-*` port, opens it, and runs steps in order: `send:<chars>`, `expect:<text>` (default timeout 3 s, `--timeout` to change), `wait:<secs>`, `shot:<path.png>` (send `s`, check the dump, save the PNG). `--reset` restarts the Stick first and waits for `Booted: kitty!`. `--hold S` keeps it in reset for S seconds first: the CPU stops and loses `millis()`, but the RTC keeps counting, as if the Stick were off. `--log FILE` appends the transcript. Exit `0` = every expect matched, `1` = an expect timed out or a shot was bad, `2` = no port or port busy. Quote steps that contain `?` or `[`, because zsh treats them as globs.
 
 ## Launch
 
@@ -53,6 +56,7 @@ Run everything from the repo root. `drive.py` finds the first `/dev/cu.usbserial
    PLATFORMIO_SETTING_ENABLE_TELEMETRY=no ~/.platformio/penv/bin/pio run -e m5stick-c-test -t upload
    ```
    Ready when the output ends with `[SUCCESS]`. Flashing resets the Stick.
+   The test build is silent. `soundVolume()` keeps the speaker at volume 0, while the Volume setting is stored, saved and reported (`[state] vol=`) as usual. Melodies still run on their own clock, so `sound=` reads 1 while one plays. To hear a jingle, flash the normal build.
 3. Wait for boot: `DRIVE --reset 'send:?' 'expect:[state] mode=pet'`.
 
 For a compile-only check without the device, use `pio run -e m5stick-c -e m5stick-c-test`. It proves the code builds and nothing more.
@@ -112,7 +116,7 @@ The recipes overwrite the user's pet, so `regress.py` saves it first. Before any
 
 - Save each run's transcript with `--log .claude/verify-evidence/<feature-id>-$(date +%Y%m%d-%H%M%S).log`. The directory is gitignored with the rest of `.claude/`. Create it if missing.
 - A proof has three parts: the input sent (`>>` lines), the firmware's response (`<<` lines such as `BtnA: hop`), and a `[state]` line read after the action. For anything saved to flash, the proof also needs a `[state]` read after `--reset`.
-- The serial transcript can't show the screen. When the change is visual (sprite, layout, colors), say so in the report and ask the user to look at the Stick. Don't report a visual change as verified from serial output.
+- The serial text can't show the screen, but a shot can. For a still frame (sprite, layout, colors), take a shot with `shot:<path.png>`, check its pixels in a recipe, and read the PNG yourself. Motion, sound, and how the panel looks to an eye still need the user to look at the Stick. Say so in the report.
 - Don't call firmware internals or add test-only shortcuts. Drive through the same button events a user would make.
 
 ## Cleanup
@@ -137,3 +141,5 @@ The recipes overwrite the user's pet, so `regress.py` saves it first. Before any
 - The test build is silent: `soundVolume()` keeps the speaker at 0, so runs make no noise. The volume setting, `[state] vol=`, and the saved NVS value still follow Settings, and `sound=` still reports a melody playing. Only the normal build beeps, at the saved volume.
 - From milestone 6 the screen dims after 30 s without a button press and goes dark after 60 s, and the first press after that only wakes it (`Power: awake`). A recipe that pauses 30 s or more between presses must expect that. On USB the Stick never deep sleeps unless the hook's `u` says so.
 - Holding PWR for about 6 s powers the Stick off. The hook only sends a click, but a human holding PWR during a run turns it off.
+- With Wi-Fi on, a shot of Settings shows the Wi-Fi password, in the PNG and in the logged dump. `drive.py` masks it in text, not in pixels. Don't keep or share such a shot.
+- A shot holds its loop while the dump prints, about 0.3 s for the pet screen and 1.3 s for Settings. Read `loop_ms=` before the shot or a second after it, not across it.

@@ -171,8 +171,9 @@ flowchart TD
 | `include/storage.h`, `src/storage.cpp` | NVS namespace `tama`: the settings keys (`bright`, `volume`, `wifimode`, and M8's `wifi`, moved on the first load), the Wi-Fi password `wifipass`, the home setup (`homessid`, `homepass`, `mqtthost`, `mqttuser`, `mqttpass`, `tz`), and the pet blob `pet`. Skips a pet write that would change nothing |
 | `include/save_format.h`, `src/save_format.cpp` | The pet blob's bytes: encode, decode, CRC-16. Plain C++ |
 | `include/calendar.h` | Calendar date ↔ Unix seconds, for the RTC and Set clock, and NTP's UTC as local time in the saved zone. Plain C++ |
-| `src/display.cpp` | The one full-screen `M5Canvas` that every screen draws into |
-| `src/input.cpp` | `readInput()`: turns M5 button state (and test-build serial chars) into one `InputEvents` per loop |
+| `include/display.h`, `src/display.cpp` | The one full-screen `M5Canvas` that every screen draws into, and `displayPush()`, which shows it. In the test build: the `s` screenshot dump, and the push times behind `fps=` |
+| `src/input.cpp` | `readInput()`: turns M5 button state (and test-build serial chars) into one `InputEvents` per loop. The test build's `s` prints a screenshot at once |
+| `tools/shot.py` | Turns the test build's screenshot dump into a PNG, with only the Python standard library. Its docstring is the dump format. `--self-test` round-trips a known image |
 | `include/pet.h`, `src/pet.cpp` | `PetState`, `petNew()`, `petTick()`, `petCatchUp()`, `petApply()`, `petNeedsCare()`, `petGrowUp()`, `petClockMoved()`: the decay rates, the growth table, neglect and sickness, the catch-up guards, the action table, and what counts as needing care. Plain C++ with no M5 include |
 | `test/test_pet/`, `test/test_save/`, `test/test_calendar/`, `test/test_idle/`, `test/test_web/` | Native unit tests for the pet model, the save blob, the calendar math, the idle rules, and the web app's rules, run on the Mac with `pio test -e native` |
 | `include/sprites.h` | The 32×40 kitten and a palette for each adult and the Elder. The 16×20 egg. The 10×10 icons, drawn ×2: the action bar, Medicine, and the poop |
@@ -811,9 +812,9 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 | **6** ✅ | Dim, screen off, deep sleep, timer wake | `power` | Device: after the idle timeouts, serial shows `sleep`, then on button A `Booted` + catch-up. Battery % measured over a night. *Built and checked with the timer wake and a reset in place of button A. Button A and the night's battery still need a person (Notes from 6)* |
 | **7** ✅ | Evolution, jingles | evolution table in `pet`, `sound`, new sprites | Native: a scripted 6-day tick sequence reaches Adult and the right form for a given mistake count. Device: the jingle plays without stalling the loop (bob stays at 500 ms). *Built and checked. The sound and the look of each form need a person (Notes from 7)* |
 | **8** ✅ | Wi-Fi companion app | `net`, `web_api`, `data/` (in the firmware, not LittleFS) | Device: `curl http://192.168.4.1/api/pet` returns the same stats as `[state]`. POST Feed changes both. Free heap stays > 60 KB with Wi-Fi on. *Built and checked. The page on a phone needs a person (Notes from 8)* |
-| **9a** | Screenshot hook. No visible change | `input`, `display`, `tools/shot.py` | Device: a shot of a new pet decodes to a PNG with the eye and background colors where they belong. Regress passes |
-| **9b** | Scene engine and the Feed scene | new `anim`, `pet_screen`, `sprites.h`, `test/test_anim/` | Native: the fish reaches the mouth at 550 ms. Device: shots during Feed match `sceneAt()`, and `fps` ≥ 20 |
-| **9c** | The other scenes | `anim` rows, `sprites.h` | Native: each scene's key moment. Device: two matched shots per scene. The operator watches every scene |
+| **9a** ✅ | Screenshot hook. No visible change | `input`, `display`, `tools/shot.py` | Device: a shot of a new pet decodes to a PNG with the eye and background colors where they belong. Regress passes |
+| **9b** ✅ | Scene engine and the Feed scene | new `anim`, `pet_screen`, `sprites.h`, `test/test_anim/` | Native: the fish reaches the mouth at 550 ms. Device: shots during Feed match `sceneAt()`, and `fps` ≥ 20 |
+| **9c** ✅ | The other scenes | `anim` rows, `sprites.h` | Native: each scene's key moment. Device: two matched shots per scene. The operator watches every scene. *Built and checked from screenshots. Watching the motion and hearing the jingles need a person (Notes from 9c)* |
 | **10a** | Wi-Fi Off / Local / Online, home Wi-Fi setup, NTP | `settings`, `net`, `web_api`, `storage`, `clock`, `data/` | Device: Online gives `ip=<home address>` and `clock=ntp` within 2 s of the Mac's clock. `heap_min` > 60 KB |
 | **10b** | MQTT link: state, actions, online, the hourly check-in | `net`, `main`, `web_api` | Device: a broker client reads the stats in `[state]`, and its Feed plays on the Stick, across a sleep too. `heap_min` > 60 KB, a check-in ≤ 8 s |
 | **10c** | The page on GitHub Pages | `data/app.js`, `web/`, `.github/workflows/pages.yml` | Live: from the Pages URL in a browser, Feed reaches the Stick in ≤ 3 s while it is awake, and the page shows "last seen" while it sleeps |
@@ -931,7 +932,7 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 - Test hook: `w` posts `{"action":"feed"}` through the POST handler, without the radio. `[state]` gained `wifi=`, `ip=`, `sta=`, `heap=`, and `heap_min=`. New recipes: `wifi-toggle`, `wifi-sleep`, and `web-action`. The HTTP side has its own script, `web_check.py`, since it needs the Mac on the Stick's network.
 - Needs a person: the page on a phone (its layout, stats that match the Stick, the buttons), the Settings rows with Wi-Fi on, and whether the pet screen should show that Wi-Fi is on.
 
-**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4). M5 added `n`, a new pet as at a first boot, so recipes don't depend on the saved pet, and `[state]` fields `epoch=`, `clock=rtc|millis`, `last=` (the pet's last tick), and `board=`. `regress.py` copies the NVS before its recipes and writes it back after, so the user's pet returns. M6 added `f` (power's timers in seconds) and `u` (act unplugged), and `[state]` fields `power=`, `usb=`, `usb_ma=`, and `bat_ma=`. M7 added `m` (`petTick(pet, 1)`, to hatch an egg and land on a birthday), and `[state]` fields `form=`, `sound=` (a melody playing), `bob_ms=`, and `loop_ms=`. M8 added `w` (a web Feed through the POST handler), and `[state]` fields `wifi=`, `ip=`, `sta=` (devices joined), `heap=`, and `heap_min=`. 10a added `h` (a home setup through the setup handler), `wifi=off|local|online`, and `clock=ntp`.
+**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4). M5 added `n`, a new pet as at a first boot, so recipes don't depend on the saved pet, and `[state]` fields `epoch=`, `clock=rtc|millis`, `last=` (the pet's last tick), and `board=`. `regress.py` copies the NVS before its recipes and writes it back after, so the user's pet returns. M6 added `f` (power's timers in seconds) and `u` (act unplugged), and `[state]` fields `power=`, `usb=`, `usb_ma=`, and `bat_ma=`. M7 added `m` (`petTick(pet, 1)`, to hatch an egg and land on a birthday), and `[state]` fields `form=`, `sound=` (a melody playing), `bob_ms=`, and `loop_ms=`. M8 added `w` (a web Feed through the POST handler), and `[state]` fields `wifi=`, `ip=`, `sta=` (devices joined), `heap=`, and `heap_min=`. 9a added `s` (a screenshot, which `tools/shot.py` turns into a PNG), and `[state]` fields `scene=` and `fps=` (canvas pushes in the last second). 10a added `h` (a home setup through the setup handler), `wifi=off|local|online`, and `clock=ntp`.
 
 
 ### Plan for milestones 9 and 10
@@ -955,35 +956,72 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 #### 9a. Screenshot hook (no visible change)
 
-- [ ] Depends on: M8.
-- [ ] Edits: `src/input.cpp`, `src/display.cpp` (dump the canvas), `src/main.cpp` (`scene=` and `fps=` in `[state]`), new `tools/shot.py`, the `verify-tamagotchi` skill.
-- [ ] Builds: the `s` hook and `tools/shot.py`, which turns a dump into a PNG. Test build only.
-- [ ] You see: no change on the Stick.
-- [ ] Unit: `tools/shot.py --self-test` round-trips a known image through the encoder and decoder.
-- [ ] Live: on a fresh `nmmmmm` pet, `s` gives a 135×240 PNG. The pixel at each eye's center has palette color 7, and the background has `BG`. All 23 regress recipes pass.
-- [ ] Perf: a shot takes under 3 s over serial. `loop_ms` stays under 60 outside the shot. The normal build's size doesn't change.
+- [x] Depends on: M8.
+- [x] Edits: `src/input.cpp`, `src/display.cpp` (dump the canvas), `src/main.cpp` (`scene=` and `fps=` in `[state]`), new `tools/shot.py`, the `verify-tamagotchi` skill.
+- [x] Builds: the `s` hook and `tools/shot.py`, which turns a dump into a PNG. Test build only.
+- [x] You see: no change on the Stick.
+- [x] Unit: `tools/shot.py --self-test` round-trips a known image through the encoder and decoder.
+- [x] Live: on a fresh `nmmmmm` pet, `s` gives a 135×240 PNG. The pixel at each eye's center has palette color 7, and the background has `BG`. All 23 regress recipes pass.
+- [x] Perf: a shot takes under 3 s over serial. `loop_ms` stays under 60 outside the shot. The normal build's size doesn't change.
+
+**Notes from 9a.**
+
+- The dump. A run is 3 bytes: its length minus 1, then its RGB565 color, high byte first. 3 bytes are 4 base64 characters, so each line of 30 runs (120 characters) decodes on its own. The CRC is the ROM's `esp_rom_crc32_le()`, the same CRC-32 as zlib's, over the canvas bytes as stored, which are big-endian RGB565. The docstring of `tools/shot.py` is the format. drive.py's new `shot:<path.png>` step sends `s`, checks the dump, and saves the PNG.
+- Where the code differs from the plan. `src/input.cpp` prints the shot itself, right after `[hook] s`. It sets no `InputEvents` field for `main`, because a new field would grow the struct in the normal build too. The three screens now push through `displayPush()`, which the test build times for `fps=` and for the shot's `t=`. `t=` is the `millis()` of the frame's push, not a time into a scene, so 9b subtracts the scene's start. The two new `[state]` fields sit inside `#ifdef TAMA_TEST_HOOK`, since the normal build compiles `printState()` even though it never prints.
+- The normal build is the same size. `pio run -e m5stick-c` at dd60178 and at this branch both report flash 1,221,747 B and RAM 56,788 B. `xtensa-esp32-elf-nm -S` lists every symbol at the same size. The two `firmware.bin` files differ only in the ELF's SHA-256 inside the app descriptor and in the image's checksum and hash at the end. At first GCC outlined `displayPush()` and the build shrank 44 B, so the normal build's `displayPush()` is `[[gnu::always_inline]]`. `tools/check-firmware.sh m5stick-c` finds no `[hook]` string. The test build is 1,222,639 B of flash and 57,044 B of RAM.
+- Unit. `python3 tools/shot.py --self-test` passes. Its known image has single-pixel runs, a black and white checkerboard, a run of exactly 256 pixels, and one of 257. It decodes the dump raw, inside drive.py's log prefixes, and between noise lines. A flipped color bit fails on the CRC, a missing line on the pixel count, and a stray line on base64. It reads its own PNG back with zlib. `pio test -e native` passes 82 of 82.
+- Live. `regress.py --only shot-pet` (`regress-20261216-222205.log`) passed. The fresh Baby's shot took 0.31 s from `s` to `[shot end]`, 27 lines. The kitten's box is 64 x 80 at (35, 116), and both eye centers read `0x1882`. The PNG shows the orange Baby on the night-blue background, checked by eye.
+- Perf. The shot's own loop took 260 ms, the `loop_ms=` of the `[state]` read right after it. One second later `loop_ms=34`, and the idle pet screen shows `fps=2`. A shot's time follows its size, at about 11.5 KB a second over serial. The operator's Teen on the pet screen, with five need cues and four poops, took 0.68 s (62 lines). Settings, mostly text, took 1.33 s (123 lines). Both are in `shot-heavy-20261216-222302.log`.
+- That Settings shot showed the Wi-Fi password in its pixels, and drive.py masks the password only in text. The PNG and its dump lines were deleted, and the verify skill now warns about it.
+- Regress. All 24 lines pass at 9202fac (`regress-20261216-225651.log`): the 22 recipes with the new `shot-pet`, then `restore` and `restore-pet`, which reads "the user's pet, 13 min older". In that run `shot-pet` took 0.30 s, with `loop_ms` 34 before the shot, 260 across it, and 34 a second after. An earlier run at the same commit was stopped by hand during the power recipes. Its NVS copy was written back with esptool (hash verified) before the run above started.
+- NVS. The run's start copy has sha1 `d07722f9adce14f7a79ec0e2a83b4ce1d59f829a`. The partition read back after the run has sha1 `15cda3cc67270c76eec0481749458fc0340010f4`. They differ because `restore-pet` boots the Stick after the write-back, and that boot saves the pet caught up 13 minutes. NVS writes the new entry to a fresh slot, so 5,916 bytes differ from offset 0x2000 on. `restore-pet` checks the content: the settings are equal, the stage is the same, and the last tick moved exactly 60 s for each minute lived.
 
 #### 9b. Scene engine and the Feed scene
 
-- [ ] Depends on: 9a.
-- [ ] Edits: new `include/anim.h` and `src/anim.cpp`, `src/screens/pet_screen.cpp`, `include/sprites.h` (the fish, the bones, the heart, `PROP_PALETTE`, and the face overrides), `src/main.cpp` (hold web actions during a scene), new `test/test_anim/`, `platformio.ini` (native filter), a new recipe `scene-feed`.
-- [ ] Builds: `sceneAt()` and the Feed scene. The other actions keep today's hop.
-- [ ] You see: Feed drops a fish that the kitten eats, as in the storyboard.
-- [ ] Unit: the fish is at the mouth anchor at 550 ms. The scene ends at 1500 ms, and `sceneAt()` holds the last pose after it. Fall makes the fish move further in each step. The fish fits on screen for every form's anchors. A scene never shows more than 4 props.
-- [ ] Live: `w` gives `Action: Feed` and `[state] scene=feed`. Shots at about 300 ms and 900 ms show the fish's blue within 4 px of where `sceneAt()` puts it for that time. After 1.6 s, `scene=none` and the bob is back. A second `w` during the scene waits and plays when the first scene ends. Regress passes.
-- [ ] Perf: baseline first, `fps` on the idle pet screen at M8 (about 2). During the scene, `fps` is at least 20 and `loop_ms` at most 60. Flash grows less than 15 KB.
+- [x] Depends on: 9a.
+- [x] Edits: new `include/anim.h` and `src/anim.cpp`, `src/screens/pet_screen.cpp`, `include/sprites.h` (the fish, the bones, the heart, `PROP_PALETTE`, and the face overrides), `src/main.cpp` (hold web actions during a scene), new `test/test_anim/`, `platformio.ini` (native filter), a new recipe `scene-feed`.
+- [x] Builds: `sceneAt()` and the Feed scene. The other actions keep today's hop.
+- [x] You see: Feed drops a fish that the kitten eats, as in the storyboard.
+- [x] Unit: the fish is at the mouth anchor at 550 ms. The scene ends at 1500 ms, and `sceneAt()` holds the last pose after it. Fall makes the fish move further in each step. The fish fits on screen for every form's anchors. A scene never shows more than 4 props.
+- [x] Live: `w` gives `Action: Feed` and `[state] scene=feed`. Shots at about 300 ms and 900 ms show the fish's blue within 4 px of where `sceneAt()` puts it for that time. After 1.6 s, `scene=none` and the bob is back. A second `w` during the scene waits and plays when the first scene ends. Regress passes.
+- [x] Perf: baseline first, `fps` on the idle pet screen at M8 (about 2). During the scene, `fps` is at least 20 and `loop_ms` at most 60. Flash grows less than 15 KB.
 - [ ] Review: the operator watches Feed on the Stick for each kitten size (Baby, Child, Teen).
+
+**Notes from 9b.**
+
+- The shape. `include/anim.h` and `src/anim.cpp` are plain C++, in the native build. A scene is a table of tracks (a prop, an anchor, a time span, and keys) and beats (a face and a lift). `actionScene()` reads a table of `const Scene*` in Action order, with `nullptr` for the actions that still hop, so 9c adds rows. `sceneAt()` is pure: a track shows while `fromMs <= t < toMs`, each key's ease shapes the segment that arrives at it, the latest beat gives the face and `dy`, and from `t = ms` on it holds the pose at `ms - 1`. A `static_assert` over the table checks that no scene shows more than 4 props at any ms.
+- Where the code differs from the plan. The enums hold only what Feed uses (props Fish, FishBitten, Bones, Heart; faces Normal, MouthOpen, Happy; anchors Mouth, Head, Floor), and `Beat` has no `dx` or `dim`. 9c adds each with the scene that needs it. Happy is two arcs, because the storyboard's flat line is the blink, which is § 13's Shut face. The fish starts on screen, not above it, so its box is on screen whenever it shows: it falls 106 px, from y=10 for a Teen and y=50 for a Baby. `SCREEN_W` and `PET_BOTTOM` moved to `anim.h`, so `kittenAnchors()` and `pet_screen` share one layout.
+- Feed, 1500 ms. The fish falls into the open mouth by 550 ms (Fall), the bitten fish sits at the corner of the mouth from 650 to 999 ms while the kitten chews, the bones drop beside its feet from 1050 ms, and from 1100 ms it hops 12 px with happy eyes and a heart rising (Settle). The props are 13x7 or smaller, drawn x3 from one `PROP_PALETTE`. The fish's blue, `0x447B`, is in no other palette, so a shot can find it. Faces are lists of pixels drawn over the sprite, and a scene has no blink.
+- One scene at a time. A scene plays only on the pet screen. While it plays the screen redraws every loop, the bob and the blink wait, short presses of A, B and PWR are dropped (their `[hook]` echo still prints), and `main` leaves web actions in the queue. Hold A opens Settings and ends the scene. At the end the bob's clock restarts, so `bob_ms` doesn't count the pause.
+- Test hook. `[state]` reads `scene=feed` while a scene plays. A shot of a scene frame adds `at=<ms into the scene> props=<prop>:<x>,<y>/...` to its header, recorded when the frame was drawn, so a check compares the pixels with `sceneAt()` without a copy of it in Python. `tools/shot.py` reads both fields.
+- Unit. `pio test -e native` passes 87 of 87 (5 new in `test_anim`): the fish is at each form's mouth at 550 ms, Feed is 1500 ms and holds its last pose up to `UINT32_MAX`, each of five equal steps of the fall is longer than the last, every prop's box stays on screen at every ms for every form, and no scene shows more than 4 props. Six planted bugs each failed their own test.
+- Live. `regress.py` at 2ae83e4 passes all 25 lines (`regress-20261217-001545.log`), with the new `scene-feed`. In it, `w` printed `Action: Feed` and `scene=feed`. The shots 348 and 876 ms in show the fish's and the bitten fish's blue centered exactly where `props=` put them (0 px off). 1.6 s after `w`, `scene=none` and `bob_ms=505`. A second `w` 0.3 s into a scene played 1.50 s after the first. `act()`, `save-triggers` and `web-action` now wait out the scene before the next press. A shot lands 70 to 100 ms after its aim, so the recipe aims the second at 820 ms, inside the bitten fish's 650 to 999.
+- Perf. Idle `fps=2`, as in 9a. During the scene `fps=38` and `loop_ms` 34 and 50. The normal build grew 1,828 B of flash (1,221,747 to 1,223,575 B) and 8 B of RAM (56,788 to 56,796 B). The test build is 1,224,783 B and 57,204 B. `tools/check-firmware.sh m5stick-c` finds no `[hook]` string.
+- Frames for the review, from the Stick: a Baby 348 and 876 ms in, a Child 640 ms in and a Teen 614 ms in (`scene-feed-*-20261217-0016*.png`, local). They match the storyboard. Motion, the fall's feel, and the Eat jingle with the scene need the operator's eye.
+- NVS. The run's start copy has sha1 `a9382f21bb2130446916e473f6702d75caeea7ab`, and the partition read back after it `5e5ea78ad33ab3d28f695e078e26fbdc404dbd09`. They differ for the reason in 9a's notes: `restore-pet` boots after the write-back, and that boot saves the pet caught up 14 minutes. `restore-pet` checked the content.
 
 #### 9c. The other scenes
 
-- [ ] Depends on: 9b.
-- [ ] Edits: `src/anim.cpp` (the `SCENES` rows), `include/sprites.h` (the props), `test/test_anim/`, recipes `scene-play`, `scene-clean`, `scene-sleep`, `scene-medicine`, and `scene-refused`.
-- [ ] Builds: the Snack, Play, Clean, Sleep, Wake, Medicine, and Refused scenes from the § 13 table.
-- [ ] You see: every action plays its scene.
-- [ ] Unit: one test per scene for the moment the storyboard promises. The ball is above the head anchor at 600 ms, the sponge crosses the kitten by 1000 ms, and Sleep's `dim` reaches 3 by 900 ms.
-- [ ] Live: a recipe per scene drives the action and takes two shots, each matched with `sceneAt()`. The Refused recipe feeds a sleeping pet. Regress passes.
-- [ ] Perf: at least 20 `fps` in every scene. Flash grows less than 25 KB over 9b.
+- [x] Depends on: 9b.
+- [x] Edits: `src/anim.cpp` (the `SCENES` rows), `include/sprites.h` (the props), `test/test_anim/`, recipes `scene-play`, `scene-clean`, `scene-sleep`, `scene-medicine`, and `scene-refused`.
+- [x] Builds: the Snack, Play, Clean, Sleep, Wake, Medicine, and Refused scenes from the § 13 table.
+- [x] You see: every action plays its scene.
+- [x] Unit: one test per scene for the moment the storyboard promises. The ball is above the head anchor at 600 ms, the sponge crosses the kitten by 1000 ms, and Sleep's `dim` reaches 3 by 900 ms.
+- [x] Live: a recipe per scene drives the action and takes two shots, each matched with `sceneAt()`. The Refused recipe feeds a sleeping pet. Regress passes.
+- [x] Perf: at least 20 `fps` in every scene. Flash grows less than 25 KB over 9b.
 - [ ] Review: the operator watches every scene on the Stick and hears each jingle with it.
+
+**Notes from 9c.**
+
+- The rows. Snack, Play, Clean, Sleep, Wake, Medicine and Refused join Feed in `src/anim.cpp`, with 11 new props in `include/sprites.h` (cookie, ball, sparkle, bubble, sponge, moon, Zz, sun, pill, plus, cross), each 13x7 or smaller, odd-sized, from the one `PROP_PALETTE`. Each scene's key prop has a color no other sprite uses, centered on its sprite, so a shot finds it.
+- Where the code differs from the plan. The enums gained what the scenes use: `Anchor::Screen` (the moon and the sun), faces `Sour` and `Shut`, `Beat::dx` and `Beat::dim`, and props `Zz` and `Plus`, which § 13's list lacked. Shut lists no pixels: `pet_screen` draws it as the blink's closed eyes. `dim` defaults to `DIM_REST`, the pet's own light, so only Sleep and Wake step the background (`BG_DIM`, four steps from `BG` to `BG_ASLEEP`), and a sleeping pet that refuses stays dark. With every action a scene, `actionScene()` returns a reference and the actions no longer hop (A's short press still does). Refused is `REFUSED`, outside the Action table. An Egg only buzzes, since its sprite has no head to shake. Clean's poops vanish at once, because the stats change first and the scene can't know how many there were. Snack has no recipe: only the page's POST sends it, and the hook's `w` sends Feed.
+- From the 9b review. Feed's bones landed over the first poops (y 209). `PROP_FLOOR` (202, the bar's top) in `anim.h` now bounds every prop, a `static_assert` in `pet_screen` ties it to the bar and the poop row, and `test_anim` checks every prop box for every scene and form. The bones now land at y 197, and Play's ball starts higher. A web action that starts a scene while the bar is shown leaves the bar up, and nothing overlaps it. The shown bar covers the poop row, as before 9c.
+- The web queue. It holds 4 and drains one a scene. The page taps at most about every 0.4 s, so a fast user meets 503 (`busy`). `scene-queue` sent `w` every 0.4 s: `202 202 202 202 202 202 503 503 202 503 503 503`, the first 503 at tap 7. The page shows "The Stick said 503". Any finite queue fills at that rate while a scene lasts over 0.4 s, so the limit is documented in `scenes.md`, not fixed.
+- The test build is silent. `soundVolume()` keeps the speaker at 0 under `TAMA_TEST_HOOK`. The setting is stored and reported as before, and `soundPlaying()` follows the melody's own clock, so `sound=1->0` still showed in `evolve` and `web-action`.
+- Unit. `pio test -e native` passes 96 of 96 (14 in `test_anim`, 9 new): each scene's length and held last pose, the cookie and the pill at the mouth at 400 ms, the ball above the head anchor at 600 ms with the kitten jumped, the sponge across the kitten and still by 1000 ms with eyes shut, Sleep's dim stepping 0 to 3 by 900 ms and ending Shut, Wake's 3 to 0 with a squash before the spring, Refused's cross and four turns of the head, and only Sleep and Wake dimming. Nine planted bugs each failed a test.
+- Live. `regress.py` at 83d1dd4 passes all 31 lines (`regress-20261217-020546.log`), with the new `scene-play`, `scene-clean`, `scene-sleep`, `scene-medicine`, `scene-refused` and `scene-queue`. Every shot's key color was centered within 1.5 px of `props=` (the moon's crescent is 1.5 px off its sprite's middle, the rest 0). Sleep's and Wake's four shots read dim 1, 3, 2, 0 at their times. The caught ball sat at y 94, above the Baby's head at 116.
+- Perf. Every scene drew 38 or 39 `fps` with `loop_ms` 34 or 35 (Refused measured across three queued, 1.3 s in). The normal build grew 1,824 B of flash (1,223,575 to 1,225,399 B) and 0 B of RAM (56,796 B). The test build is 1,226,731 B and 57,204 B.
+- NVS. The run's start copy has sha1 `4da52c65be13c1f5180039d47c715259a25c91ad`. `restore-pet` checked the content: the user's pet, 16 min older.
 
 #### 10a. Wi-Fi modes, home Wi-Fi setup, and the clock
 
@@ -1087,16 +1125,16 @@ flowchart TD
     ROOT --> DATA["📁 data/ ✅<br/>the web page, built into firmware.bin"]
     ROOT --> DOC["📄 ARCHITECTURE.md · README.md"]
     SRC --> ANIM["anim.cpp (M9)<br/>scenes, sceneAt()"]
-    ROOT --> TOOLS["📁 tools/<br/>shot.py (M9)"]
+    ROOT --> TOOLS["📁 tools/ ✅<br/>shot.py · check-firmware.sh"]
     ROOT --> WEB["📁 web/<br/>mqtt.min.js (M10, Pages only)"]
     ROOT --> GHA["📁 .github/workflows/<br/>pages.yml (M10)"]
 
     classDef done fill:#166534,stroke:#4ade80,color:#fff
     classDef cfg fill:#1e3a8a,stroke:#60a5fa,color:#fff
     classDef future fill:#6b21a8,stroke:#c084fc,color:#fff
-    class MAIN,INP,SET,PETD,SAVE,PWRC,SND,SCR,TEST,PETC,DATA done
+    class MAIN,INP,SET,PETD,SAVE,PWRC,SND,SCR,TEST,PETC,DATA,TOOLS done
     class INI,ROOT,SRC,INC,DOC cfg
-    class ANIM,TOOLS,WEB,GHA future
+    class ANIM,WEB,GHA future
 ```
 
 ✅ = exists today. Purple = planned in milestones 9 and 10.
