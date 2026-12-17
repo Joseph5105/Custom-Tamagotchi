@@ -26,6 +26,7 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 11. Security hardening: a patched MQTT library, setup confirmed on the Stick, WPA3, broker rules ([plan](ARCHITECTURE.md#15--security-hardening-milestone-11-planned)) | ⬜ Planned |
 | 12. Updates over the internet: signed firmware from GitHub Pages, Install from the page, automatic rollback ([plan](ARCHITECTURE.md#16--updates-over-the-internet-milestone-12-planned)) | ⬜ Planned |
 | 13. Voice messages: record on the page, the cat says it on the Stick ([plan](ARCHITECTURE.md#17--voice-messages-milestone-13-planned)) | ⬜ Planned |
+| 14. Ready to give: quiet hours, setup with only her Wi-Fi, New egg, her own login, a dress rehearsal ([plan](ARCHITECTURE.md#18--ready-to-give-milestone-14-planned)) | ⬜ Planned |
 
 ---
 

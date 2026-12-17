@@ -8,7 +8,7 @@
 This document has three parts:
 
 - **Part A: How it works today.** The toolchain, the hardware, and the code as of milestone 8.
-- **Part B: Proposed design.** The structure and decisions that carry the project through milestones 3–13. Milestones 11 (security hardening), 12 (updates over the internet), and 13 (voice messages) are planned, not built.
+- **Part B: Proposed design.** The structure and decisions that carry the project through milestones 3–13. Milestones 11 (security hardening), 12 (updates over the internet), 13 (voice messages), and 14 (ready to give) are planned, not built.
 - **Part C: Milestone plan.** What each milestone builds, in which module, and how to prove it works.
 
 **Color key used in every diagram**
@@ -291,7 +291,7 @@ Since M8 the Stick uses the `min_spiffs.csv` table that ships with the ESP32 Ard
 
 ---
 
-# Part B: Proposed Design (milestones 3–13)
+# Part B: Proposed Design (milestones 3–14)
 
 ## 6. 🎯 Goals and Constraints
 
@@ -783,7 +783,7 @@ In 10a, Online joins and sets the clock, with no broker yet. A join that fails w
 
 **The page has one UI and two transports.** `data/app.js` checks where it was loaded from. From `192.168.4.1` it uses HTTP, as today. From GitHub Pages it loads `mqtt.min.js` and talks to the broker. The firmware never holds `mqtt.min.js`, only the few lines that choose the transport. As built, `location.hostname === "192.168.4.1"` picks HTTP, and any other host picks MQTT. Both share `show()` and the buttons, and each returns its own `act(key)`. The MQTT side keeps what it knows in one `link` object (the phase, the online flag, the last state's `at`, and the last action's note), and the status line is drawn from it once a second: "Online. Updated 2 min ago." or "Offline, last seen 23 min ago." The state's age is the phone's local clock minus `at`, since the Stick counts local time as Unix seconds, so it assumes the phone is in the Stick's time zone. After a tap, on either transport, the buttons stay off until the next state has arrived and 1.5 s, the longest scene, have passed, or 4 s if no state comes. So taps can't fill the Stick's queue of 4 faster than its scenes drain it. `web/mqtt.min.js` is MQTT.js 5.18.0 from npm (`dist/mqtt.min.js`, MIT), and the workflow checks its sha256, `f5a911dd…72a71b`, before it publishes.
 
-**Measured before the plan.** A throwaway build linked `WiFiClientSecure`, `PubSubClient` 2.8, station Wi-Fi, and `configTzTime()` into the M8 firmware. Flash grew 129,864 B (1,221,747 to 1,351,611 B, 62.1 % to 68.7 % of the app slot), and static RAM grew 868 B. Still unmeasured: the heap that a live TLS connection takes, which needs a real network (§ 18).
+**Measured before the plan.** A throwaway build linked `WiFiClientSecure`, `PubSubClient` 2.8, station Wi-Fi, and `configTzTime()` into the M8 firmware. Flash grew 129,864 B (1,221,747 to 1,351,611 B, 62.1 % to 68.7 % of the app slot), and static RAM grew 868 B. Still unmeasured: the heap that a live TLS connection takes, which needs a real network (§ 19).
 
 ## 15. 🛡️ Security Hardening (milestone 11, planned)
 
@@ -808,6 +808,7 @@ Milestone 11 fixes what the security scan of `main` (d4c15ba, 2026-12-17) found.
 |---|---|---|---|
 | `stick` | `tama/+/state`, `tama/+/online` | `tama/+/action`, `tama/+/voice` (M13) | Deny |
 | `phone` | `tama/+/action`, `tama/+/voice` (M13) | `tama/+/state`, `tama/+/online` | Deny |
+| `her` (M14) | Same as `phone` | Same as `phone` | Deny |
 
 **The setup confirmation.** A POST that parses returns `202 {"ok":true,"confirm":"on the Stick"}` and opens a prompt on the Stick for 60 s, over whatever screen is up. A saves, B or the timeout throws it away. Only one setup can wait at a time: a second POST while one waits gets `409`. The page says "Press A on the Stick to save". The parsed setup waits in RAM only and is cleared after either answer.
 
@@ -884,10 +885,12 @@ Milestone 13 lets you record a short message on the page, or pick an audio file,
 
 **How it travels.** Over MQTT, because the page already talks to the Stick that way, and the broker holds messages for a sleeping Stick.
 - Topic `tama/<id>/voice`, QoS 1, not retained. Each message is an 8-byte header (`id` u32, `index` u16, `count` u16) plus up to 1,024 B of samples, so a 10 s clip is 79 messages.
-- The Stick writes each one at `index * 1024` and keeps a bitmap. When every chunk is in and the CRC matches, it writes the header, and the pet shows a 📩 above its head.
+- The Stick writes each one at `index * 1024` and keeps a bitmap. When every chunk is in and the CRC matches, it writes the header, and the pet shows a 📩 above its head. A short chime plays, except in quiet hours (§ 18).
 - `PubSubClient`'s buffer grows from 512 B to 1,100 B (the vendored copy from 11a).
 - A check-in stays awake while chunks arrive, up to 20 s instead of 7.
 - A Stick on its own network (Local) doesn't take clips in M13.
+
+**Who sends.** Either page login, `phone` or `her` (M14), can send a clip, so messages go both ways. The Stick keeps the newest one.
 
 **Playing it.** A new action, **Listen**, appears on the bar while a clip is waiting. It plays a Talk scene: the mouth opens with the clip's loudness, and a speech bubble shows. `M5.Speaker.playRaw()` plays the clip at the user's volume. The page also has "Play on the Stick now" (`{"cmd":"say"}`). A clip stays until a new one replaces it, so it can be heard again.
 
@@ -895,7 +898,39 @@ Milestone 13 lets you record a short message on the page, or pick an audio file,
 
 **Space and cost.** About 6 KB of firmware (a guess), 600 B more heap for the bigger buffer, and 80 KB of the partition. A clip is about 82 KB of broker traffic, which barely touches EMQX's free tier.
 
-## 18. ⚠️ Open Risks and Questions
+## 18. 🎁 Ready to Give (milestone 14, planned)
+
+The Stick is going to someone far away. After that, nobody can plug it into this Mac. Everything it ever needs has to arrive over the internet (M12), its owner has to be able to set it up on her own Wi-Fi in a couple of minutes, and it must never wake her at night. Milestone 14 covers the rest of what that takes. Voice messages (M13) are the one feature added for her.
+
+**Two people, one pet.** The gift's owner plays with the Stick in her home and her time zone. The giver looks after the pet and sends voice messages from the Pages URL in his. Each has their own broker login, and both see the same pet.
+
+| Who | Where | Broker login | What they do |
+|---|---|---|---|
+| The owner | Her home Wi-Fi, her time zone | `her` (new) | Plays on the Stick and on the page, listens to messages, can send her own |
+| The giver | Anywhere | `phone` | Cares for the pet from the page and sends voice messages |
+| The Stick | Her home Wi-Fi | `stick` | As in M10 |
+
+**What changes, and why.**
+
+| # | Change | Why it matters for the gift |
+|---|---|---|
+| 1 | **Quiet hours.** Settings gains `Quiet 22–8` (off, or start and end hours in her local time; 22 to 8 by default). During quiet hours nothing plays by itself: no care beep at the hourly wake, no jingles on hatching or growing, no chime when a message arrives. A sound she asks for still plays (a button press, Listen) | The hourly care check would otherwise beep at 3 am her time |
+| 2 | **`at` in UTC.** The state's `at` becomes Unix seconds in UTC, and the state adds `tz` (her POSIX zone). The page works out "last seen" in UTC and shows her local time beside it: "Last seen 5 min ago (11:42 pm her time)" | Today `at` is her local clock, and the page assumes the viewer shares her time zone (§ 14, Notes from 10c). Across time zones, "last seen" would be off by hours |
+| 3 | **Setup with only her Wi-Fi.** On the Stick's own page, the broker fields become "Keep the saved broker (recommended)" and stay empty. Empty broker fields keep what the Stick already has. Her time zone comes from her phone, as it does today | The giver sets up the broker before wrapping it. She types only her Wi-Fi name and password, then presses A on the Stick (11b) |
+| 4 | **New egg.** Settings gains `New egg`, held for 3 s, which starts a new pet: stage Egg, a new hatch. It keeps the settings, the Wi-Fi, and the broker | She unwraps an egg that hatches for her, not the test pet |
+| 5 | **Her own login.** The giver adds the user `her` in the EMQX console, with the same rules as `phone` (§ 15). The page already takes any login and finds the Stick by itself | Either login can be changed without touching the other, and nobody has to share a password |
+| 6 | **A first-run card on her page.** The first time a login connects, the page shows three lines: what the buttons do, that messages show a 📩, and that it checks in hourly on battery | She has no README |
+
+**The handoff, in order (the giver's checklist, kept in `README.md`).**
+1. Flash the last release over USB. It is the last USB flash, so the version on the Stick must already have M12.
+2. On the Stick's own page, set up the broker with the `stick` login and any Wi-Fi. Then in Settings, set Quiet hours, then New egg.
+3. Charge it to 100 %.
+4. In the EMQX console, add the user `her` and the rules for it. Send her the Pages link and her login.
+5. When she has it: she holds the side button to turn it on, sets Net to Local, joins `Tamagotchi-XXXX` with the password on the Settings screen, types her Wi-Fi on `http://192.168.4.1`, presses A, and sets Net to Online.
+
+**Not in M14.** Love notes, "thinking of you" taps, a countdown to the next visit, special days, and doodles. Each of them can come later as an update over the internet, since M12 makes that possible.
+
+## 19. ⚠️ Open Risks and Questions
 
 | # | Risk / question | How to settle it |
 |---|---|---|
@@ -912,6 +947,8 @@ Milestone 13 lets you record a short message on the page, or pick an audio file,
 | 11 | Does the heap hold an HTTPS download while the rest of the firmware runs? | 12b measures `heap_min` with MQTT dropped first. If it's tight, the download happens right after a reboot, before the pet's screens start |
 | 12 | Does the ESP32's access point run WPA2/WPA3 transition mode with the operator's phone? | 11c tries it. If a phone fails, WPA2 with PMF capable stays |
 | 13 | Who keeps the signing key? Losing it means no more OTA until a USB flash brings a new public key. Leaking it means anyone can sign an update | The operator makes it once (`openssl ecparam -genkey -name prime256v1`), puts it in the repo secret, and keeps an offline copy |
+| 14 | Does her Wi-Fi let the Stick join? A captive portal (a sign-in page) or WPA2-Enterprise (a user name and password, common in dorms and offices) won't work, because the Stick only does WPA2/WPA3 with a password | Ask her what her Wi-Fi uses before the handoff. The fallback is a phone hotspot, or a cheap travel router |
+| 15 | How long does a charge last with hourly check-ins? | 14c records a night on battery. If it's short, the check-in goes to every 2 h |
 
 ---
 
@@ -943,6 +980,9 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 | **13a** | Spike: can the buzzer speak? | throwaway build only | The operator listens to two speech clips on the Stick and picks: the buzzer, the SPK2 Hat, or the "cat voice" |
 | **13b** | The clip's trip and its storage | `net`, new `voice`, `web_api` | Native: chunk reassembly in any order, duplicates, a missing chunk, a bad CRC. Device: a 10 s clip sent by `voice_check.py` while the Stick sleeps arrives at the next check-in, survives a reset, and a clip cut off halfway never shows as complete |
 | **13c** | Record on the page, the Talk scene | `data/app.js`, `anim`, `pet_screen`, `sound` | Live: recording on the Pages URL plays on the Stick. Device: the mouth follows the loudness in matched shots. The operator listens |
+| **14a** | Quiet hours and `at` in UTC | `settings`, `screens/settings_screen`, `main`, `sound`, `web_api`, `data/app.js` | Native: `quietNow()` across midnight and with quiet hours off. Device: a time-warped care wake inside quiet hours prints `Care: quiet` and plays nothing, and outside them it beeps. Live: a page in another time zone shows the right "last seen" |
+| **14b** | Setup with only her Wi-Fi, New egg, her login, the first-run card | `web_api`, `net`, `data/`, `screens/settings_screen`, `pet`, `README.md` | Native: empty broker fields keep the saved ones. Device: a setup with only an SSID and password reaches the broker. New egg gives a fresh Egg and keeps Wi-Fi and broker. Live: the `her` login sees the same pet and can't publish `state` |
+| **14c** | The dress rehearsal | no new code | Live, end to end, on a network that is not the giver's (a phone hotspot standing in for her home): the handoff checklist from step 2, a voice message, one update over the internet, and a night of quiet hours with the battery at the end recorded |
 
 **Notes from 3a.** Where the code differs from the design above, and why:
 
@@ -991,7 +1031,7 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 
 **Notes from 5.**
 
-- Risk 1 came first and needed no build change (§ 18). The RTC had never been set. Set clock writes it, and `clock` counts a failed read or the BM8563's voltage-low flag as "no RTC time".
+- Risk 1 came first and needed no build change (§ 19). The RTC had never been set. Set clock writes it, and `clock` counts a failed read or the BM8563's voltage-low flag as "no RTC time".
 - `clock` reads the RTC once at boot and once on Set clock. In between it counts `millis()` from that reading, folding whole seconds into its base each call, so `millis()` wrapping after 49 days does no harm. It never steps backwards while the Stick runs, and it doesn't read I²C 100 times a second. Without an RTC time, it counts from the save's `lastTickEpoch`, because the § 10 blob has no separate "saved at" time. On that path the pet loses the time the Stick was off, plus up to the minute before its last save.
 - The Stick has no time zone. The clock keeps local time and counts it as Unix seconds, as if local time were UTC. Catch-up only needs differences, so this is enough until M8's NTP, which will need a time-zone setting.
 - `petCatchUp(pet, now)` in `pet` holds the § 10 guards, so they are unit-tested. If the clock went backwards, the pet keeps its stats and its `lastTickEpoch` becomes `now`. Leaving the old time in place would freeze the pet until the clock passed it again. Past the 7-day cap, the extra time is skipped by moving `lastTickEpoch` forward, so the next catch-up doesn't count it again.
@@ -1274,7 +1314,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 - [ ] Depends on: 11c.
 - [ ] Edits: new `src/update.cpp` and `include/update.h` (the manifest parser and the signature check, pure, so they build native), new `version.txt`, an `extra_scripts` hook, new `include/update_key.h`, new `.github/workflows/release.yml`.
-- [ ] You do: make the signing key and put it in the `FW_SIGNING_KEY` secret (§ 18, risk 13).
+- [ ] You do: make the signing key and put it in the `FW_SIGNING_KEY` secret (§ 19, risk 13).
 - [ ] Unit: the manifest tests in the Done-when row, against a test key.
 - [ ] CI: a dry run of the release workflow signs a build, and the native verifier accepts it.
 
@@ -1297,6 +1337,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 - [ ] Depends on: main.
 - [ ] Builds: a throwaway build that plays two embedded 8 kHz speech clips at the user's volume. This one is not silent: the operator listens.
 - [ ] Review: the operator picks the buzzer, the SPK2 Hat, or the "cat voice". 13b and 13c follow that pick.
+- [ ] When: early, in parallel with M11. If the Hat is the pick, it has to arrive before the handoff.
 
 #### 13b. The clip's trip and its storage
 
@@ -1312,9 +1353,32 @@ The two chains branch from M8 and touch different files, except for small edits 
 - [ ] Live: `page_check.py` sends a generated clip and the fake Stick gets every chunk. On the real Stick it plays.
 - [ ] Review: the operator records a message and hears it.
 
+#### 14a. Quiet hours and `at` in UTC
+
+- [ ] Depends on: 11c.
+- [ ] Edits: `settings` (quiet start and end, saved), `screens/settings_screen` (the item), `main` (no care beep or jingle in quiet hours), `sound` (a `soundPlay()` that says whether it may play by itself), `web_api` (`at` in UTC, plus `tz`), `data/app.js` ("last seen" in UTC, her local time beside it).
+- [ ] Unit: `quietNow(hour, start, end)`, including 22 to 8 across midnight, and start equal to end meaning off. `stateJson()` with a UTC `at`.
+- [ ] Device: the `t` hook warps into and out of quiet hours. `[state]` gains `quiet=0|1`.
+- [ ] Live: `page_check.py` runs the page with a time zone 8 h from the fake Stick's and checks "last seen".
+
+#### 14b. Setup with only her Wi-Fi
+
+- [ ] Depends on: 14a.
+- [ ] Edits: `web_api` (empty broker fields keep the saved ones), `net`, `data/index.html` and `data/app.js` (the setup form's wording, the first-run card), `screens/settings_screen` (New egg, held 3 s), `pet` (`petNew()` reachable from Settings), `README.md` (the handoff checklist).
+- [ ] You do: add the user `her` and its rules in the EMQX console.
+- [ ] Device: `web_check.py` sends a setup with only `ssid`, `pass`, and `tz`, and the Stick reaches the broker with the saved login. New egg is held, and the `[state]` after it shows `stage=Egg` with the same `wifi=`.
+- [ ] Live: `online_check.py` logs in as `her`.
+
+#### 14c. The dress rehearsal
+
+- [ ] Depends on: 12c, 13c, 14b.
+- [ ] You do: the handoff checklist, played by the giver on a phone hotspot that stands in for her home. One night on battery with quiet hours on.
+- [ ] Live: every step works with no USB cable. A voice message sent from the giver's login plays. A new release installs. Nothing sounds during quiet hours, and the battery level the next morning is recorded.
+- [ ] Review: the giver signs off. Then it's ready to wrap.
+
 ---
 
-## 19. 📁 Project Files: Current and Planned
+## 20. 📁 Project Files: Current and Planned
 
 ```mermaid
 flowchart TD
@@ -1351,7 +1415,7 @@ flowchart TD
 
 ---
 
-## 20. 🚀 Where This Is Going
+## 21. 🚀 Where This Is Going
 
 ```mermaid
 flowchart LR
@@ -1369,23 +1433,26 @@ flowchart LR
     M11["11. 🛡️ Security<br/>hardening"]
     M12["12. 📦 Updates over<br/>the internet"]
     M13["13. 🎙️ Voice<br/>messages"]
+    M14["14. 🎁 Ready<br/>to give"]
     M0 --> M1 --> M2 --> M3 --> M4 --> M5 --> M6 --> M7 --> M8
     M8 --> M9
     M8 --> M10
     M9 --> M11
     M10 --> M11 --> M12
     M11 --> M13
+    M12 --> M14
+    M13 --> M14
 
     classDef done fill:#166534,stroke:#4ade80,color:#fff
     classDef next fill:#c2410c,stroke:#fdba74,color:#fff
     classDef later fill:#1e3a8a,stroke:#60a5fa,color:#fff
     class M0,M1,M2,M3,M4,M5,M6,M7,M8,M9,M10 done
-    class M11,M12,M13 next
+    class M11,M12,M13,M14 next
 ```
 
 ---
 
-## 21. 🧰 Command Cheat Sheet
+## 22. 🧰 Command Cheat Sheet
 
 | Do this | Command (in VS Code terminal) |
 |---|---|
