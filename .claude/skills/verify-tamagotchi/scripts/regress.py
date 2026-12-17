@@ -331,7 +331,8 @@ def scene_feed(s):
     check(end["scene"] == "none", f"the scene never ended: {end}")
     check(BOB_MS[0] <= end["bob_ms"] < BOB_MS[1], f"the bob never came back: {end}")
 
-    feed_frames(s, "scene-feed-baby", 300, 880)  # the bitten fish shows until 999 ms
+    # A frame lands 70 to 100 ms after its aim, and the bitten fish shows until 999 ms
+    feed_frames(s, "scene-feed-baby", 300, 820)
 
     send_raw(s, "w")
     lines_until(s, "Action: Feed", 2)
