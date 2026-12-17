@@ -18,6 +18,12 @@
   #actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 16px 0; }
   button { font: inherit; padding: 12px; border: 0; border-radius: 8px; background: #ff8c00; color: #111; }
   button:disabled { background: #374151; color: #6b7280; }
+  details { margin: 24px 0; color: #9ca3af; }
+  summary { cursor: pointer; }
+  form { display: grid; gap: 10px; margin-top: 12px; }
+  label { display: grid; gap: 4px; font-size: 14px; }
+  input { font: inherit; padding: 8px; border: 1px solid #374151; border-radius: 6px; background: #111827; color: #eee; }
+  #setupStatus { font-size: 14px; }
 </style>
 </head>
 <body>
@@ -28,6 +34,20 @@
 <div id="notes"></div>
 <div id="actions"></div>
 <div id="status"></div>
+<details>
+<summary>Home Wi-Fi setup, for Online</summary>
+<form id="setup">
+<label>Home Wi-Fi name <input name="ssid" required maxlength="32" autocomplete="off"></label>
+<label>Home Wi-Fi password <input name="pass" type="password" maxlength="63" autocomplete="off"></label>
+<label>Time zone (POSIX) <input name="tz" required maxlength="47" list="zones" autocomplete="off"></label>
+<datalist id="zones"></datalist>
+<label>Broker host, for online play <input name="host" maxlength="63" autocomplete="off"></label>
+<label>Broker user <input name="user" maxlength="32" autocomplete="off"></label>
+<label>Broker password <input name="key" type="password" maxlength="64" autocomplete="off"></label>
+<button>Save on the Stick</button>
+<div id="setupStatus"></div>
+</form>
+</details>
 <script src="app.js"></script>
 </body>
 </html>
