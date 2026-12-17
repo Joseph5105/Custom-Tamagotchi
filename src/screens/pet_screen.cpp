@@ -1,6 +1,7 @@
 #include <M5Unified.h>
 #include <algorithm>
 #include <optional>
+#include "anim.h"
 #include "display.h"
 #include "input.h"
 #include "pet.h"
@@ -11,8 +12,7 @@
 constexpr int SCALE = 4;                  // the grown kitten: each sprite pixel = 4x4 screen pixels
 constexpr int SPR_W = CAT_W * SCALE;      // 128
 constexpr int SPR_H = CAT_H * SCALE;      // 160
-constexpr int CAT_TOP = 36;               // the grown kitten's top edge at rest
-constexpr int PET_BOTTOM = CAT_TOP + SPR_H;  // every form stands here, centered
+constexpr int CAT_TOP = PET_BOTTOM - SPR_H;  // 36, the grown kitten's top edge at rest
 constexpr int BOB_PX = 3;                 // idle bob moves it down this far
 constexpr int HOP_PX = 12;                // a hop lifts it this far
 constexpr uint16_t BG = lgfx::color565(30, 35, 60);         // soft night blue
@@ -94,6 +94,9 @@ static uint32_t blinkUntil = 0;           // eyes closed until this time
 static uint32_t lastBlink = 0;
 static uint32_t blinkGap = 3000;          // the next blink comes this long after the last
 static bool wasAnimating = false;
+static const Scene* scene = nullptr;      // the last scene started, which plays for its ms from sceneStart
+static uint32_t sceneStart = 0;
+static bool onScreen = false;             // from enter() to exit(): an action can start its scene
 
 // Action bar state
 static bool barShown = false;
@@ -119,10 +122,10 @@ static int nextShown(int i) {
   return i;
 }
 
-// The pet in its form, standing on `bottom`
-static void drawPet(int bottom, bool eyesClosed) {
+// The pet in its form, standing on `bottom`, with its face drawn over the sprite
+static void drawPet(int bottom, bool eyesClosed, Face face) {
   const Look& look = LOOKS[static_cast<uint8_t>(pet.form)];
-  const int left = (canvas.width() - look.w * look.scale) / 2;
+  const int left = (SCREEN_W - look.w * look.scale) / 2;
   const int top = bottom - look.h * look.scale;
   for (int y = 0; y < look.h; y++) {
     for (int x = 0; x < look.w; x++) {
@@ -136,16 +139,33 @@ static void drawPet(int bottom, bool eyesClosed) {
                       look.palette[idx]);
     }
   }
+  const FaceSprite& f = FACES[static_cast<uint8_t>(face)];
+  for (int i = 0; i < f.n; i++) {
+    const FacePixel& p = f.pixels[i];
+    canvas.fillRect(left + p.x * look.scale, top + p.y * look.scale, look.scale, look.scale,
+                    look.palette[p.index]);
+  }
+}
+
+// w x h palette indices, row by row, drawn at `scale` from (left, top). 0 = transparent
+static void drawPixels(const uint8_t* pixels, int w, int h, int scale, const uint16_t* palette, int left,
+                       int top) {
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      const uint8_t idx = pixels[y * w + x];
+      if (idx) canvas.fillRect(left + x * scale, top + y * scale, scale, scale, palette[idx]);
+    }
+  }
 }
 
 static void drawIcon(const uint8_t (*icon)[ICON_SIZE], int left, int top) {
-  for (int y = 0; y < ICON_SIZE; y++) {
-    for (int x = 0; x < ICON_SIZE; x++) {
-      uint8_t idx = icon[y][x];
-      if (idx == 0) continue;
-      canvas.fillRect(left + x * ICON_SCALE, top + y * ICON_SCALE, ICON_SCALE, ICON_SCALE, ICON_PALETTE[idx]);
-    }
-  }
+  drawPixels(&icon[0][0], ICON_SIZE, ICON_SIZE, ICON_SCALE, ICON_PALETTE, left, top);
+}
+
+static void drawProp(const PropAt& p) {
+  const PropSprite& s = PROP_SPRITES[static_cast<uint8_t>(p.prop)];
+  drawPixels(s.pixels, s.w, s.h, PROP_SCALE, PROP_PALETTE, p.x - s.w * PROP_SCALE / 2,
+             p.y - s.h * PROP_SCALE / 2);
 }
 
 static void drawBar() {
@@ -187,12 +207,45 @@ static void drawCondition() {
   for (int i = 0; i < pet.poops; i++) drawIcon(ICON_POOP, 4 + i * (ICON_PX + 4), POOP_TOP);
 }
 
+#ifdef TAMA_TEST_HOOK
+static const char* const PROP_NAMES[] = {"fish", "bitten", "bones", "heart"};  // in Prop order
+static_assert(sizeof(PROP_NAMES) / sizeof(PROP_NAMES[0]) == static_cast<int>(Prop::Heart) + 1,
+              "one name per Prop");
+
+// The shot header's fields for the scene frame about to be pushed: at=<ms> props=<name>:<x>,<y>/...
+static void noteShot(uint32_t at, const Pose& pose) {
+  static char fields[128];
+  int n = snprintf(fields, sizeof(fields), " at=%lu props=%s", (unsigned long)at, pose.nProps ? "" : "-");
+  for (int i = 0; i < pose.nProps; i++) {
+    const PropAt& p = pose.props[i];
+    n += snprintf(fields + n, sizeof(fields) - n, "%s%s:%d,%d", i ? "/" : "",
+                  PROP_NAMES[static_cast<uint8_t>(p.prop)], p.x, p.y);
+  }
+  displayNoteScene(scene->name, fields);
+}
+#endif
+
+const Scene* petScene(uint32_t nowMs) {
+  return scene && nowMs - sceneStart < scene->ms ? scene : nullptr;
+}
+
 static void redraw(uint32_t now) {
-  int y = bobUp ? BOB_PX : 0;
-  if (now < hopUntil) y = -HOP_PX;
   canvas.fillScreen(pet.asleep ? BG_ASLEEP : BG);
   drawCondition();
-  drawPet(PET_BOTTOM + y, pet.asleep || now < blinkUntil);
+  if (petScene(now)) {
+    const Look& look = LOOKS[static_cast<uint8_t>(pet.form)];
+    const uint32_t at = now - sceneStart;
+    const Pose pose = sceneAt(*scene, at, kittenAnchors(look.scale));
+    drawPet(PET_BOTTOM + pose.dy, false, pose.face);  // the face owns the eyes: no blink
+    for (int i = 0; i < pose.nProps; i++) drawProp(pose.props[i]);
+#ifdef TAMA_TEST_HOOK
+    noteShot(at, pose);
+#endif
+  } else {
+    int y = bobUp ? BOB_PX : 0;
+    if (now < hopUntil) y = -HOP_PX;
+    drawPet(PET_BOTTOM + y, pet.asleep || now < blinkUntil, Face::Normal);
+  }
   if (barShown) drawBar();
   displayPush();
 }
@@ -209,7 +262,14 @@ void petAct(Action a, uint32_t nowMs) {
     return;
   }
   soundPlay(ACTION_JINGLES[static_cast<uint8_t>(a)]);
-  hopUntil = nowMs + 200;
+  if (const Scene* s = actionScene(a)) {
+    if (onScreen) {
+      scene = s;
+      sceneStart = nowMs;
+    }
+  } else {
+    hopUntil = nowMs + 200;
+  }
   Serial.printf("Action: %s\n", actionName(a));
 }
 
@@ -224,14 +284,27 @@ uint32_t petBobGapMs() {
 }
 
 static void petEnter() {
+  onScreen = true;
   lastBob = millis();  // the time on other screens is no gap in the bob
   redraw(lastBob);
 }
 
 static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
-  if (in.aHold) return ScreenId::Settings;  // hold A (1 s), with or without the bar
+  if (in.aHold) return ScreenId::Settings;  // hold A (1 s), with or without the bar. exit() ends a scene
+
+  // A scene redraws every loop and drops short presses. The bob and the blink wait for it.
+  if (petScene(now)) {
+    if (barShown && now - barInputAt >= BAR_TIMEOUT_MS) hideBar("timeout");
+    redraw(now);
+    return ScreenId::Pet;
+  }
 
   bool dirty = false;
+  if (scene) {
+    scene = nullptr;
+    lastBob = now;  // the bob's pause for the scene is no gap in it
+    dirty = true;
+  }
 
   // Idle bob every half second
   if (now - lastBob > 500) {
@@ -298,6 +371,8 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
 
 static void petExit() {
   if (barShown) hideBar("leave");
+  onScreen = false;
+  scene = nullptr;
 }
 
 const Screen petScreen = {petEnter, petUpdate, petExit};

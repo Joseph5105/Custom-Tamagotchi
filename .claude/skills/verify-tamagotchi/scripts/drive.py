@@ -124,7 +124,8 @@ class Session:
             return None
         got = shots[-1]
         shotlib.save(got, path)
-        self.note("--", f"shot {path}: {got.w}x{got.h} scene={got.scene} t={got.t}, crc ok,"
+        at = "" if got.scene_ms is None else f" at={got.scene_ms}"
+        self.note("--", f"shot {path}: {got.w}x{got.h} scene={got.scene} t={got.t}{at}, crc ok,"
                         f" {len(lines)} lines in {secs:.2f} s")
         return got, secs
 

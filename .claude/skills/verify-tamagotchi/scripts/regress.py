@@ -56,6 +56,12 @@ CAT_W, CAT_H = 32, 40       # CAT_PIXELS
 BABY_PX = 2
 EYES = ((8, 13), (23, 13))  # each eye's center in CAT_PIXELS, (column, row)
 SHOT_TRIES = 2              # a blink lasts 300 ms, and the next comes 3 s or more later
+SCENE_S = {"Feed": 1.5}     # the actions that play a scene, and its length (src/anim.cpp)
+SCENE_FPS = 20              # Part C 9b: a scene redraws at least 20 times a second
+SCENE_LOOP_MS = 60
+FISH_BLUE = 0x447B          # the fish's body color in PROP_PALETTE, include/sprites.h
+FISH_PX = 4                 # a shot shows the fish within 4 px of where sceneAt() put it
+FISHES = ("fish", "bitten")
 
 
 class Fail(Exception):
@@ -191,6 +197,13 @@ def bar_to(s, *names):
 def act(s, name):
     """A on the shown bar does `name`, and the pet accepts it."""
     press(s, "a", f"Action: {name}", "Bar: hide (action)", never=["(refused)", "BtnA: hop"])
+    scene_over(s, name)
+
+
+def scene_over(s, name):
+    """`name` was just accepted. Wait out its scene, which drops the button presses sent in it."""
+    if name in SCENE_S:
+        s.wait(SCENE_S[name])
 
 
 def pet_actions(s):
@@ -245,6 +258,117 @@ def shot_pet(s):
     check(secs < SHOT_S, f"the shot took {secs:.2f} s")
     check(after["loop_ms"] < SHOT_LOOP_MS, f"a loop after the shot took {after['loop_ms']} ms")
     check(1 <= calm["fps"] <= 4, f"the idle pet screen pushed {calm['fps']} frames in a second")
+
+
+def send_raw(s, chars):
+    """Send chars at once, with no wait between them. The firmware still takes one a loop."""
+    s.pending.clear()
+    s.note(">>", chars)
+    s.ser.write(chars.encode())
+
+
+def fish_frame(s, name, at_ms):
+    """Take a shot of the Feed scene and check that the fish's blue is where sceneAt() put it:
+    the blue's bounding box is centered within FISH_PX of the fish's center in the header.
+    Returns the frame's time into the scene and the fish's name."""
+    shot, _ = take_shot(s, name)
+    check(shot.scene == "feed" and shot.scene_ms is not None, f"not a Feed frame: {shot}"[:200])
+    check(abs(shot.scene_ms - at_ms) <= 120, f"the frame is {shot.scene_ms} ms in, want about {at_ms}")
+    fish = [(p, x, y) for p, x, y in shot.props if p in FISHES]
+    check(len(fish) == 1, f"want one fish at {shot.scene_ms} ms, the props are {shot.props}")
+    kind, x, y = fish[0]
+    blue = [(i % shot.w, i // shot.w) for i, c in enumerate(shot.pixels) if c == FISH_BLUE]
+    check(blue, f"no fish blue in the shot at {shot.scene_ms} ms")
+    xs, ys = [p[0] for p in blue], [p[1] for p in blue]
+    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    s.note("--", f"{name}: {shot.scene_ms} ms in, sceneAt() put the {kind} at ({x}, {y}), its blue"
+                 f" spans ({min(xs)}..{max(xs)}, {min(ys)}..{max(ys)}), centered ({cx}, {cy});"
+                 f" props {shot.props}")
+    check(max(abs(cx - x), abs(cy - y)) <= FISH_PX, f"the {kind}'s blue is centered at ({cx}, {cy}),"
+                                                     f" sceneAt() put it at ({x}, {y})")
+    return shot.scene_ms, kind
+
+
+def feed_frames(s, name, *at_ms):
+    """A web Feed, then a fish_frame() at each time into its scene."""
+    send_raw(s, "w")
+    lines_until(s, "Action: Feed", 2)
+    t0 = time.time()
+    got = []
+    for at in at_ms:
+        s.wait(max(0.0, t0 + at / 1000 - time.time()))
+        got.append(fish_frame(s, f"{name}-{at}", at))
+    s.wait(max(0.0, t0 + SCENE_S["Feed"] + 0.2 - time.time()))
+    return got
+
+
+def scene_feed(s):
+    """9b: Feed plays its scene. A web Feed (the hook's w) prints Action: Feed, and [state] reads
+    scene=feed. The scene redraws at least 20 times a second with no loop over 60 ms, and 1.6 s
+    later scene=none and the bob is back. Shots about 300 and 900 ms in show the fish's blue
+    within 4 px of where sceneAt() put it. A second w during the scene waits in the queue and
+    plays when the first scene ends. Short presses in a scene are dropped, and hold A still opens
+    Settings, which ends it. Then the same frame for a Child and a Teen, for the review."""
+    boot(s)
+    calm = is_state(s, mode="pet", bar="hidden", scene="none")
+    s.wait(0.6)
+    send_raw(s, "w?")  # one char a loop: the [state] comes the loop after the action
+    lines = lines_until(s, "[state]", 3)
+    for text in ("Web: 202 feed", "Action: Feed"):
+        check(any(text in line for line in lines), f"w never printed {text!r}: {lines}")
+    first = parse_state(lines[-1])
+    check(first["scene"] == "feed", f"after w: {first}")
+    s.wait(1.0)
+    mid = state(s)  # about 1.05 s in, so its last second is all scene
+    s.wait(1.2)
+    end = state(s)
+    s.note("--", f"Feed: idle fps={calm['fps']}; in the scene fps={mid['fps']} loop_ms={first['loop_ms']},"
+                 f"{mid['loop_ms']}; after it scene={end['scene']} bob_ms={end['bob_ms']}")
+    check(mid["scene"] == "feed", f"the scene ended before 1 s: {mid}")
+    check(mid["fps"] >= SCENE_FPS, f"the scene drew {mid['fps']} frames in a second")
+    for st in (first, mid):  # first's gaps cover the loop that started the scene
+        check(st["loop_ms"] <= SCENE_LOOP_MS, f"a loop around the scene took {st['loop_ms']} ms")
+    check(end["scene"] == "none", f"the scene never ended: {end}")
+    check(BOB_MS[0] <= end["bob_ms"] < BOB_MS[1], f"the bob never came back: {end}")
+
+    # A frame lands 70 to 100 ms after its aim, and the bitten fish shows until 999 ms
+    feed_frames(s, "scene-feed-baby", 300, 820)
+
+    send_raw(s, "w")
+    lines_until(s, "Action: Feed", 2)
+    t_first = time.time()
+    s.wait(0.3)
+    send_raw(s, "w")
+    lines = lines_until(s, "Action: Feed", 3)
+    gap = time.time() - t_first
+    s.note("--", f"the second w played {gap:.2f} s after the first")
+    check(any("Web: 202 feed" in line for line in lines), f"the second w was not queued: {lines}")
+    check(SCENE_S["Feed"] - 0.1 <= gap <= SCENE_S["Feed"] + 0.25, f"the second Feed came {gap:.2f} s after the first")
+    is_state(s, scene="feed")
+    s.wait(SCENE_S["Feed"])
+
+    send_raw(s, "w")
+    lines_until(s, "Action: Feed", 2)
+    send_raw(s, "bap")
+    s.wait(0.4)
+    for c, never in (("b", "Bar: show"), ("a", "BtnA: hop"), ("p", "BtnPWR: squeak")):
+        check(any(f"[hook] {c}" in line for line in s.pending), f"{c!r} never reached the Stick")
+        check(not any(never in line for line in s.pending), f"{c!r} in the scene printed {never!r}")
+    s.wait(SCENE_S["Feed"])
+    send_raw(s, "w")
+    lines_until(s, "Action: Feed", 2)
+    s.wait(0.3)
+    press(s, "A", "Open settings")
+    is_state(s, mode="settings", scene="none")
+    press(s, "p", "Close settings")
+    is_state(s, mode="pet", scene="none")
+
+    for stage, hours in (("Child", DAY), ("Teen", 2 * DAY)):
+        send_raw(s, "t" * hours)
+        lines_until(s, f"Stage: {'Baby' if stage == 'Child' else 'Child'} -> {stage}", 5)
+        s.wait(1.5)
+        is_state(s, stage=stage, form=stage, scene="none")
+        feed_frames(s, f"scene-feed-{stage.lower()}", 550)
 
 
 def action_bar(s):
@@ -386,8 +510,10 @@ def save_triggers(s):
     boot(s)
     bar_to(s)
     press(s, "a", "Action: Feed", "Saved: change")  # 80 -> 100
+    scene_over(s, "Feed")
     bar_to(s)
     press(s, "a", "Action: Feed", never=["Saved"])  # already 100: nothing changed
+    scene_over(s, "Feed")
     press(s, "t", "[hook] t", never=["Saved"])      # time passing waits for a screen change
     bar_to(s, "Play", "Clean", "Sleep", "Stats")
     press(s, "a", "Open stats", "Saved: screen")
@@ -771,8 +897,9 @@ def wifi_sleep(s):
 def web_action(s):
     """Section 12: a web action is a button press. With Wi-Fi on, the hook's w posts
     {"action":"feed"} through the same code as POST /api/action. main applies it in that loop
-    through petAct(): its jingle and a save. With the radio on, the bob keeps its 500 ms and no
-    loop stalls, before the jingle and through it. An Egg and a sleeping pet refuse the action."""
+    through petAct(): its jingle, its scene, and a save. With the radio on, the bob keeps its
+    500 ms before the action and comes back after the scene, which pauses it, and no loop stalls.
+    An Egg and a sleeping pet refuse the action."""
     boot(s)
     set_wifi(s, True)
     tick_hours(s, 1)
@@ -787,9 +914,11 @@ def web_action(s):
     for text in ("Web: 202 feed", "Action: Feed", "Saved: change"):
         check(any(text in line for line in lines), f"w never printed {text!r}: {lines}")
     first = parse_state(lines[-1])
-    check((first["full"], first["sound"], first["age"]) == (90, 1, HATCH + 60), f"after w: {first}")
-    s.wait(1.0)
+    check((first["full"], first["sound"], first["age"], first["scene"]) == (90, 1, HATCH + 60, "feed"),
+          f"after w: {first}")
+    s.wait(SCENE_S["Feed"] + 0.8)  # the scene ends, and the bob is due 500 ms later
     last = state(s)
+    check(last["scene"] == "none", f"the scene never ended: {last}")
     s.note("--", f"Wi-Fi on: bob_ms={calm['bob_ms']} loop_ms={calm['loop_ms']}, then the web feed's"
                  f" jingle sound={first['sound']}->{last['sound']} bob_ms={first['bob_ms']},"
                  f"{last['bob_ms']} loop_ms={first['loop_ms']},{last['loop_ms']}")
@@ -874,6 +1003,7 @@ def main():
         results = []
         for name, fn in (("pet-actions", lambda: pet_actions(s)),
                          ("shot-pet", lambda: shot_pet(s)),
+                         ("scene-feed", lambda: scene_feed(s)),
                          ("action-bar", lambda: action_bar(s)),
                          ("action-bar-timeout", lambda: action_bar_timeout(s)),
                          ("pet-stats", lambda: pet_stats(s)),

@@ -20,7 +20,7 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `f` | fast power | from now, the screen dims after 3 s, turns off after 6 s, and the Stick sleeps after 10 s, and the timer wake comes after 60 s, not an hour. Lasts through deep sleep, until a reset |
 | `u` | unplugged | power acts as if on battery (`usb=0`), so the Stick deep sleeps on USB too. Lasts through deep sleep, until a reset |
 | `w` | web Feed | posts `{"action":"feed"}` to the web app's POST handler, as a phone's `POST /api/action` would, without the radio. Prints `Web: 202 feed`, and the same loop applies it |
-| `s` | screenshot | prints the canvas as the last loop drew it, between `[shot begin] w=135 h=240 scene=none t=<ms>` and `[shot end] crc=<8 hex digits>`. `tools/shot.py` turns it into a PNG. Use drive.py's `shot:` step |
+| `s` | screenshot | prints the canvas as the last loop drew it, between `[shot begin] w=135 h=240 scene=<name\|none> t=<ms>` and `[shot end] crc=<8 hex digits>`. A scene frame's header adds `at=<ms into the scene> props=<prop>:<x>,<y>/...`. `tools/shot.py` turns it into a PNG. Use drive.py's `shot:` step |
 
 `[state]` fields added in M5: `epoch=` is the clock's time (local time counted as Unix seconds), `clock=rtc` when that time came from the RTC and `millis` when the RTC had none, `last=` is the pet's `lastTickEpoch`, and `board=` is `M5.getBoard()` (4 is M5StickCPlus).
 
@@ -30,7 +30,7 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 
 `[state]` fields added in M8: `wifi=<0|1>`, `ip=<192.168.4.1|none>`, `sta=` (devices joined to the Stick's Wi-Fi now), `heap=` and `heap_min=` (free heap now, and its lowest since boot). With Wi-Fi on, the test build's `Wi-Fi: on Tamagotchi-XXXX 192.168.4.1 pass <password>` line carries the password for `web_check.py`. `drive.py` masks it as `pass ********` everywhere it prints or logs.
 
-`[state]` fields added in 9a: `scene=none` (the action scene playing, from 9b) and `fps=` (canvas pushes in the last second, about 2 on the idle pet screen).
+`[state]` fields added in 9a: `scene=<feed|none>` (the action scene playing, from 9b) and `fps=` (canvas pushes in the last second, about 2 on the idle pet screen, 20 or more in a scene). A scene drops short presses of A, B and PWR, so wait it out (1.5 s for Feed) before the next press. See [`features/scenes.md`](features/scenes.md).
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
 

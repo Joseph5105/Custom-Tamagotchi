@@ -1,5 +1,7 @@
 #pragma once
 #include <stdint.h>
+#include <iterator>
+#include "anim.h"
 
 // Standing orange kitten, hand-made pixel art (32 x 40).
 // Each pixel is an index into CAT_PALETTE. Index 0 = transparent.
@@ -63,6 +65,10 @@ const uint8_t CAT_PIXELS[CAT_H][CAT_W] = {
   {0,0,0,0,0,0,1,4,4,4,4,4,4,1,1,1,1,1,1,4,4,4,4,4,4,1,0,0,0,0,0,0},  // ......KLLLLLLKKKKKKLLLLLLK......
   {0,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,0},  // .......KKKKKK......KKKKKK.......
 };
+
+// The corner between the open mouth's 4 middle pixels (FACE_MOUTH_OPEN): a scene's Mouth anchor
+constexpr int CAT_MOUTH_X = 16;
+constexpr int CAT_MOUTH_Y = 20;
 
 // The adult and Elder forms recolor CAT_PIXELS, index for index. Baby, Child and Teen keep
 // CAT_PALETTE and grow by their drawing scale instead.
@@ -262,3 +268,92 @@ const uint8_t ICON_POOP[ICON_SIZE][ICON_SIZE] = {
   {11,11,11,11,11,11,11,11,11,11},  // PPPPPPPPPP
   {0,11,11,11,11,11,11,11,11,0}, // .PPPPPPPP.
 };
+
+// Scene props, drawn x3 centered on their point: the same format, with PROP_PALETTE.
+// The fish's blue is in no other palette, so a screenshot can find the fish by its color.
+
+constexpr int PROP_SCALE = 3;
+
+const uint16_t PROP_PALETTE[] = {
+  0x0000,  // 0 . transparent
+  0x28E3,  // 1 K outline rgb(40, 30, 30)
+  0x447B,  // 2 B fish blue rgb(70, 140, 220)
+  0xBF1F,  // 3 L fish belly rgb(190, 225, 250)
+  0x2AD5,  // 4 D fish tail rgb(40, 90, 170)
+  0xF7BD,  // 5 W bone rgb(245, 245, 235)
+  0xFB72,  // 6 H heart rgb(250, 110, 150)
+};
+
+const uint8_t PROP_FISH[7][13] = {
+  {0,0,0,1,1,1,1,1,1,0,0,0,1},  // ...KKKKKK...K
+  {0,0,1,2,2,2,2,2,2,1,0,1,1},  // ..KBBBBBBK.KK
+  {0,1,2,1,2,2,2,2,2,2,1,4,1},  // .KBKBBBBBBKDK
+  {1,2,2,2,2,2,2,2,2,2,2,2,1},  // KBBBBBBBBBBBK
+  {0,1,2,3,3,3,3,3,3,2,1,4,1},  // .KBLLLLLLBKDK
+  {0,0,1,2,3,3,3,3,2,1,0,1,1},  // ..KBLLLLBK.KK
+  {0,0,0,1,1,1,1,1,1,0,0,0,1},  // ...KKKKKK...K
+};
+
+const uint8_t PROP_FISH_BITTEN[7][9] = {
+  {0,0,1,1,1,0,0,0,1},  // ..KKK...K
+  {0,1,2,2,2,1,0,1,1},  // .KBBBK.KK
+  {1,2,2,2,2,2,1,4,1},  // KBBBBBKDK
+  {0,1,2,2,2,2,2,2,1},  // .KBBBBBBK
+  {1,2,3,3,3,2,1,4,1},  // KBLLLBKDK
+  {0,1,2,3,2,1,0,1,1},  // .KBLBK.KK
+  {0,0,1,1,1,0,0,0,1},  // ..KKK...K
+};
+
+const uint8_t PROP_BONES[3][13] = {
+  {5,5,0,0,0,5,0,5,0,5,0,0,5},  // WW...W.W.W..W
+  {5,5,5,5,5,5,5,5,5,5,5,5,5},  // WWWWWWWWWWWWW
+  {5,5,0,0,0,5,0,5,0,5,0,0,5},  // WW...W.W.W..W
+};
+
+const uint8_t PROP_HEART[7][7] = {
+  {0,6,6,0,6,6,0},  // .HH.HH.
+  {6,5,6,6,6,6,6},  // HWHHHHH
+  {6,6,6,6,6,6,6},  // HHHHHHH
+  {6,6,6,6,6,6,6},  // HHHHHHH
+  {0,6,6,6,6,6,0},  // .HHHHH.
+  {0,0,6,6,6,0,0},  // ..HHH..
+  {0,0,0,6,0,0,0},  // ...H...
+};
+
+struct PropSprite { const uint8_t* pixels; uint8_t w, h; };
+
+template <int H, int W>
+constexpr PropSprite propSprite(const uint8_t (&pixels)[H][W]) { return {&pixels[0][0], W, H}; }
+
+constexpr PropSprite PROP_SPRITES[] = {  // in Prop order
+  propSprite(PROP_FISH), propSprite(PROP_FISH_BITTEN), propSprite(PROP_BONES), propSprite(PROP_HEART)};
+static_assert(std::size(PROP_SPRITES) == static_cast<int>(Prop::Heart) + 1, "one sprite per Prop");
+
+// The kitten's faces: the pixels each one changes in CAT_PIXELS, drawn over it with the form's palette.
+
+struct FacePixel { uint8_t x, y, index; };
+
+const FacePixel FACE_MOUTH_OPEN[] = {
+  {15, 19, 1}, {16, 19, 1},                            // KKKK  columns 14-17
+  {14, 20, 1}, {15, 20, 6}, {16, 20, 6}, {17, 20, 1},  // KPPK
+  {15, 21, 1}, {16, 21, 1},                            // .KK.
+};
+
+const FacePixel FACE_HAPPY[] = {  // both eyes shut in a smile: the left eye, then the right
+  {7, 11, 2}, {8, 11, 2}, {9, 11, 2},                               // .OOO.
+  {6, 12, 2}, {7, 12, 1}, {8, 12, 1}, {9, 12, 1}, {10, 12, 2},      // OKKKO
+  {6, 13, 1}, {7, 13, 2}, {8, 13, 2}, {9, 13, 2}, {10, 13, 1},      // KOOOK
+  {6, 14, 2}, {7, 14, 2}, {8, 14, 2}, {9, 14, 2}, {10, 14, 2},      // OOOOO
+  {7, 15, 2}, {8, 15, 2}, {9, 15, 2},                               // .OOO.
+  {22, 11, 2}, {23, 11, 2}, {24, 11, 2},                            // .OOO.
+  {21, 12, 2}, {22, 12, 1}, {23, 12, 1}, {24, 12, 1}, {25, 12, 2},  // OKKKO
+  {21, 13, 1}, {22, 13, 2}, {23, 13, 2}, {24, 13, 2}, {25, 13, 1},  // KOOOK
+  {21, 14, 2}, {22, 14, 2}, {23, 14, 2}, {24, 14, 2}, {25, 14, 2},  // OOOOO
+  {22, 15, 2}, {23, 15, 2}, {24, 15, 2},                            // .OOO.
+};
+
+struct FaceSprite { const FacePixel* pixels; uint8_t n; };
+
+constexpr FaceSprite FACES[] = {  // in Face order
+  {nullptr, 0}, {FACE_MOUTH_OPEN, std::size(FACE_MOUTH_OPEN)}, {FACE_HAPPY, std::size(FACE_HAPPY)}};
+static_assert(std::size(FACES) == static_cast<int>(Face::Happy) + 1, "one face per Face");
