@@ -1,0 +1,10 @@
+# Bumps the commit SHAs the workflows pin their actions to (ARCHITECTURE.md section 15, row 8).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
