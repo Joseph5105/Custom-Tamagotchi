@@ -35,7 +35,7 @@ Exit 0 = every check passed and the Mac (with --join) is back online.
 import argparse, json, os, re, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from drive import Session, find_port, mask  # noqa: E402
+from drive import RAW_LINES, Session, find_port, mask  # noqa: E402
 from regress import (AP_IP, BOB_MS, HATCH, HEAP_FLOOR, LOOP_MS, NVS, TEST_SSID, Fail,  # noqa: E402
                      access_point, boot, check, esptool, first_boot, git_version, hatch, is_state,
                      online_fails, open_wifi_item, press, restore_pet, set_wifi, state, wake)
@@ -414,9 +414,12 @@ def main():
             results.append(("restore-pet", "FAIL", str(e)))
         log.flush()
         with open(path) as f:
-            leaked = FAKE_PASS in f.read()
-        results.append(("setup-password-not-on-serial", "FAIL" if leaked else "PASS",
-                        "the form's Wi-Fi password is in the transcript" if leaked else ""))
+            in_log = FAKE_PASS in f.read()
+        on_serial = any(FAKE_PASS in line for line in RAW_LINES)  # unmasked: what the Stick printed
+        results.append(("setup-password-not-on-serial", "FAIL" if in_log or on_serial else "PASS",
+                        "the Stick printed the form's Wi-Fi password" if on_serial
+                        else "the form's Wi-Fi password is in the transcript" if in_log
+                        else f"not in {len(RAW_LINES)} raw serial lines or the transcript"))
         for name_, verdict, why in results:
             line = mask(f"== {verdict} {name_} {why}")
             print(line, flush=True)

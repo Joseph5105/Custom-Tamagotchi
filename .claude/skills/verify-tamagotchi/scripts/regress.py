@@ -924,6 +924,19 @@ def sha1(path):
 
 
 def restore_pet(port, log, backup, start_lines, start):
+    """Write the NVS copy back, check it, then delete the copy and its read-back. Once a home Wi-Fi
+    or a broker is saved, both files hold their passwords in plain text, and after a verified
+    restore the Stick holds the same bytes. A failed restore keeps both, for the write-flash by hand
+    in SKILL.md."""
+    verdict = verified_restore(port, log, backup, start_lines, start)
+    readback = backup.replace("-nvs.bin", "-nvs-readback.bin")
+    for path in (backup, readback):
+        os.remove(path)
+    log.write(f"nvs copies deleted after the verified restore: {backup}, {readback}\n")
+    return verdict + "; copies deleted"
+
+
+def verified_restore(port, log, backup, start_lines, start):
     out = esptool(port, "write-flash", NVS[0], backup)
     check("Hash of data verified" in out, f"esptool did not verify the write: {out[-300:]}")
     readback = backup.replace("-nvs.bin", "-nvs-readback.bin")
