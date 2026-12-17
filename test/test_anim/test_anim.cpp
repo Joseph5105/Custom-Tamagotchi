@@ -8,7 +8,6 @@
 void setUp() {}
 void tearDown() {}
 
-constexpr int SCREEN_H = 240;
 
 // The kitten's open mouth on screen, for each size it is drawn at: centered across the
 // 135-pixel screen, standing on y = 196, its mouth 16 sprite pixels across and 20 down.
@@ -205,7 +204,7 @@ static void test_the_fish_falls_further_in_each_equal_step() {
   }
 }
 
-static void test_every_prop_is_fully_on_screen_whenever_it_shows_for_every_form() {
+static void test_every_prop_is_on_screen_and_above_the_bar_and_poops_for_every_form() {
   for (const Scene* s : SCENES) {
   for (const Kitten& kitten : KITTENS) {
     const Anchors at = kittenAnchors(kitten.scale);
@@ -220,7 +219,7 @@ static void test_every_prop_is_fully_on_screen_whenever_it_shows_for_every_form(
         snprintf(where, sizeof(where), "%s, scale %u, %u ms, prop %d", s->name, kitten.scale, t,
                  static_cast<int>(p.prop));
         TEST_ASSERT_TRUE_MESSAGE(left >= 0 && left + w <= SCREEN_W, where);
-        TEST_ASSERT_TRUE_MESSAGE(top >= 0 && top + h <= SCREEN_H, where);
+        TEST_ASSERT_TRUE_MESSAGE(top >= 0 && top + h <= PROP_FLOOR, where);  // clear of the bar and poops
       }
     }
   }
@@ -253,7 +252,7 @@ int main() {
   RUN_TEST(test_the_pill_is_at_the_mouth_at_400_ms_then_a_sour_face_then_happy);
   RUN_TEST(test_refused_shows_a_cross_over_the_head_and_shakes_it);
   RUN_TEST(test_only_sleep_and_wake_dim_the_screen);
-  RUN_TEST(test_every_prop_is_fully_on_screen_whenever_it_shows_for_every_form);
+  RUN_TEST(test_every_prop_is_on_screen_and_above_the_bar_and_poops_for_every_form);
   RUN_TEST(test_no_scene_ever_shows_more_than_4_props);
   return UNITY_END();
 }

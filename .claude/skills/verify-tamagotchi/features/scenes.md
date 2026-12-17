@@ -21,6 +21,8 @@ Every action the pet takes plays a short scene with props (ARCHITECTURE.md secti
 - `scene-speed`: a scene redraws every loop, at least 20 frames a second (`fps=`), and no loop takes over 60 ms (`loop_ms=`). The bob and the blink pause during it.
 - `scene-end`: when the scene's length is up, `scene=none`, and the bob comes back 500 ms later.
 - `scene-one-at-a-time`: during a scene, short presses of A, B and PWR are dropped (their `[hook]` echo prints, nothing else), and web actions wait in the queue until it ends. Hold A still opens Settings, which ends the scene.
+- `scene-bar`: a web action can start a scene while the bar is shown. The bar stays (it times out as usual), and every prop stays above `PROP_FLOOR` (y = 202), the bar's top and above the poop row, so neither covers the other. `test_anim` checks every scene and form, and `scene-play` takes a shot of Feed's bones over the bar and a poop.
+- `scene-queue`: the web queue holds 4 actions and drains one per scene. The page taps at most about every 0.4 s (its buttons stay disabled until 300 ms after the reply, then it reads `/api/pet`), so a fast user's taps get 503 (`busy`) once 4 wait. The page shows "The Stick said 503". `scene-queue` measures which taps get 503.
 
 ## How to get to it (user POV)
 
@@ -40,6 +42,7 @@ Each recipe below copies the NVS first and writes it back. Each one starts its s
 - **Sleep and Wake.** `regress.py --only scene-sleep` puts the pet to sleep and wakes it from the bar, twice. Shots aimed at 380 and 900 ms into each check the moon's or the sun's color, and the background pixel at (0, 100) against the dim step for the frame's `at=`.
 - **Medicine.** `regress.py --only scene-medicine` makes the pet sick with ten `t`, as `pet-sick` does, and gives it Medicine. One more `t` makes it sick again for the shots, aimed at 250 ms (the pill) and 950 ms (the two plus signs, checked as one box).
 - **Refused.** `regress.py --only scene-refused` puts the pet to sleep and sends `www`: the three refused Feeds play back to back from the queue, so `[state]` 1.3 s in counts a second of scene. Then a single `w`, with shots aimed at 100 and 400 ms that check the cross's red and the sleeping pet's dark background.
+- **The queue under fast taps.** `regress.py --only scene-queue` sends `w` every 0.4 s, twelve times, notes each tap's `Web: 202` or `Web: 503`, and checks the first five are queued.
 - **A shot of your own.** `DRIVE --reset --log $LOG 'send:w' 'wait:0.3' "shot:.claude/verify-evidence/feed-$(date +%H%M%S).png"` on a pet that is awake. The shot holds the loop while it prints (about 0.3 s), so the scene jumps ahead by that much after it.
 
 ## Gotchas

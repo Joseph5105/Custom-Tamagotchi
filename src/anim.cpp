@@ -6,7 +6,7 @@
 // bites it and chews twice. Then the bones drop beside it, and it hops with a heart.
 constexpr Key FISH_FALLS[] = {{0, 0, -106}, {550, 0, 0, Ease::Fall}};
 constexpr Key FISH_HELD[] = {{650, 18, 0}};
-constexpr Key BONES_DROP[] = {{1050, -36, -20}, {1200, -36, 13, Ease::Fall}};
+constexpr Key BONES_DROP[] = {{1050, -36, -20}, {1200, -36, 1, Ease::Fall}};
 constexpr Key HEART_RISES[] = {{1100, 43, 15}, {1400, 43, -3, Ease::Settle}};
 
 constexpr Track FEED_TRACKS[] = {
@@ -40,7 +40,7 @@ constexpr Scene SNACK = {"snack", 1000, SNACK_TRACKS, std::size(SNACK_TRACKS), S
 // Play (assets/storyboard-play.png): the ball flies in from the lower right and the kitten jumps
 // to catch it over its head at 600 ms. It bats the ball off the left edge, and a heart rises.
 constexpr Key BALL_FLIES[] = {
-  {0, 57, 80}, {300, 36, -4, Ease::Settle}, {600, 0, -22, Ease::Settle},  // thrown, caught
+  {0, 57, 70}, {300, 36, -4, Ease::Settle}, {600, 0, -22, Ease::Settle},  // thrown, caught
   {750, 0, -22}, {950, -57, 20}, {1300, -30, 60, Ease::Fall},             // held, batted, bounced
 };
 constexpr Key SPARKLE_AT_CATCH[] = {{600, 22, -22}};

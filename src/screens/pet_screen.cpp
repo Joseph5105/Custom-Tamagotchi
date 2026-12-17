@@ -36,6 +36,8 @@ static_assert(CAT_TOP - HOP_PX >= CUE_TOP + ICON_PX && CAT_TOP + BOB_PX + SPR_H 
               "the kitten stays below the need cues and above the bar");
 static_assert(CAT_TOP + BOB_PX + SPR_H <= POOP_TOP && POOP_TOP + ICON_PX <= 240,
               "the poops sit between the kitten and the bottom edge");
+static_assert(PROP_FLOOR <= 240 - BAR_H && PROP_FLOOR <= POOP_TOP,
+              "scene props stay clear of the action bar and the poops, so neither covers the other");
 
 // How each form is drawn: a sprite, its palette, and its size. The kitten grows by its scale.
 struct Look {

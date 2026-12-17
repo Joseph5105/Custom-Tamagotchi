@@ -66,6 +66,8 @@ FISH_PX = 4                 # a shot shows the fish within 4 px of where sceneAt
 FISHES = ("fish", "bitten")
 KEY_COLORS = {"ball": 0xE146, "sponge": 0xF645, "moon": 0xF754, "sun": 0xFD43, "pill": 0xEA8F,
               "plus": 0x3E4B, "cross": 0xD8E3}  # PROP_PALETTE colors no other sprite uses
+BONE = 0xF7BD               # PROP_PALETTE's bone white
+POOP = 0x8AA5               # ICON_PALETTE's poop brown
 BG_DIM = (BG, 0x18E6, 0x10A4, 0x0863)  # BG_DIM in pet_screen.cpp, from day (0) to night (3)
 SLEEP_STEPS = (300, 600, 900)  # Sleep's dim beats in src/anim.cpp: one step darker at each
 WAKE_STEPS = (300, 550, 750)   # Wake's: one step brighter at each
@@ -382,6 +384,48 @@ def scene_play(s):
     ball = next(p for p in caught.props if p[0] == "ball")
     head = 196 - CAT_H * BABY_PX  # a fresh Baby's head, its top edge at rest
     check(ball[2] < head, f"at {caught.scene_ms} ms the ball is at {ball}, not above the head at y={head}")
+    bar_over_scene(s)
+
+
+def bar_over_scene(s):
+    """A web Feed while the bar is shown: the bar stays, and the scene's props stay above it and the
+    poops (PROP_FLOOR). A shot after the bones land shows their white wholly above y=202, and a
+    poop icon's color in the poop row."""
+    tick_hours(s, 3)  # a poop
+    is_state(s, poops=1)
+    press(s, "b", "Bar: show")
+    send_raw(s, "w")
+    lines_until(s, "Action: Feed", 2)
+    t0 = time.time()
+    s.wait(1.25)
+    shot, _ = take_shot(s, "scene-feed-bar")
+    st = state(s)
+    bones = [i // shot.w for i, c in enumerate(shot.pixels) if c == BONE]
+    s.note("--", f"bar over Feed: {shot.scene_ms} ms in, bar={st['bar']}, bones' rows {min(bones, default=None)}"
+                 f"..{max(bones, default=None)}, props {shot.props}")
+    check(shot.scene == "feed" and st["bar"] != "hidden", f"want the bar shown over a Feed frame: {shot}, bar={st['bar']}"[:200])
+    check(bones and max(bones) < 202, f"the bones reach row {max(bones, default=None)}, into the bar")
+    check(any(c == POOP for c in shot.pixels[210 * shot.w:230 * shot.w]), "no poop in the poop row")
+    s.wait(max(0.0, t0 + SCENE_S["Feed"] + 0.2 - time.time()))
+
+
+def scene_queue(s):
+    """9c: what a fast web user meets. The page disables its buttons from a tap until 300 ms after
+    the reply, then reads /api/pet, so it taps at most about every 0.4 s. The hook's w posts a Feed
+    every 0.4 s, twelve times. The queue holds 4 and drains one a scene, so taps that land while
+    it is full get 503 (busy). Notes which taps got 503, then waits for the queue to drain."""
+    boot(s)
+    got = []
+    t0 = time.time()
+    for i in range(12):
+        s.wait(max(0.0, t0 + i * 0.4 - time.time()))
+        send_raw(s, "w")
+        line = next(l for l in lines_until(s, "Web: ", 1) if "Web: " in l)
+        got.append(line.split("Web: ", 1)[1].split()[0])
+    s.note("--", f"a w every 0.4 s: {' '.join(got)}; first 503 at tap {got.index('503') + 1 if '503' in got else None}")
+    check(got[:5] == ["202"] * 5, f"the first five taps should all be queued: {got}")
+    s.wait(4 * SCENE_S["Feed"] + 0.5)
+    is_state(s, scene="none")
 
 
 def scene_clean(s):
@@ -1176,6 +1220,7 @@ def main():
                          ("scene-sleep", lambda: scene_sleep(s)),
                          ("scene-medicine", lambda: scene_medicine(s)),
                          ("scene-refused", lambda: scene_refused(s)),
+                         ("scene-queue", lambda: scene_queue(s)),
                          ("action-bar", lambda: action_bar(s)),
                          ("action-bar-timeout", lambda: action_bar_timeout(s)),
                          ("pet-stats", lambda: pet_stats(s)),

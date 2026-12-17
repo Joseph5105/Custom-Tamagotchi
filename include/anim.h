@@ -8,6 +8,7 @@
 // The pet screen's layout: every form stands on PET_BOTTOM, centered across the screen.
 constexpr int SCREEN_W = 135;
 constexpr int PET_BOTTOM = 196;
+constexpr int PROP_FLOOR = 202;  // every prop stays above this line: the action bar's top, over the poops
 
 enum class Prop : uint8_t { Fish, FishBitten, Bones, Heart, Cookie, Ball, Sparkle, Bubble, Sponge, Moon, Zz,
                            Sun, Pill, Plus, Cross };
