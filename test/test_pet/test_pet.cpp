@@ -2,6 +2,7 @@
 // The examples check the rules in ARCHITECTURE.md sections 8 and 10. The property tests run
 // thousands of random tick and action sequences (fixed seed) against section 8's 4 invariants
 // and against section 10's promise that catching up equals live play.
+// Every loop is bounded, so a broken rule fails a test instead of hanging the run.
 #include <stdio.h>
 #include <unity.h>
 #include "pet.h"
@@ -10,10 +11,17 @@ void setUp() {}
 void tearDown() {}
 
 constexpr uint32_t START_EPOCH = 1000000;
+constexpr uint32_t HATCH_MINUTES = 5;  // section 8: Egg to Baby
+constexpr uint32_t DAY = 24 * 60;
 constexpr Action ACTIONS[] = {Action::Feed, Action::Snack, Action::Play, Action::Clean,
                               Action::Sleep, Action::Wake, Action::Medicine};
 
-static PetState fresh() { return petNew(START_EPOCH); }
+// A new pet, hatched: the Baby that most examples start from.
+static PetState fresh() {
+  PetState s = petNew(START_EPOCH);
+  petTick(s, HATCH_MINUTES);
+  return s;
+}
 
 // Tick one minute at a time until the pet is starving. That minute is its first hungry one.
 static void tickUntilStarving(PetState& s) {
@@ -23,12 +31,54 @@ static void tickUntilStarving(PetState& s) {
   }
 }
 
-// ---- A new pet
+// Time passes for a pet whose owner cleans up every hour and does nothing else. It goes hungry,
+// bored and tired, but never dirty, so nothing but the length of its neglect can make it sick.
+static void cleanOnly(PetState& s, uint32_t minutes) {
+  for (uint32_t i = 0; i < minutes; i++) {
+    petTick(s, 1);
+    if (s.ageMinutes % 60 == 0) petApply(s, Action::Clean);
+  }
+}
 
-static void test_a_new_pet_is_a_healthy_awake_baby() {
+// One visit from an owner who gives the pet whatever it needs, then puts it to bed if tired.
+static void lookAfter(PetState& s) {
+  petApply(s, Action::Wake);
+  petApply(s, Action::Medicine);
+  petApply(s, Action::Clean);
+  for (int i = 0; i < 3 && s.happiness < 75; i++) petApply(s, Action::Play);
+  for (int i = 0; i < 4 && s.fullness < STAT_MAX; i++) petApply(s, Action::Feed);
+  if (s.energy < 50) petApply(s, Action::Sleep);
+}
+
+// An owner who visits every `gapMinutes`, day and night, from a new egg until it is `days` old.
+static PetState raise(uint32_t gapMinutes, uint32_t days) {
+  PetState s = petNew(START_EPOCH);
+  const uint32_t age = days * DAY;
+  for (uint32_t visit = 0; visit <= age / gapMinutes && s.ageMinutes < age; visit++) {
+    petTick(s, s.ageMinutes + gapMinutes > age ? age - s.ageMinutes : gapMinutes);
+    lookAfter(s);
+  }
+  TEST_ASSERT_EQUAL_UINT32_MESSAGE(age, s.ageMinutes, "the pet never got that old");
+  return s;
+}
+
+// A healthy pet of `stage` and `form`, `ageMinutes` old.
+static PetState aged(Stage stage, Form form, uint32_t ageMinutes, uint16_t careMistakes = 0) {
+  PetState s = petNew(START_EPOCH);
+  s.stage = stage;
+  s.form = form;
+  s.ageMinutes = ageMinutes;
+  s.careMistakes = careMistakes;
+  return s;
+}
+
+// ---- A new pet: an egg that hatches
+
+static void test_a_new_pet_is_an_egg_with_healthy_stats() {
   PetState s = petNew(1234);
   TEST_ASSERT_EQUAL(PET_VERSION, s.version);
-  TEST_ASSERT_EQUAL_STRING("Baby", stageName(s.stage));
+  TEST_ASSERT_EQUAL_STRING("Egg", stageName(s.stage));
+  TEST_ASSERT_EQUAL_STRING("Egg", formName(s.form));
   TEST_ASSERT_EQUAL(80, s.fullness);
   TEST_ASSERT_EQUAL(80, s.happiness);
   TEST_ASSERT_EQUAL(100, s.hygiene);
@@ -41,6 +91,35 @@ static void test_a_new_pet_is_a_healthy_awake_baby() {
   TEST_ASSERT_EQUAL(1234, s.lastTickEpoch);
 }
 
+static void test_the_egg_hatches_into_a_baby_after_exactly_5_minutes() {
+  PetState s = petNew(START_EPOCH);
+  petTick(s, HATCH_MINUTES - 1);
+  TEST_ASSERT_EQUAL_STRING("Egg", stageName(s.stage));
+  petTick(s, 1);
+  TEST_ASSERT_EQUAL_STRING("Baby", stageName(s.stage));
+  TEST_ASSERT_EQUAL_STRING("Baby", formName(s.form));
+  TEST_ASSERT_EQUAL(HATCH_MINUTES, s.ageMinutes);
+  TEST_ASSERT_EQUAL(START_EPOCH + 60 * HATCH_MINUTES, s.lastTickEpoch);
+}
+
+static void test_an_egg_takes_no_care_and_its_stats_hold_until_it_hatches() {
+  PetState s = petNew(START_EPOCH);
+  const PetState egg = s;
+  for (Action a : ACTIONS) {
+    TEST_ASSERT_FALSE_MESSAGE(petApply(s, a), actionName(a));
+    TEST_ASSERT_TRUE_MESSAGE(s == egg, actionName(a));
+  }
+  TEST_ASSERT_FALSE(petNeedsCare(s));
+  petTick(s, HATCH_MINUTES);  // the baby comes out with the new pet's stats
+  PetState baby = egg;
+  baby.stage = Stage::Baby;
+  baby.form = Form::Baby;
+  baby.ageMinutes = HATCH_MINUTES;
+  baby.lastTickEpoch += 60 * HATCH_MINUTES;
+  TEST_ASSERT_TRUE(s == baby);
+  TEST_ASSERT_TRUE(petApply(s, Action::Feed));
+}
+
 // ---- Time passing
 
 static void test_an_awake_hour_lowers_each_stat_at_its_rate() {
@@ -50,8 +129,8 @@ static void test_an_awake_hour_lowers_each_stat_at_its_rate() {
   TEST_ASSERT_EQUAL(80 - 12, s.happiness);  // 1 per 5 min
   TEST_ASSERT_EQUAL(100 - 7, s.hygiene);    // 1 per 8 min
   TEST_ASSERT_EQUAL(100 - 10, s.energy);    // 1 per 6 min
-  TEST_ASSERT_EQUAL(60, s.ageMinutes);
-  TEST_ASSERT_EQUAL(START_EPOCH + 3600, s.lastTickEpoch);
+  TEST_ASSERT_EQUAL(HATCH_MINUTES + 60, s.ageMinutes);
+  TEST_ASSERT_EQUAL(START_EPOCH + 60 * HATCH_MINUTES + 3600, s.lastTickEpoch);
 }
 
 static void test_fullness_drops_exactly_15_every_awake_hour() {
@@ -218,13 +297,14 @@ static void test_a_sick_pet_will_not_play_but_takes_other_care() {
 
 static void test_catch_up_counts_whole_minutes_and_keeps_the_seconds_left_over() {
   PetState s = fresh();
-  petCatchUp(s, START_EPOCH + 59);
+  const uint32_t t0 = s.lastTickEpoch;
+  petCatchUp(s, t0 + 59);
   TEST_ASSERT_TRUE(s == fresh());
-  petCatchUp(s, START_EPOCH + 150);  // 2 minutes and 30 s
-  TEST_ASSERT_EQUAL(2, s.ageMinutes);
-  TEST_ASSERT_EQUAL(START_EPOCH + 120, s.lastTickEpoch);
-  petCatchUp(s, START_EPOCH + 180);  // the 30 s left over and 30 more make the third minute
-  TEST_ASSERT_EQUAL(3, s.ageMinutes);
+  petCatchUp(s, t0 + 150);  // 2 minutes and 30 s
+  TEST_ASSERT_EQUAL(HATCH_MINUTES + 2, s.ageMinutes);
+  TEST_ASSERT_EQUAL(t0 + 120, s.lastTickEpoch);
+  petCatchUp(s, t0 + 180);  // the 30 s left over and 30 more make the third minute
+  TEST_ASSERT_EQUAL(HATCH_MINUTES + 3, s.ageMinutes);
 }
 
 static void test_a_clock_that_went_backwards_keeps_the_stats_and_counts_from_now() {
@@ -238,26 +318,29 @@ static void test_a_clock_that_went_backwards_keeps_the_stats_and_counts_from_now
   TEST_ASSERT_TRUE_MESSAGE(s == before, "only lastTickEpoch may change");
   s.lastTickEpoch = now;
   petCatchUp(s, now + 60);
-  TEST_ASSERT_EQUAL(91, s.ageMinutes);
+  TEST_ASSERT_EQUAL(HATCH_MINUTES + 91, s.ageMinutes);
 }
 
-static void test_a_month_away_ages_the_pet_exactly_7_days() {
+// The cap decides how much time counts: the pet's last tick shows it.
+static void test_a_month_away_counts_only_the_last_7_days() {
   PetState away = fresh();
-  const uint32_t now = START_EPOCH + 30 * 24 * 3600 + 25;
+  PetState week = away;
+  const uint32_t now = away.lastTickEpoch + 30 * 24 * 3600 + 25;
   petCatchUp(away, now);
-  PetState week = fresh();
-  petTick(week, 7 * 24 * 60);
-  TEST_ASSERT_EQUAL(7 * 24 * 60, away.ageMinutes);
-  TEST_ASSERT_EQUAL(now - 25, away.lastTickEpoch);  // the 23 days past the cap are skipped
-  away.lastTickEpoch = week.lastTickEpoch;
-  TEST_ASSERT_TRUE_MESSAGE(away == week, "a capped catch-up equals a week of ticks");
+  week.lastTickEpoch += 23 * 24 * 3600;  // the 23 days past the cap never happened
+  petTick(week, 7 * DAY);
+  TEST_ASSERT_TRUE_MESSAGE(away == week, "a capped catch-up equals a week of ticks after the gap");
 }
 
-static void test_a_week_away_is_not_capped() {
-  PetState away = fresh();
-  petCatchUp(away, START_EPOCH + 7 * 24 * 3600 + 59);
-  TEST_ASSERT_EQUAL(7 * 24 * 60, away.ageMinutes);
-  TEST_ASSERT_EQUAL(START_EPOCH + 7 * 24 * 3600, away.lastTickEpoch);
+static void test_a_week_away_is_not_capped_and_a_minute_more_is() {
+  PetState week = fresh();
+  PetState away = week, longer = week;
+  petCatchUp(away, week.lastTickEpoch + 7 * 24 * 3600 + 59);
+  petCatchUp(longer, week.lastTickEpoch + 7 * 24 * 3600 + 60);
+  petTick(week, 7 * DAY);
+  TEST_ASSERT_TRUE(away == week);
+  week.lastTickEpoch += 60;  // one minute past the cap is skipped
+  TEST_ASSERT_TRUE(longer == week);
 }
 
 // ---- Needs care (the hourly timer wake beeps for it)
@@ -307,12 +390,152 @@ static void test_four_awake_hours_leave_a_new_pet_hungry_enough_to_need_care() {
   TEST_ASSERT_TRUE(petNeedsCare(s));
 }
 
-static void test_a_gone_pet_needs_nothing() {
+// ---- Growing up: the evolution table (ARCHITECTURE.md section 8)
+
+static void test_a_cared_for_pet_grows_at_5_minutes_1_day_3_days_and_6_days() {
+  struct Change { const char* stage; uint32_t age; };
+  const Change want[] = {{"Baby", 5}, {"Child", DAY}, {"Teen", 3 * DAY}, {"Adult", 6 * DAY}};
+  Change got[4] = {};
+  int changes = 0;
+  PetState s = petNew(START_EPOCH);
+  for (uint32_t minute = 1; minute <= 6 * DAY; minute++) {
+    const Stage was = s.stage;
+    petTick(s, 1);
+    if (s.stage != was && changes++ < 4) got[changes - 1] = {stageName(s.stage), s.ageMinutes};
+    if (minute % 180 == 0) lookAfter(s);  // a visit every 3 hours keeps it alive and well
+  }
+  TEST_ASSERT_EQUAL(4, changes);
+  for (int i = 0; i < 4; i++) {
+    TEST_ASSERT_EQUAL_STRING(want[i].stage, got[i].stage);
+    TEST_ASSERT_EQUAL_UINT32(want[i].age, got[i].age);
+  }
+}
+
+// Six days from the egg, the adult's form follows how often its owner came by.
+static void test_six_days_of_visits_every_3_hours_grow_a_golden_adult() {
+  PetState s = raise(3 * 60, 6);
+  TEST_ASSERT_EQUAL_STRING("Adult", stageName(s.stage));
+  TEST_ASSERT_LESS_OR_EQUAL(24, s.careMistakes);
+  TEST_ASSERT_EQUAL_STRING("Golden", formName(s.form));
+}
+
+static void test_six_days_of_visits_every_7_and_a_half_hours_grow_a_tabby_adult() {
+  PetState s = raise(7 * 60 + 30, 6);
+  TEST_ASSERT_EQUAL_STRING("Adult", stageName(s.stage));
+  TEST_ASSERT_GREATER_THAN(24, s.careMistakes);
+  TEST_ASSERT_LESS_OR_EQUAL(72, s.careMistakes);
+  TEST_ASSERT_EQUAL_STRING("Tabby", formName(s.form));
+}
+
+static void test_six_days_of_visits_every_9_hours_grow_a_scruffy_adult() {
+  PetState s = raise(9 * 60, 6);
+  TEST_ASSERT_EQUAL_STRING("Adult", stageName(s.stage));
+  TEST_ASSERT_GREATER_THAN(72, s.careMistakes);
+  TEST_ASSERT_EQUAL_STRING("Scruffy", formName(s.form));
+}
+
+// The care mistakes on the minute it grows up pick the form: 24 or fewer, 72 or fewer, more.
+static void test_the_adult_form_is_picked_by_the_care_mistakes_at_6_days() {
+  const struct { uint16_t mistakes; const char* form; } cases[] = {
+    {0, "Golden"}, {24, "Golden"}, {25, "Tabby"}, {72, "Tabby"}, {73, "Scruffy"}, {UINT16_MAX, "Scruffy"}};
+  for (auto c : cases) {
+    PetState s = aged(Stage::Teen, Form::Teen, 6 * DAY - 2, c.mistakes);
+    petTick(s, 1);
+    TEST_ASSERT_EQUAL_STRING("Teen", stageName(s.stage));
+    petTick(s, 1);
+    TEST_ASSERT_EQUAL_STRING("Adult", stageName(s.stage));
+    TEST_ASSERT_EQUAL_STRING(c.form, formName(s.form));
+  }
+}
+
+static void test_an_adult_keeps_its_form_until_it_becomes_an_elder_at_14_days() {
+  PetState s = aged(Stage::Adult, Form::Golden, 14 * DAY - 1, 500);  // many mistakes since
+  petTick(s, 1);
+  TEST_ASSERT_EQUAL_STRING("Elder", stageName(s.stage));
+  TEST_ASSERT_EQUAL_STRING("Elder", formName(s.form));
+  PetState adult = aged(Stage::Adult, Form::Golden, 14 * DAY - 2, 500);
+  petTick(adult, 1);
+  TEST_ASSERT_EQUAL_STRING("Golden", formName(adult.form));
+}
+
+static void test_an_elder_stays_an_elder() {
+  PetState s = aged(Stage::Elder, Form::Elder, 21 * DAY - 1);
+  petTick(s, 365 * DAY);
+  TEST_ASSERT_EQUAL_STRING("Elder", stageName(s.stage));
+  TEST_ASSERT_EQUAL_STRING("Elder", formName(s.form));
+}
+
+// ---- Long neglect: poor health, never death
+
+static void test_12_hours_of_neglect_in_a_row_make_the_pet_sick_whatever_it_needs() {
   PetState s = fresh();
-  s.fullness = 0;
-  s.sick = true;
-  s.stage = Stage::Gone;
-  TEST_ASSERT_FALSE(petNeedsCare(s));
+  tickUntilStarving(s);        // the 1st neglected minute
+  cleanOnly(s, 12 * 60 - 2);
+  TEST_ASSERT_FALSE(s.sick);
+  cleanOnly(s, 1);             // the 720th
+  TEST_ASSERT_TRUE(s.sick);
+  TEST_ASSERT_EQUAL(12 * 60 / 15, s.careMistakes);  // still one every 15 minutes
+  TEST_ASSERT_EQUAL_STRING("Baby", stageName(s.stage));
+}
+
+static void test_medicine_alone_cures_the_pet_for_15_minutes_while_the_neglect_goes_on() {
+  PetState s = fresh();
+  tickUntilStarving(s);
+  cleanOnly(s, 12 * 60 - 1);   // sick from 12 hours of hunger
+  TEST_ASSERT_TRUE(petApply(s, Action::Medicine));
+  cleanOnly(s, 14);
+  TEST_ASSERT_FALSE(s.sick);
+  cleanOnly(s, 1);             // still hungry at the next care mistake
+  TEST_ASSERT_TRUE(s.sick);
+}
+
+static void test_care_starts_the_12_hours_again() {
+  PetState s = fresh();
+  tickUntilStarving(s);
+  cleanOnly(s, 12 * 60 - 2);   // one minute short of falling sick
+  lookAfter(s);
+  s.fullness = 1;
+  tickUntilStarving(s);        // the 1st minute of a new streak
+  cleanOnly(s, 12 * 60 - 2);
+  TEST_ASSERT_FALSE_MESSAGE(s.sick, "the old streak still counted");
+  cleanOnly(s, 1);
+  TEST_ASSERT_TRUE(s.sick);
+}
+
+static void test_a_week_alone_leaves_the_pet_sick_not_dead_and_one_visit_brings_it_back() {
+  PetState off = fresh();
+  PetState on = off;
+  petCatchUp(off, off.lastTickEpoch + 7 * 24 * 3600);       // the Stick off for a week
+  for (uint32_t i = 0; i < 7 * DAY; i++) petTick(on, 1);  // or on, and no one came
+  PetState pets[] = {off, on};
+  for (PetState s : pets) {
+    TEST_ASSERT_EQUAL_STRING("Adult", stageName(s.stage));
+    TEST_ASSERT_EQUAL_STRING("Scruffy", formName(s.form));
+    TEST_ASSERT_TRUE(s.sick);
+    TEST_ASSERT_EQUAL(0, s.fullness);
+    TEST_ASSERT_EQUAL(0, s.happiness);
+    TEST_ASSERT_EQUAL(0, s.hygiene);
+    TEST_ASSERT_EQUAL(MAX_POOPS, s.poops);
+    TEST_ASSERT_TRUE(petNeedsCare(s));
+    lookAfter(s);
+    TEST_ASSERT_FALSE(s.sick);
+    TEST_ASSERT_FALSE(petNeedsCare(s));
+    const uint16_t mistakes = s.careMistakes;
+    petTick(s, 3 * 60);        // it stays well until the next visit
+    TEST_ASSERT_FALSE(s.sick);
+    TEST_ASSERT_EQUAL(mistakes, s.careMistakes);
+  }
+}
+
+// Two months is longer than a 16-bit count of minutes in a row can hold.
+static void test_two_months_alone_still_count_a_care_mistake_every_15_minutes() {
+  PetState s = fresh();
+  s.fullness = 1;
+  tickUntilStarving(s);        // the 1st neglected minute, and the pet's first
+  petTick(s, 60 * DAY);
+  TEST_ASSERT_EQUAL((1 + 60 * DAY) / 15, s.careMistakes);
+  TEST_ASSERT_TRUE(s.sick);
+  TEST_ASSERT_EQUAL_STRING("Elder", stageName(s.stage));
 }
 
 // ---- Invariants (ARCHITECTURE.md section 8), checked over random sequences
@@ -337,7 +560,8 @@ static uint32_t randomMinutes() {
   return rnd(SPANS[rnd(4)] + 1);
 }
 
-// A pet anywhere in its legal range, with its minute counters scrambled by some time.
+// A hatched pet anywhere in its legal range, with its minute counters scrambled by some time.
+// Its random age is up to 22 days, so its first ticks grow it a stage a minute to match.
 static PetState randomPet() {
   PetState s = petNew(rnd(2000000000));
   s.fullness = rnd(STAT_MAX + 1);
@@ -348,19 +572,17 @@ static PetState randomPet() {
   s.asleep = rnd(2);
   s.sick = rnd(2);
   s.careMistakes = rnd(100);
-  s.ageMinutes = rnd(100000);
-  petTick(s, rnd(600));
+  s.ageMinutes = HATCH_MINUTES + rnd(22 * DAY);
+  petTick(s, 1 + rnd(600));
   return s;
 }
 
-// One random step: a tick or an action. Returns true when it was an action.
-static bool randomStep(PetState& s) {
+static void randomStep(PetState& s) {
   if (rnd(2)) {
     petTick(s, randomMinutes());
-    return false;
+  } else {
+    petApply(s, randomAction());
   }
-  petApply(s, randomAction());
-  return true;
 }
 
 static char where[48];
@@ -422,17 +644,16 @@ static void test_catch_up_equals_live_ticks_however_the_calls_split_the_time() {
   }
 }
 
-static void test_invariant_3_a_gone_pet_ignores_ticks_and_actions() {
+static void test_invariant_3_one_visit_of_care_brings_any_pet_back_to_health() {
   rng = 0x3456789u;
   for (int run = 0; run < RUNS; run++) {
     PetState s = randomPet();
-    s.stage = Stage::Gone;
-    const PetState gone = s;
     for (int step = 0; step < STEPS; step++) {
-      petTick(s, randomMinutes());
-      petCatchUp(s, rnd(UINT32_MAX));
-      TEST_ASSERT_FALSE_MESSAGE(petApply(s, randomAction()), at(run, step));
-      TEST_ASSERT_TRUE_MESSAGE(s == gone, at(run, step));
+      randomStep(s);
+      PetState visited = s;
+      lookAfter(visited);
+      TEST_ASSERT_FALSE_MESSAGE(visited.sick, at(run, step));
+      TEST_ASSERT_FALSE_MESSAGE(petNeedsCare(visited), at(run, step));
     }
   }
 }
@@ -453,7 +674,9 @@ static void test_invariant_4_actions_never_change_age_or_last_tick_time() {
 
 int main() {
   UNITY_BEGIN();
-  RUN_TEST(test_a_new_pet_is_a_healthy_awake_baby);
+  RUN_TEST(test_a_new_pet_is_an_egg_with_healthy_stats);
+  RUN_TEST(test_the_egg_hatches_into_a_baby_after_exactly_5_minutes);
+  RUN_TEST(test_an_egg_takes_no_care_and_its_stats_hold_until_it_hatches);
   RUN_TEST(test_an_awake_hour_lowers_each_stat_at_its_rate);
   RUN_TEST(test_fullness_drops_exactly_15_every_awake_hour);
   RUN_TEST(test_a_poop_comes_every_3_awake_hours_and_they_stop_at_4);
@@ -472,18 +695,29 @@ int main() {
   RUN_TEST(test_a_sick_pet_will_not_play_but_takes_other_care);
   RUN_TEST(test_catch_up_counts_whole_minutes_and_keeps_the_seconds_left_over);
   RUN_TEST(test_a_clock_that_went_backwards_keeps_the_stats_and_counts_from_now);
-  RUN_TEST(test_a_month_away_ages_the_pet_exactly_7_days);
-  RUN_TEST(test_a_week_away_is_not_capped);
+  RUN_TEST(test_a_month_away_counts_only_the_last_7_days);
+  RUN_TEST(test_a_week_away_is_not_capped_and_a_minute_more_is);
   RUN_TEST(test_a_new_pet_needs_no_care);
   RUN_TEST(test_any_stat_under_25_needs_care);
   RUN_TEST(test_a_sleeping_pet_low_on_energy_needs_nothing_it_is_resting);
   RUN_TEST(test_a_sick_pet_or_3_poops_need_care);
   RUN_TEST(test_four_awake_hours_leave_a_new_pet_hungry_enough_to_need_care);
-  RUN_TEST(test_a_gone_pet_needs_nothing);
-  RUN_TEST(test_catch_up_equals_live_ticks_however_the_calls_split_the_time);
+  RUN_TEST(test_a_cared_for_pet_grows_at_5_minutes_1_day_3_days_and_6_days);
+  RUN_TEST(test_six_days_of_visits_every_3_hours_grow_a_golden_adult);
+  RUN_TEST(test_six_days_of_visits_every_7_and_a_half_hours_grow_a_tabby_adult);
+  RUN_TEST(test_six_days_of_visits_every_9_hours_grow_a_scruffy_adult);
+  RUN_TEST(test_the_adult_form_is_picked_by_the_care_mistakes_at_6_days);
+  RUN_TEST(test_an_adult_keeps_its_form_until_it_becomes_an_elder_at_14_days);
+  RUN_TEST(test_an_elder_stays_an_elder);
+  RUN_TEST(test_12_hours_of_neglect_in_a_row_make_the_pet_sick_whatever_it_needs);
+  RUN_TEST(test_medicine_alone_cures_the_pet_for_15_minutes_while_the_neglect_goes_on);
+  RUN_TEST(test_care_starts_the_12_hours_again);
+  RUN_TEST(test_a_week_alone_leaves_the_pet_sick_not_dead_and_one_visit_brings_it_back);
+  RUN_TEST(test_two_months_alone_still_count_a_care_mistake_every_15_minutes);
   RUN_TEST(test_invariant_1_stats_stay_in_0_to_100_and_poops_in_0_to_4);
   RUN_TEST(test_invariant_2_one_long_tick_equals_two_ticks_that_add_up);
-  RUN_TEST(test_invariant_3_a_gone_pet_ignores_ticks_and_actions);
+  RUN_TEST(test_catch_up_equals_live_ticks_however_the_calls_split_the_time);
+  RUN_TEST(test_invariant_3_one_visit_of_care_brings_any_pet_back_to_health);
   RUN_TEST(test_invariant_4_actions_never_change_age_or_last_tick_time);
   return UNITY_END();
 }

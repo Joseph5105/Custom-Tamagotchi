@@ -28,3 +28,4 @@ void setClock(uint32_t epoch);
 // For the test hook's [state] line, which main.cpp prints
 const char* settingsSelName();       // "bright", "volume" or "time"
 const char* petBarName();            // "hidden", or the selected action-bar icon
+uint32_t    petBobGapMs();           // the longest time between two bobs since the last call

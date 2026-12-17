@@ -1,15 +1,18 @@
 #include <M5Unified.h>
+#include <algorithm>
 #include <optional>
 #include "display.h"
 #include "input.h"
 #include "pet.h"
 #include "screen.h"
+#include "sound.h"
 #include "sprites.h"
 
-constexpr int SCALE = 4;                  // each sprite pixel = 4x4 screen pixels
+constexpr int SCALE = 4;                  // the grown kitten: each sprite pixel = 4x4 screen pixels
 constexpr int SPR_W = CAT_W * SCALE;      // 128
 constexpr int SPR_H = CAT_H * SCALE;      // 160
-constexpr int CAT_TOP = 36;               // kitten's top edge at rest
+constexpr int CAT_TOP = 36;               // the grown kitten's top edge at rest
+constexpr int PET_BOTTOM = CAT_TOP + SPR_H;  // every form stands here, centered
 constexpr int BOB_PX = 3;                 // idle bob moves it down this far
 constexpr int HOP_PX = 12;                // a hop lifts it this far
 constexpr uint16_t BG = lgfx::color565(30, 35, 60);         // soft night blue
@@ -32,26 +35,54 @@ static_assert(CAT_TOP - HOP_PX >= CUE_TOP + ICON_PX && CAT_TOP + BOB_PX + SPR_H 
 static_assert(CAT_TOP + BOB_PX + SPR_H <= POOP_TOP && POOP_TOP + ICON_PX <= 240,
               "the poops sit between the kitten and the bottom edge");
 
+// How each form is drawn: a sprite, its palette, and its size. The kitten grows by its scale.
+struct Look {
+  const uint8_t* pixels;   // w x h palette indices, row by row. 0 = transparent, 7 and 8 = eyes
+  int w, h, scale;
+  const uint16_t* palette;
+};
+
+constexpr Look LOOKS[] = {  // in Form order
+  {&EGG_PIXELS[0][0], EGG_W, EGG_H, 4, EGG_PALETTE},      // Egg
+  {&CAT_PIXELS[0][0], CAT_W, CAT_H, 2, CAT_PALETTE},      // Baby
+  {&CAT_PIXELS[0][0], CAT_W, CAT_H, 3, CAT_PALETTE},      // Child
+  {&CAT_PIXELS[0][0], CAT_W, CAT_H, 4, CAT_PALETTE},      // Teen
+  {&CAT_PIXELS[0][0], CAT_W, CAT_H, 4, GOLDEN_PALETTE},   // Golden
+  {&CAT_PIXELS[0][0], CAT_W, CAT_H, 4, TABBY_PALETTE},    // Tabby
+  {&CAT_PIXELS[0][0], CAT_W, CAT_H, 4, SCRUFFY_PALETTE},  // Scruffy
+  {&CAT_PIXELS[0][0], CAT_W, CAT_H, 4, ELDER_PALETTE},    // Elder
+};
+static_assert(sizeof(LOOKS) / sizeof(LOOKS[0]) == static_cast<int>(Form::Elder) + 1, "one look per Form");
+
+constexpr bool looksFit() {
+  for (const Look& look : LOOKS) {
+    if (look.w * look.scale > SPR_W || look.h * look.scale > SPR_H) return false;
+  }
+  return true;
+}
+static_assert(looksFit(), "every form fits in the grown kitten's place");
+
 // A bar item does a pet action, or opens the Stats screen when it has none.
 struct BarItem {
   const uint8_t (*icon)[ICON_SIZE];
-  uint16_t toneHz;                        // plays when A does the pet action
+  const Note* jingle;                     // plays when A does the pet action
   std::optional<Action> action;
 };
 
 static const BarItem BAR[] = {
-  {ICON_FEED,     2600, Action::Feed},
-  {ICON_PLAY,     3200, Action::Play},
-  {ICON_CLEAN,    2300, Action::Clean},
-  {ICON_SLEEP,     800, Action::Sleep},     // a toggle: Wake while the pet sleeps
-  {ICON_MEDICINE, 2000, Action::Medicine},  // shown only while the pet is sick
-  {ICON_STATS,       0, std::nullopt},
+  {ICON_FEED,     jingle::Eat,      Action::Feed},
+  {ICON_PLAY,     jingle::Play,     Action::Play},
+  {ICON_CLEAN,    jingle::Clean,    Action::Clean},
+  {ICON_SLEEP,    jingle::Sleep,    Action::Sleep},     // a toggle: Wake while the pet sleeps
+  {ICON_MEDICINE, jingle::Medicine, Action::Medicine},  // shown only while the pet is sick
+  {ICON_STATS,    nullptr,          std::nullopt},
 };
 constexpr int NUM_BAR = sizeof(BAR) / sizeof(BAR[0]);
 
 // Animation state
 static bool bobUp = false;                // 2-frame idle bob
 static uint32_t lastBob = 0;
+static uint32_t bobGapMs = 0;             // the longest time between two bobs, for [state]
 static uint32_t hopUntil = 0;             // cat is mid-hop until this time
 static uint32_t blinkUntil = 0;           // eyes closed until this time
 static uint32_t lastBlink = 0;
@@ -82,17 +113,21 @@ static int nextShown(int i) {
   return i;
 }
 
-static void drawCat(int top, bool eyesClosed) {
-  int left = (canvas.width() - SPR_W) / 2;
-  for (int y = 0; y < CAT_H; y++) {
-    for (int x = 0; x < CAT_W; x++) {
-      uint8_t idx = CAT_PIXELS[y][x];
+// The pet in its form, standing on `bottom`
+static void drawPet(int bottom, bool eyesClosed) {
+  const Look& look = LOOKS[static_cast<uint8_t>(pet.form)];
+  const int left = (canvas.width() - look.w * look.scale) / 2;
+  const int top = bottom - look.h * look.scale;
+  for (int y = 0; y < look.h; y++) {
+    for (int x = 0; x < look.w; x++) {
+      uint8_t idx = look.pixels[y * look.w + x];
       if (idx == 0) continue;             // transparent
-      // Blink: draw eyes (7) and shine (8) as fur, with an outline line in the middle row
+      // Blink: draw the kitten's eyes (7) and shine (8) as fur, with an outline line in the middle row
       if (eyesClosed && (idx == 7 || idx == 8)) {
         idx = (y == 13) ? 1 : 2;
       }
-      canvas.fillRect(left + x * SCALE, top + y * SCALE, SCALE, SCALE, CAT_PALETTE[idx]);
+      canvas.fillRect(left + x * look.scale, top + y * look.scale, look.scale, look.scale,
+                      look.palette[idx]);
     }
   }
 }
@@ -151,7 +186,7 @@ static void redraw(uint32_t now) {
   if (now < hopUntil) y = -HOP_PX;
   canvas.fillScreen(pet.asleep ? BG_ASLEEP : BG);
   drawCondition();
-  drawCat(CAT_TOP + y, pet.asleep || now < blinkUntil);
+  drawPet(PET_BOTTOM + y, pet.asleep || now < blinkUntil);
   if (barShown) drawBar();
   canvas.pushSprite(0, 0);
 }
@@ -165,8 +200,15 @@ const char* petBarName() {
   return barShown ? itemName(selected) : "hidden";
 }
 
+uint32_t petBobGapMs() {
+  const uint32_t gap = bobGapMs;
+  bobGapMs = 0;
+  return gap;
+}
+
 static void petEnter() {
-  redraw(millis());
+  lastBob = millis();  // the time on other screens is no gap in the bob
+  redraw(lastBob);
 }
 
 static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
@@ -176,6 +218,7 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
 
   // Idle bob every half second
   if (now - lastBob > 500) {
+    bobGapMs = std::max(bobGapMs, now - lastBob);
     lastBob = now;
     bobUp = !bobUp;
     dirty = true;
@@ -193,7 +236,7 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
     if (in.bPress) {                      // B: next icon, wrapping after Stats
       selected = nextShown(selected);
       barInputAt = now;
-      M5.Speaker.tone(1200, 30);
+      soundTone(1200, 30);
       Serial.printf("Bar: %s\n", itemName(selected));
       dirty = true;
     } else if (in.aClick) {               // A: do the selected item
@@ -201,17 +244,17 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
       std::optional<Action> action = itemAction(selected);
       if (!action) return ScreenId::Stats;  // exit() hides the bar
       if (petApply(pet, *action)) {
-        M5.Speaker.tone(BAR[selected].toneHz, 100);
+        soundPlay(BAR[selected].jingle);
         hopUntil = now + 200;
         Serial.printf("Action: %s\n", name);
       } else {
-        M5.Speaker.tone(300, 150);        // low buzz: the pet won't do that now
+        soundTone(300, 150);              // low buzz: the pet won't do that now
         Serial.printf("Action: %s (refused)\n", name);
       }
       hideBar("action");
       dirty = true;
     } else if (in.pwrClick) {
-      M5.Speaker.tone(800, 40);
+      soundTone(800, 40);
       hideBar("pwr");
       dirty = true;
     } else if (now - barInputAt >= BAR_TIMEOUT_MS) {
@@ -222,16 +265,16 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
     barShown = true;
     if (!itemShown(selected)) selected = nextShown(selected);  // Medicine left once cured
     barInputAt = now;
-    M5.Speaker.tone(1200, 30);
+    soundTone(1200, 30);
     Serial.println("Bar: show");
     dirty = true;
   } else if (in.aClick) {                 // A (front), short press: hop with a happy chirp
-    M5.Speaker.tone(2000, 80);
+    soundTone(2000, 80);
     hopUntil = now + 200;
     dirty = true;
     Serial.println("BtnA: hop");
   } else if (in.pwrClick) {               // PWR (left side): little squeak
-    M5.Speaker.tone(3000, 60);
+    soundTone(3000, 60);
     Serial.println("BtnPWR: squeak");
   }
 

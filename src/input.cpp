@@ -12,7 +12,7 @@ InputEvents readInput() {
 #ifdef TAMA_TEST_HOOK
   // Test build only: one serial character = one button event.
   //   a = A click, A = A hold, b = B press, p = PWR click, ? = print state,
-  //   t = time warp (the pet lives an hour), n = new pet,
+  //   t = time warp (the pet lives an hour), m = the pet lives a minute, n = new pet,
   //   f = power's timers in seconds, u = power acts as if unplugged (both last until a reset)
   // One event per loop, so a burst like "bbb" acts as three separate presses.
   if (Serial.available()) {
@@ -24,6 +24,7 @@ InputEvents readInput() {
       case 'p': in.pwrClick = true; break;
       case '?': in.query = true;    break;
       case 't': in.timeWarp = true; break;
+      case 'm': in.minuteWarp = true; break;
       case 'n': in.newPet = true;   break;
       case 'f': in.fastPower = true; break;
       case 'u': in.unplugged = true; break;

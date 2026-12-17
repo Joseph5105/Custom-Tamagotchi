@@ -6,6 +6,7 @@
 #include "input.h"
 #include "screen.h"
 #include "settings.h"
+#include "sound.h"
 #include "storage.h"
 
 enum Item { ITEM_BRIGHTNESS, ITEM_VOLUME, ITEM_TIME, NUM_ITEMS };
@@ -229,14 +230,14 @@ static void settingsEnter() {
 static bool editorUpdate(const InputEvents& in) {
   if (in.aHold || in.pwrClick) {
     closeEditor();
-    M5.Speaker.tone(2000, 60);
+    soundTone(2000, 60);
   } else if (in.bPress) {
     field = Field((field + 1) % NUM_FIELDS);
-    M5.Speaker.tone(1200, 30);
+    soundTone(1200, 30);
     Serial.printf("Clock: field %s\n", FIELD_NAMES[field]);
   } else if (in.aClick) {
     addOne(field);
-    M5.Speaker.tone(2000, 30);
+    soundTone(2000, 30);
     printDraft("");
   } else {
     return false;
@@ -253,7 +254,7 @@ static ScreenId settingsUpdate(const InputEvents& in, uint32_t now) {
     return ScreenId::Pet;  // settingsExit() saves
   } else if (in.bPress) {  // next item
     selected = (selected + 1) % NUM_ITEMS;
-    M5.Speaker.tone(1200, 30);
+    soundTone(1200, 30);
     dirty = true;
   } else if (in.aClick) {  // change value
     if (selected == ITEM_BRIGHTNESS) {
@@ -264,7 +265,7 @@ static ScreenId settingsUpdate(const InputEvents& in, uint32_t now) {
       openEditor();
     }
     applySettings();
-    M5.Speaker.tone(2000, 60);  // plays at the new volume, so you can hear it
+    soundTone(2000, 60);  // plays at the new volume, so you can hear it
     dirty = true;
   }
 

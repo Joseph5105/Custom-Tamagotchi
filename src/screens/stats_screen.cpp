@@ -1,4 +1,5 @@
 #include <M5Unified.h>
+#include <string.h>
 #include "display.h"
 #include "input.h"
 #include "pet.h"
@@ -48,7 +49,14 @@ static void drawStats() {
   canvas.drawFastHLine(6, y, canvas.width() - 12, DIM);
   y += 8;
   const int step = 14;
-  row(y, "Stage", stageName(pet.stage)); y += step;
+  const char* stage = stageName(pet.stage);
+  const char* form = formName(pet.form);
+  if (strcmp(stage, form)) {
+    snprintf(buf, sizeof(buf), "%s (%s)", stage, form);  // Adult (Tabby)
+  } else {
+    snprintf(buf, sizeof(buf), "%s", stage);
+  }
+  row(y, "Stage", buf); y += step;
   uint32_t m = pet.ageMinutes;
   if (m < 24 * 60) {
     snprintf(buf, sizeof(buf), "%luh %02lum", (unsigned long)(m / 60), (unsigned long)(m % 60));

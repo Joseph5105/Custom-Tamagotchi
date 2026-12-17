@@ -19,8 +19,8 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 4. Pet model: stats that decay, care actions, Stats screen, native tests | ✅ Done |
 | 5. Save data + RTC catch-up, Set clock | ✅ Done |
 | 6. Dim, screen off, deep sleep, hourly care check | ✅ Done (a night's battery drain not measured yet) |
-| 7. Evolution, jingles, sound clips | ⏭️ Next |
-| 8. Wi-Fi companion web app | ⬜ |
+| 7. Egg, evolution, neglect sickness, jingles | ✅ Done (sound clips not built) |
+| 8. Wi-Fi companion web app | ⏭️ Next |
 
 ---
 
@@ -65,10 +65,23 @@ The pet has four stats from 0 to 100: fullness, happiness, hygiene, and energy. 
 | 💤 Sleep / Wake | Puts the pet to sleep, or wakes it. Asleep, it regains energy and wakes by itself when rested. The icon reads Wake while it sleeps |
 | ➕ Medicine | Cures a sick pet. It appears on the bar only while the pet is sick |
 
-A sleeping pet refuses everything but Wake. A refused action buzzes instead of hopping.
+A sleeping pet refuses everything but Wake. A refused action buzzes instead of hopping. Each action plays its own short jingle.
 Leave a stat at 0, or 3 poops, for 15 minutes and that counts as a care mistake. A pet left dirty that long also gets sick.
 The icons at the top of the pet screen show what the pet needs. Poops sit along the bottom.
+Neglect the pet for 12 hours in a row (a stat stuck at 0, or 3 poops) and it gets sick, whatever it needs. It never dies. Any care that fixes the need ends the streak, and Medicine cures it.
 The pet is saved to flash. Turn the Stick off and on and it comes back as you left it, and it lives the time it was off (up to 7 days), so set the clock first: hold A, B twice to Time, A. Without a set clock, the pet simply picks up where it stopped.
+
+### Growing up
+
+A new pet is an egg. It hatches 5 minutes later and grows by age: Baby, Child at 1 day, Teen at 3 days, Adult at 6 days, Elder at 14 days. The kitten gets bigger as it grows. At 6 days, its care mistakes so far pick the adult it becomes:
+
+| Care mistakes | Adult |
+|---|---|
+| 24 or fewer | Golden |
+| 25 to 72 | Tabby |
+| 73 or more | Scruffy |
+
+An egg takes no care: it refuses every action, and nothing decays. Hatching and growing up each play a jingle. An Elder stays an Elder. The Stats screen shows the stage and, for an adult, its form.
 
 The Settings screen also shows live **battery %/voltage, charging state, date, uptime, free RAM and chip model**.
 The same info prints once a second to `pio device monitor` while Settings is open.
@@ -106,7 +119,7 @@ ls /dev/cu.*
 ~/.platformio/penv/bin/pio run -t upload
 ```
 
-Expected result: the orange kitten appears and bobs. Press A (front) and it hops, and `pio device monitor` prints `BtnA: hop`.
+Expected result: on a first upload an egg appears and bobs, and 5 minutes later it hatches into a small orange kitten with a jingle. (A Stick with a saved pet shows that pet.) Press A (front) and it hops, and `pio device monitor` prints `BtnA: hop`.
 
 > **Tip:** to type `pio` instead of the full path, add this line to `~/.zshrc` and open a new terminal:
 > ```bash
@@ -151,20 +164,22 @@ Custom-Tamagotchi/
 │   ├── save_format.cpp # The pet save's bytes and CRC (no M5 code)
 │   ├── clock.cpp      # What time it is: the RTC, or counting on from the save
 │   ├── power.cpp      # Dim, screen off, deep sleep, and the wake (button A or the hourly timer)
-│   ├── pet.cpp        # The pet's rules: decay rates, catch-up, and the action table (no M5 code)
+│   ├── sound.cpp      # The non-blocking melody player and the jingles. The only code that uses the speaker
+│   ├── pet.cpp        # The pet's rules: decay rates, catch-up, the action table, and the growth table (no M5 code)
 │   └── screens/
-│       ├── pet_screen.cpp       # The kitten (bob, blink, hop, squeak), its condition, and the action bar
+│       ├── pet_screen.cpp       # The pet in its form (bob, blink, hop, squeak), its condition, and the action bar
 │       ├── stats_screen.cpp     # The Stats screen
 │       └── settings_screen.cpp  # The Settings screen and Set clock
 ├── include/
-│   ├── pet.h          # The pet model: PetState, petNew, petTick, petCatchUp, petApply
+│   ├── pet.h          # The pet model: PetState, petNew, petTick, petCatchUp, petApply, petGrowUp
 │   ├── storage.h      # loadSettings/saveSettings, loadPet/savePet
 │   ├── save_format.h  # encodeSave/decodeSave
 │   ├── clock.h        # clockNow, clockSet
 │   ├── calendar.h     # Calendar date <-> Unix seconds (no M5 code)
 │   ├── power.h        # powerBoot/powerBegin/powerUpdate/powerSleep
+│   ├── sound.h        # soundPlay/soundTone/soundUpdate, Note {hz, ms}, the jingles
 │   ├── idle.h         # When to dim, turn off, and sleep (no M5 code)
-│   ├── sprites.h      # Kitten and action-bar icon pixel art + color palettes
+│   ├── sprites.h      # Kitten, egg, and action-bar icon pixel art + a color palette per form
 │   ├── display.h      # The shared canvas
 │   ├── input.h        # InputEvents
 │   ├── screen.h       # ScreenId + Screen {enter, update, exit}
@@ -216,7 +231,7 @@ To add a library, append it to `lib_deps`. PlatformIO downloads it on the next b
 | Button A (front) | `M5.BtnA.wasPressed()`, `.isPressed()`, `.wasHold()` |
 | Button B (side) | `M5.BtnB.wasPressed()` |
 | Power button | `M5.BtnPWR.wasClicked()` |
-| Buzzer | `M5.Speaker.tone(freqHz, ms)`, `M5.Speaker.playRaw(...)` for clips |
+| Buzzer | `soundPlay(jingle::Hatch)` or `soundTone(freqHz, ms)` (`include/sound.h`), over `M5.Speaker.tone()`. Neither blocks |
 | Real-time clock | `clockNow()` / `clockSet()` (`include/clock.h`), over `M5.Rtc` |
 | Battery | `M5.Power.getBatteryLevel()`, `M5.Power.isCharging()` |
 | Save data | `loadPet()` / `savePet()` (`include/storage.h`), over `Preferences` |
@@ -231,18 +246,18 @@ Full specs and pinout are in [ARCHITECTURE.md § Hardware](ARCHITECTURE.md#4--ha
 
 ## Development Guidelines
 
-- **Never block the loop.** Use `millis()` timers instead of long `delay()` calls, so buttons and animations stay responsive.
+- **Never block the loop.** Use `millis()` timers instead of long `delay()` calls, so buttons and animations stay responsive. Sound goes through `sound.h`, which plays a melody a note per loop.
   ```cpp
   static uint32_t last = 0;
   if (millis() - last > 1000) { last = millis(); /* tick stats */ }
   ```
 - **Keep `main.cpp` thin** as the project grows. The planned modules and who owns what are in [ARCHITECTURE.md § 7](ARCHITECTURE.md#7--module-map).
-- **Sprites:** draw small (the kitten is 32×40) and scale up when drawing (the kitten uses ×4). Make them with Piskel → image2cpp. Store them as `const` arrays so they live in flash, not RAM.
+- **Sprites:** draw small (the kitten is 32×40) and scale up when drawing (×2 for a Baby, ×3 for a Child, ×4 grown). Make them with Piskel → image2cpp. Store them as `const` arrays so they live in flash, not RAM.
 - **Save sparingly.** Flash wears out with heavy writing, so save pet state every few minutes or on sleep, not every loop.
 - **Watch the budget.** `pio run` prints RAM and flash use. Current usage is 9% RAM and 43% of the program slot.
 - **Commit after each milestone.** Before committing a firmware change, run the device regression (`.claude/skills/verify-tamagotchi/scripts/regress.py`, test build flashed).
 - **Keep the pet rules in `pet.cpp`, free of M5 code,** so `pio test -e native` can test them on your Mac. Run it after any change to `pet.h`, `pet.cpp`, or the save format.
-- **Changing `PetState`'s fields changes the save.** Bump `PET_VERSION` and update the pinned bytes in `test/test_save/`. An old save then reads as "no save" and the Stick starts a new pet.
+- **Changing `PetState`'s fields changes the save.** Bump `PET_VERSION`, update the pinned bytes in `test/test_save/`, and teach `eachField()` in `save_format.cpp` the old layout, so an old save still loads (M7 does this for version 1). A version it doesn't know reads as "no save" and the Stick starts a new pet.
 
 ---
 

@@ -1,4 +1,5 @@
 #include <M5Unified.h>
+#include <algorithm>
 #include "calendar.h"
 #include "clock.h"
 #include "display.h"
@@ -7,12 +8,21 @@
 #include "power.h"
 #include "screen.h"
 #include "settings.h"
+#include "sound.h"
 #include "storage.h"
 
 constexpr uint32_t SAVE_EVERY_MS = 5 * 60000;
 
 PetState pet;
 static uint32_t lastSaveMs = 0;  // when main last asked storage to save the pet
+static uint32_t lastLoopMs = 0;  // when the last loop() began
+static uint32_t loopGapMs = 0;   // the longest time between two loops since the last [state]
+
+// What reaching each stage plays. Only a new pet is an Egg, and it is quiet.
+static const Note* const STAGE_JINGLES[] = {  // in Stage order
+  nullptr, jingle::Hatch, jingle::Evolve, jingle::Evolve, jingle::Evolve, jingle::Evolve};
+static_assert(sizeof(STAGE_JINGLES) / sizeof(STAGE_JINGLES[0]) == static_cast<int>(Stage::Elder) + 1,
+              "one jingle per Stage");
 
 struct ScreenEntry {
   const char* mode;  // the screen's name in the [state] line
@@ -26,10 +36,12 @@ static const ScreenEntry& entry(ScreenId id) { return SCREENS[static_cast<uint8_
 static const Screen& screen(ScreenId id) { return *entry(id).screen; }
 
 // Test hook: one [state] line. Add new fields at the end so older recipes still match.
+// bob_ms and loop_ms are the longest gaps since the last [state], which this line resets.
 static void printState() {
   Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s stage=%s full=%u happy=%u"
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
-                " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld\n",
+                " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
+                " form=%s sound=%d bob_ms=%lu loop_ms=%lu\n",
                 entry(current).mode,
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
                 settingsSelName(), petBarName(), stageName(pet.stage), pet.fullness,
@@ -37,7 +49,10 @@ static void printState() {
                 (unsigned long)pet.ageMinutes, pet.careMistakes, (unsigned long)clockNow(),
                 clockFromRtc() ? "rtc" : "millis", (unsigned long)pet.lastTickEpoch,
                 (int)M5.getBoard(), POWER_NAMES[static_cast<uint8_t>(powerState())], powerOnUsb(),
-                (int)M5.Power.Axp192.getVBUSCurrent(), (long)M5.Power.getBatteryCurrent());
+                (int)M5.Power.Axp192.getVBUSCurrent(), (long)M5.Power.getBatteryCurrent(),
+                formName(pet.form), soundPlaying(), (unsigned long)petBobGapMs(),
+                (unsigned long)loopGapMs);
+  loopGapMs = 0;
 }
 
 static void save(const char* why) {
@@ -47,6 +62,13 @@ static void save(const char* why) {
     case SaveResult::Written:   Serial.printf("Saved: %s\n", why); break;
     case SaveResult::Failed:    Serial.printf("Save failed: %s\n", why); break;
   }
+}
+
+// The pet hatched or grew: say so, play its jingle, and save at once.
+static void grew(Stage was) {
+  Serial.printf("Stage: %s -> %s, form %s\n", stageName(was), stageName(pet.stage), formName(pet.form));
+  if (const Note* tune = STAGE_JINGLES[static_cast<uint8_t>(pet.stage)]) soundPlay(tune);
+  save("stage");
 }
 
 void setClock(uint32_t epoch) {
@@ -85,9 +107,12 @@ void setup() {
   // Otherwise the screen stays dark, and the first loop puts the Stick back to sleep.
   const bool care = wake == Wake::Timer && petNeedsCare(pet);
   if (wake == Wake::Timer) Serial.printf("Care: %s\n", care ? "needed" : "none");
-  powerBegin(wake, wake != Wake::Timer || care);
+  const bool lit = wake != Wake::Timer || care;
+  powerBegin(wake, lit);
   applySettings();
-  if (care) M5.Speaker.tone(2400, 300);
+  if (care) soundPlay(jingle::Care);
+  // It hatched or grew while the Stick was off. A dark timer wake keeps that for later.
+  if (lit && saved && pet.stage != saved->stage) grew(saved->stage);
 
   displayBegin();
   screen(current).enter();
@@ -95,7 +120,12 @@ void setup() {
 }
 
 void loop() {
+  const uint32_t loopMs = millis();
+  if (lastLoopMs) loopGapMs = std::max(loopGapMs, loopMs - lastLoopMs);
+  lastLoopMs = loopMs;
+
   M5.update();
+  soundUpdate();
   InputEvents in = readInput();
   uint32_t now = millis();
 
@@ -103,9 +133,11 @@ void loop() {
   if (in.unplugged) powerUnplugged();
 
   // Time passes a minute at a time, through the same catch-up as at boot.
-  // The test hook's t adds an hour.
+  // The test hook's t adds an hour, and m a minute.
+  const Stage was = pet.stage;
   petCatchUp(pet, clockNow());
   if (in.timeWarp) petTick(pet, 60);
+  if (in.minuteWarp) petTick(pet, 1);
 
   // Dim, screen off, and deep sleep when idle (section 11). A press that wakes the screen is
   // cleared from `in`, so it does nothing else. Sleeping leaves the screen, as a screen change
@@ -130,8 +162,9 @@ void loop() {
   // The only place the screen changes. Nothing draws while the screen is off.
   ScreenId next = power == PowerState::Off ? current : screen(current).update(in, now);
   if (pet != before) save("change");
+  if (pet.stage != was) grew(was);
   if (next != current) {
-    M5.Speaker.tone(1500, 60);
+    soundTone(1500, 60);
     screen(current).exit();
     current = next;
     screen(current).enter();

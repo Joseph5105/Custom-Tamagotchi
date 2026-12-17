@@ -9,6 +9,8 @@ The pet is saved to flash, so it survives a reset, a power-off, and a new firmwa
 - `save-screen`: time passing (`t`) is not written at once. The next screen change writes it (`Saved: screen`), and closing a screen with nothing new writes nothing.
 - `save-boot`: a reset with nothing to catch up writes nothing at boot.
 - `save-timer`: 5 minutes after the last save, a changed pet is written (`Saved: timer`). Not in `regress.py`, because it takes 5 minutes. Run it by hand (below).
+- `save-stage`: a stage change (hatching, growing up) is written at once (`Saved: stage`), so a reset can't play its jingle twice. `regress.py` checks it in `egg` and `grow-and-neglect`.
+- `save-v1`: milestone 7 saves version 2 (33 bytes). A version 1 save (31 bytes, milestones 5 and 6) still loads: the boot prints `Pet: save v1 read as v2`, the pet keeps every value and takes its stage's form, and `Saved: boot` writes it back as version 2. Not in `regress.py`, which can't make a v1 save. Proven once on the operator's pet: `.claude/verify-evidence/migrate-v1-20261213-235010.log` (local).
 
 ## How to get to it (user POV)
 
@@ -22,9 +24,9 @@ Preconditions:
 - These recipes replace the user's pet. Copy the NVS first and write it back after (SKILL.md, Cleanup), or run `regress.py`, which does both.
 - `LOG=.claude/verify-evidence/save-catchup-$(date +%Y%m%d-%H%M%S).log`
 
-- **Catch-up while off.** Run `DRIVE --reset --log $LOG 'send:n' 'expect:Pet: new' 'send:bba' 'expect:Action: Play' 'send:bbba' 'expect:Action: Sleep' 'send:?' 'expect:full=75 happy=100 hyg=95 energy=90 poops=0 asleep=1 sick=0 age=0'`, then at once `caffeinate -i ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/drive.py --reset --hold 130 --log $LOG 'send:?' 'expect:[state]'`. With `clock=rtc`, the boot prints `Pet: loaded, caught up 2 min` (or 3), and the second `[state]` shows `age=` that many minutes, `energy=` 90 plus 2 a minute, the other stats unchanged, and `last=` moved 60 s a minute, within the minute before `epoch=`. With `clock=millis`, nothing moved.
-- **What saves.** Run `DRIVE --reset --log $LOG 'send:n' 'expect:Saved: change' 'send:ba' 'expect:Saved: change' 'send:ba' 'expect:Action: Feed' 'send:t' 'send:bbbbba' 'expect:Saved: screen' 'send:a' 'expect:Close stats' 'send:?' 'expect:full=85'`. Check the transcript: no `Saved` after the second Feed, after `t`, or after `Close stats`. Then `DRIVE --reset --log $LOG 'send:?' 'expect:full=85'`, and check the boot printed `caught up 0 min` and no `Saved: boot`.
-- **The 5-minute save.** Run `caffeinate -i ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/drive.py --reset --log $LOG --timeout 330 'send:n' 'expect:Saved: timer'`. Exit `0`: the pet aged 5 minutes and nothing else saved it.
+- **Catch-up while off.** Run `DRIVE --reset --log $LOG 'send:nmmmmm' 'expect:Stage: Egg -> Baby' 'send:bba' 'expect:Action: Play' 'send:bbba' 'expect:Action: Sleep' 'send:?' 'expect:full=75 happy=100 hyg=95 energy=90 poops=0 asleep=1 sick=0 age=5'`, then at once `caffeinate -i ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/drive.py --reset --hold 130 --log $LOG 'send:?' 'expect:[state]'`. With `clock=rtc`, the boot prints `Pet: loaded, caught up 2 min` (or 3), and the second `[state]` shows `age=` 5 plus that many minutes, `energy=` 90 plus 2 a minute, the other stats unchanged, and `last=` moved 60 s a minute, within the minute before `epoch=`. With `clock=millis`, nothing moved.
+- **What saves.** Run `DRIVE --reset --log $LOG 'send:nmmmmm' 'expect:Saved: stage' 'send:ba' 'expect:Saved: change' 'send:ba' 'expect:Action: Feed' 'send:t' 'send:bbbbba' 'expect:Saved: screen' 'send:a' 'expect:Close stats' 'send:?' 'expect:full=85'`. Check the transcript: no `Saved` after the second Feed, after `t`, or after `Close stats`. Then `DRIVE --reset --log $LOG 'send:?' 'expect:full=85'`, and check the boot printed `caught up 0 min` and no `Saved: boot`.
+- **The 5-minute save.** Run `caffeinate -i ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/drive.py --reset --log $LOG --timeout 330 'send:nmmmmm' 'expect:Saved: timer'`. Exit `0`: the pet aged 5 minutes and nothing else saved it.
 
 `regress.py` runs the first two as `save-catchup` and `save-triggers`.
 
