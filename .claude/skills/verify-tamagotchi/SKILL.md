@@ -102,6 +102,13 @@ Without `--stick` it checks the broker from this Mac on throwaway topics, with n
 .claude/mqtt-venv/bin/python .claude/skills/verify-tamagotchi/scripts/online_check.py [--stick]
 ```
 
+The page online (10c) has a script that needs no Stick. A fake Stick on the real broker publishes a pet and answers actions, and headless Chrome runs the page at its GitHub Pages URL, served from this checkout. It reads `.claude/online.env` too, and its venv adds Playwright. See [`features/online-page.md`](features/online-page.md).
+
+```bash
+python3 -m venv .claude/page-venv && .claude/page-venv/bin/pip install paho-mqtt==2.2.0 playwright==1.66.0
+.claude/page-venv/bin/python .claude/skills/verify-tamagotchi/scripts/page_check.py
+```
+
 The recipes overwrite the user's pet, so `regress.py` saves it first. Before any recipe, esptool copies the NVS partition (`0x9000`, 20 KB: the settings and the pet save) to `regress-<timestamp>-nvs.bin`. At the end it puts the brightness and volume back through Settings, then writes the NVS copy back and reads it again before any boot (`-nvs-readback.bin`). The two sha1s must match, and the log records both. The last two lines, `restore` and `restore-pet`, check that the user's settings and the same pet came back. The pet then catches up on the minutes the run took, as it would after being off. After that verified restore, it deletes both `.bin` files: once a home Wi-Fi or a broker is saved, they hold those passwords in plain text, and the Stick already holds the same bytes. The log keeps the sha1s. `web_check.py` and `online_check.py --stick` restore and delete the same way. If the run dies halfway, the copy stays, so put the pet back by hand:
 
 ```bash
