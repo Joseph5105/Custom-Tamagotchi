@@ -13,11 +13,15 @@
 #include "storage.h"
 
 constexpr uint32_t SAVE_EVERY_MS = 5 * 60000;
+// A timer wake in Online checks in with the broker (ARCHITECTURE.md section 14), and sleeps again
+// by this time since boot at the latest, so Wake: timer to Power: sleep stays under 8 s.
+constexpr uint32_t CHECK_IN_MAX_MS = 7000;
 
 PetState pet;
 static uint32_t lastSaveMs = 0;  // when main last asked storage to save the pet
 static uint32_t lastLoopMs = 0;  // when the last loop() began
 static uint32_t loopGapMs = 0;   // the longest time between two loops since the last [state]
+static bool checkingIn = false;  // a timer wake in Online, until its check-in ends
 
 // What reaching each stage plays. Only a new pet is an Egg, and it is quiet.
 static const Note* const STAGE_JINGLES[] = {  // in Stage order
@@ -42,7 +46,7 @@ static void printState() {
   Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s stage=%s full=%u happy=%u"
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
-                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu\n",
+                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s\n",
                 entry(current).mode,
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
                 settingsSelName(), petBarName(), stageName(pet.stage), pet.fullness,
@@ -53,7 +57,7 @@ static void printState() {
                 (int)M5.Power.Axp192.getVBUSCurrent(), (long)M5.Power.getBatteryCurrent(),
                 formName(pet.form), soundPlaying(), (unsigned long)petBobGapMs(),
                 (unsigned long)loopGapMs, WIFI_MODE_NAMES[static_cast<uint8_t>(netMode())], netIp(), netStations(),
-                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap());
+                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink());
   loopGapMs = 0;
 }
 
@@ -110,6 +114,7 @@ void setup() {
   const bool care = wake == Wake::Timer && petNeedsCare(pet);
   if (wake == Wake::Timer) Serial.printf("Care: %s\n", care ? "needed" : "none");
   const bool lit = wake != Wake::Timer || care;
+  checkingIn = wake == Wake::Timer && settings.wifi == WifiMode::Online;
   powerBegin(wake, lit);
   applySettings();
   if (care) soundPlay(jingle::Care);
@@ -146,8 +151,17 @@ void loop() {
   // cleared from `in`, so it does nothing else. Sleeping leaves the screen, as a screen change
   // does, and saves the pet: the wake runs setup() again, which loads and catches it up.
   // A phone joined to the Stick's Wi-Fi keeps it awake. With none, it sleeps as usual, and the
-  // wake turns Wi-Fi back on, since the setting stays on.
-  const PowerState power = powerUpdate(in, now, netStations() > 0);
+  // wake turns Wi-Fi back on, since the setting stays on. A timer wake's check-in holds the sleep
+  // until it ends.
+  bool checkInHolds = false;
+  if (checkingIn) {
+    checkInHolds = netCheckingIn() && now < CHECK_IN_MAX_MS;
+    if (!checkInHolds) {
+      checkingIn = false;
+      Serial.printf("Check-in: ended at %lu ms, wifi %s, mqtt=%s\n", (unsigned long)now, netStatus(), netLink());
+    }
+  }
+  const PowerState power = powerUpdate(in, now, netStations() > 0 || checkInHolds);
   if (power == PowerState::Sleep) {
     screen(current).exit();
     save("sleep");
@@ -169,8 +183,12 @@ void loop() {
     netPost(FEED, sizeof(FEED) - 1);
   }
   if (in.webSetup) {
-    static const char SETUP[] = "ssid=tama-test-nonexistent&pass=&host=&user=&key=&tz=UTC0";
+    static const char SETUP[] = "ssid=tama-test-nonexistent&pass=&host=broker.invalid&user=stick&key=x&tz=UTC0";
     netPostSetup(SETUP, sizeof(SETUP) - 1);
+  }
+  if (in.mqttFeed) {
+    static const char FEED[] = "{\"action\":\"feed\"}";
+    netMqttMessage(FEED, sizeof(FEED) - 1);
   }
   if (std::optional<uint32_t> ntp = netNtpTime()) {
     const int64_t step = int64_t(*ntp) - clockNow();

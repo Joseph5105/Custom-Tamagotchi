@@ -16,6 +16,7 @@ InputEvents readInput() {
   //   f = power's timers in seconds, u = power acts as if unplugged (both last until a reset),
   //   w = the web app posts {"action":"feed"}, through the same code as a POST over Wi-Fi
   //   h = the setup form posts the home Wi-Fi tama-test-nonexistent, as w does for an action
+  //   q = the broker sends {"action":"feed"} on tama/<id>/action, through the same code as MQTT
   // One event per loop, so a burst like "bbb" acts as three separate presses.
   if (Serial.available()) {
     char c = Serial.read();
@@ -32,6 +33,7 @@ InputEvents readInput() {
       case 'u': in.unplugged = true; break;
       case 'w': in.webFeed = true;  break;
       case 'h': in.webSetup = true; break;
+      case 'q': in.mqttFeed = true; break;
       default: return in;  // ignore newlines and anything else
     }
     Serial.printf("[hook] %c\n", c);

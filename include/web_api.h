@@ -18,6 +18,8 @@ class ActionQueue {
     return true;
   }
 
+  bool empty() const { return count_ == 0; }
+
   std::optional<Action> pop() {
     if (count_ == 0) return std::nullopt;
     const Action a = items_[head_];
@@ -51,6 +53,27 @@ Posted postAction(ActionQueue& queue, const char* body, size_t size);
 // the actions petApply() takes now. Returns the length written, or 0 if it didn't fit in `cap`.
 constexpr size_t PET_JSON_MAX = 320;  // fits every pet, with room to spare
 size_t petJson(const PetState& s, char* out, size_t cap);
+
+// The MQTT link (ARCHITECTURE.md section 14). Each Stick picks an id of DEVICE_ID_LEN characters
+// once, and its three topics are named after it.
+constexpr size_t DEVICE_ID_LEN = 8;
+constexpr size_t TOPIC_MAX = sizeof("tama/") - 1 + DEVICE_ID_LEN + sizeof("/action");  // with its NUL
+struct Topics {
+  char state[TOPIC_MAX];   // tama/<id>/state: stateJson(), retained
+  char action[TOPIC_MAX];  // tama/<id>/action: the page's actions, QoS 1
+  char online[TOPIC_MAX];  // tama/<id>/online: "1", or "0" from the Stick or its Last Will, retained
+};
+Topics topicsFor(const char* id);
+
+// What the Stick publishes on tama/<id>/state: petJson() with "at", the Stick's clock, added at the
+// end. Returns the length written, or 0 if it didn't fit in `cap`.
+constexpr size_t STATE_JSON_MAX = PET_JSON_MAX + 16;
+size_t stateJson(const PetState& s, uint32_t at, char* out, size_t cap);
+
+// A message from the broker. Only tama/<id>/action carries actions, and its payload goes through
+// postAction(), the parser POST /api/action uses. Another topic gets 404 and queues nothing.
+Posted mqttAction(ActionQueue& queue, const Topics& topics, const char* topic, const uint8_t* payload,
+                  size_t size);
 
 // What Online needs (ARCHITECTURE.md section 14), from the local page's setup form. Each field is
 // a C string, its limit counted in bytes.

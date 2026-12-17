@@ -154,6 +154,28 @@ size_t petJson(const PetState& s, char* out, size_t cap) {
   return w.fits ? w.used : 0;
 }
 
+Topics topicsFor(const char* id) {
+  Topics t;
+  snprintf(t.state, sizeof(t.state), "tama/%s/state", id);
+  snprintf(t.action, sizeof(t.action), "tama/%s/action", id);
+  snprintf(t.online, sizeof(t.online), "tama/%s/online", id);
+  return t;
+}
+
+size_t stateJson(const PetState& s, uint32_t at, char* out, size_t cap) {
+  const size_t pet = petJson(s, out, cap);
+  if (pet == 0) return 0;
+  Writer w{out, cap, pet - 1};  // over petJson's closing brace
+  w.add(",\"at\":%lu}", (unsigned long)at);
+  return w.fits ? w.used : 0;
+}
+
+Posted mqttAction(ActionQueue& queue, const Topics& topics, const char* topic, const uint8_t* payload,
+                  size_t size) {
+  if (strcmp(topic, topics.action) != 0) return {404, std::nullopt};
+  return postAction(queue, reinterpret_cast<const char*>(payload), size);
+}
+
 SetupPosted postSetup(const char* body, size_t size) {
   SetupPosted p{200, "", nullptr, {}};
   auto refuse = [&p](int status, const char* field, const char* error) {
