@@ -56,12 +56,19 @@ CAT_W, CAT_H = 32, 40       # CAT_PIXELS
 BABY_PX = 2
 EYES = ((8, 13), (23, 13))  # each eye's center in CAT_PIXELS, (column, row)
 SHOT_TRIES = 2              # a blink lasts 300 ms, and the next comes 3 s or more later
-SCENE_S = {"Feed": 1.5}     # the actions that play a scene, and its length (src/anim.cpp)
+SCENE_S = {"Feed": 1.5, "Snack": 1.0, "Play": 1.5, "Clean": 1.5, "Sleep": 1.2, "Wake": 1.2,
+           "Medicine": 1.2}  # each action's scene length (src/anim.cpp)
+REFUSED_S = 0.6             # a refused action's scene, except on an Egg
 SCENE_FPS = 20              # Part C 9b: a scene redraws at least 20 times a second
 SCENE_LOOP_MS = 60
 FISH_BLUE = 0x447B          # the fish's body color in PROP_PALETTE, include/sprites.h
 FISH_PX = 4                 # a shot shows the fish within 4 px of where sceneAt() put it
 FISHES = ("fish", "bitten")
+KEY_COLORS = {"ball": 0xE146, "sponge": 0xF645, "moon": 0xF754, "sun": 0xFD43, "pill": 0xEA8F,
+              "plus": 0x3E4B, "cross": 0xD8E3}  # PROP_PALETTE colors no other sprite uses
+BG_DIM = (BG, 0x18E6, 0x10A4, 0x0863)  # BG_DIM in pet_screen.cpp, from day (0) to night (3)
+SLEEP_STEPS = (300, 600, 900)  # Sleep's dim beats in src/anim.cpp: one step darker at each
+WAKE_STEPS = (300, 550, 750)   # Wake's: one step brighter at each
 
 
 class Fail(Exception):
@@ -206,6 +213,14 @@ def scene_over(s, name):
         s.wait(SCENE_S[name])
 
 
+def refuse(s, c, name, *want, never=()):
+    """`c` does `name`, the pet refuses it, and press() checks the rest. Wait out the Refused scene,
+    which drops the button presses sent in it."""
+    lines = press(s, c, f"Action: {name} (refused)", *want, never=never)
+    s.wait(REFUSED_S)
+    return lines
+
+
 def pet_actions(s):
     boot(s)
     for c, line in (("a", "BtnA: hop"), ("p", "BtnPWR: squeak")):
@@ -267,25 +282,35 @@ def send_raw(s, chars):
     s.ser.write(chars.encode())
 
 
-def fish_frame(s, name, at_ms):
-    """Take a shot of the Feed scene and check that the fish's blue is where sceneAt() put it:
-    the blue's bounding box is centered within FISH_PX of the fish's center in the header.
-    Returns the frame's time into the scene and the fish's name."""
+def prop_frame(s, name, scene, at_ms, kinds, color):
+    """Take a shot of `scene` about at_ms in, and check that `color` is where sceneAt() put the
+    props named in `kinds`: the color's bounding box is centered within FISH_PX of the middle of
+    their centers in the header (one prop, or a pair of the same sprite).
+    Returns the shot and the kind it found."""
     shot, _ = take_shot(s, name)
-    check(shot.scene == "feed" and shot.scene_ms is not None, f"not a Feed frame: {shot}"[:200])
+    check(shot.scene == scene and shot.scene_ms is not None, f"not a {scene} frame: {shot}"[:200])
     check(abs(shot.scene_ms - at_ms) <= 120, f"the frame is {shot.scene_ms} ms in, want about {at_ms}")
-    fish = [(p, x, y) for p, x, y in shot.props if p in FISHES]
-    check(len(fish) == 1, f"want one fish at {shot.scene_ms} ms, the props are {shot.props}")
-    kind, x, y = fish[0]
-    blue = [(i % shot.w, i // shot.w) for i, c in enumerate(shot.pixels) if c == FISH_BLUE]
-    check(blue, f"no fish blue in the shot at {shot.scene_ms} ms")
-    xs, ys = [p[0] for p in blue], [p[1] for p in blue]
+    props = [(p, x, y) for p, x, y in shot.props if p in kinds]
+    check(props and len({p for p, _, _ in props}) == 1,
+          f"want one kind of {kinds} at {shot.scene_ms} ms, the props are {shot.props}")
+    kind = props[0][0]
+    x = (min(p[1] for p in props) + max(p[1] for p in props)) / 2
+    y = (min(p[2] for p in props) + max(p[2] for p in props)) / 2
+    got = [(i % shot.w, i // shot.w) for i, c in enumerate(shot.pixels) if c == color]
+    check(got, f"no {kind} color {color:#06x} in the shot at {shot.scene_ms} ms")
+    xs, ys = [p[0] for p in got], [p[1] for p in got]
     cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-    s.note("--", f"{name}: {shot.scene_ms} ms in, sceneAt() put the {kind} at ({x}, {y}), its blue"
+    s.note("--", f"{name}: {shot.scene_ms} ms in, sceneAt() put the {kind} at ({x}, {y}), its color"
                  f" spans ({min(xs)}..{max(xs)}, {min(ys)}..{max(ys)}), centered ({cx}, {cy});"
                  f" props {shot.props}")
-    check(max(abs(cx - x), abs(cy - y)) <= FISH_PX, f"the {kind}'s blue is centered at ({cx}, {cy}),"
+    check(max(abs(cx - x), abs(cy - y)) <= FISH_PX, f"the {kind}'s color is centered at ({cx}, {cy}),"
                                                      f" sceneAt() put it at ({x}, {y})")
+    return shot, kind
+
+
+def fish_frame(s, name, at_ms):
+    """prop_frame() for the Feed scene's fish. Returns the frame's time into the scene and the fish's name."""
+    shot, kind = prop_frame(s, name, "feed", at_ms, FISHES, FISH_BLUE)
     return shot.scene_ms, kind
 
 
@@ -300,6 +325,148 @@ def feed_frames(s, name, *at_ms):
         got.append(fish_frame(s, f"{name}-{at}", at))
     s.wait(max(0.0, t0 + SCENE_S["Feed"] + 0.2 - time.time()))
     return got
+
+
+def bar_start(s, name):
+    """Show the bar, press B until it lands on `name`, and send A. Returns the time the Stick
+    printed `Action: <name>`, the scene's start."""
+    press(s, "b", "Bar: show")
+    on = state(s)["bar"]
+    for _ in range(7):
+        if on == name:
+            send_raw(s, "a")
+            lines_until(s, f"Action: {name}", 2)
+            return time.time()
+        lines = press(s, "b", "Bar: ")
+        on = next(line.split("Bar: ", 1)[1] for line in lines if "Bar: " in line)
+    raise Fail(f"the bar never showed {name}")
+
+
+def scene_speed(s, scene, start, ms, at_s=1.0):
+    """start() starts `scene`, `ms` long. [state] at_s in reads scene=<scene>, at least SCENE_FPS
+    frames in the last second and no loop over SCENE_LOOP_MS, and after the scene scene=none."""
+    t0 = start(s)
+    s.wait(max(0.0, t0 + at_s - time.time()))
+    mid = state(s)
+    s.wait(max(0.0, t0 + ms / 1000 + 0.2 - time.time()))
+    end = state(s)
+    s.note("--", f"{scene}: {at_s} s in fps={mid['fps']} loop_ms={mid['loop_ms']}; after it scene={end['scene']}")
+    check(mid["scene"] == scene, f"{at_s} s in: {mid}")
+    check(mid["fps"] >= SCENE_FPS, f"the {scene} scene drew {mid['fps']} frames in a second")
+    check(mid["loop_ms"] <= SCENE_LOOP_MS, f"a loop in the {scene} scene took {mid['loop_ms']} ms")
+    check(end["scene"] == "none", f"the {scene} scene never ended: {end}")
+
+
+def scene_shots(s, scene, start, ms, frames):
+    """start() starts `scene`, then a prop_frame() at each (aim_ms, kinds, color) in frames.
+    A frame lands 70 to 100 ms after its aim. Returns the shots."""
+    t0 = start(s)
+    shots = []
+    for aim, kinds, color in frames:
+        s.wait(max(0.0, t0 + aim / 1000 - time.time()))
+        shot, _ = prop_frame(s, f"scene-{scene}-{aim}", scene, aim + 85, kinds, color)
+        shots.append(shot)
+    s.wait(max(0.0, t0 + ms / 1000 + 0.2 - time.time()))
+    return shots
+
+
+def scene_play(s):
+    """9c: Play throws the ball. It flies in from the lower right, the kitten catches it above its
+    head about 600 ms in, and bats it off the left edge. Two shots show the ball's red where
+    sceneAt() put it, the first above the head."""
+    boot(s)
+    start = lambda s: bar_start(s, "Play")  # noqa: E731
+    scene_speed(s, "play", start, 1500)
+    caught, batted = scene_shots(s, "play", start, 1500,
+                                 [(560, ("ball",), KEY_COLORS["ball"]), (900, ("ball",), KEY_COLORS["ball"])])
+    ball = next(p for p in caught.props if p[0] == "ball")
+    head = 196 - CAT_H * BABY_PX  # a fresh Baby's head, its top edge at rest
+    check(ball[2] < head, f"at {caught.scene_ms} ms the ball is at {ball}, not above the head at y={head}")
+
+
+def scene_clean(s):
+    """9c: Clean wipes the kitten with a sponge, left to right, as bubbles rise. Two shots show the
+    sponge's yellow where sceneAt() put it, left of the kitten's middle and then right of it."""
+    boot(s)
+    tick_hours(s, 3)  # a poop, so there is something to clean
+    is_state(s, poops=1)
+    start = lambda s: bar_start(s, "Clean")  # noqa: E731
+    scene_speed(s, "clean", start, 1500)
+    left, right = scene_shots(s, "clean", start, 1500,
+                              [(300, ("sponge",), KEY_COLORS["sponge"]), (850, ("sponge",), KEY_COLORS["sponge"])])
+    xs = [next(p[1] for p in shot.props if p[0] == "sponge") for shot in (left, right)]
+    check(xs[0] < 67 < xs[1], f"the sponge went from x={xs[0]} to x={xs[1]}, not across the kitten at x=67")
+    is_state(s, poops=0, hyg=100)
+
+
+def dim_frame(shot, steps, start_dim, down):
+    """The background pixel at (0, 100) has the dim step the scene reached at the frame's time."""
+    passed = sum(shot.scene_ms >= t for t in steps)
+    want = start_dim + passed if down else start_dim - passed
+    got = shot.at(0, 100)
+    check(got == BG_DIM[want], f"at {shot.scene_ms} ms the background is {got:#06x}, want dim {want} {BG_DIM[want]:#06x}")
+    return want
+
+
+def scene_sleep(s):
+    """9c: Sleep darkens the screen in three steps by 900 ms as the moon slides in, and Wake
+    brightens it as the sun rises. Two shots of each show the moon's or the sun's color where
+    sceneAt() put it, and the background at the dim step for that time."""
+    boot(s)
+    sleep = lambda s: bar_start(s, "Sleep")  # noqa: E731
+    wake = lambda s: bar_start(s, "Wake")  # noqa: E731
+    scene_speed(s, "sleep", sleep, 1200)
+    scene_speed(s, "wake", wake, 1200)
+    moon = ("moon",), KEY_COLORS["moon"]
+    sun = ("sun",), KEY_COLORS["sun"]
+    dims = [dim_frame(shot, SLEEP_STEPS, 0, True)
+            for shot in scene_shots(s, "sleep", sleep, 1200, [(380, *moon), (900, *moon)])]
+    is_state(s, asleep=1)
+    dims += [dim_frame(shot, WAKE_STEPS, 3, False)
+             for shot in scene_shots(s, "wake", wake, 1200, [(380, *sun), (900, *sun)])]
+    is_state(s, asleep=0)
+    s.note("--", f"dim steps in the four shots: {dims}")
+
+
+def scene_medicine(s):
+    """9c: Medicine drops a pill into the mouth, then the kitten makes a sour face, and green plus
+    signs rise. Shots show the pill's color, then the two plus signs', where sceneAt() put them."""
+    boot(s)
+    tick_hours(s, 10)  # three poops left 15 minutes make it sick, as in pet-sick
+    is_state(s, sick=1)
+    start = lambda s: bar_start(s, "Medicine")  # noqa: E731
+    scene_speed(s, "medicine", start, 1200)
+    tick_hours(s, 1)  # the poops are still there, so it falls sick again
+    is_state(s, sick=1)
+    scene_shots(s, "medicine", start, 1200,
+                [(250, ("pill",), KEY_COLORS["pill"]), (950, ("plus",), KEY_COLORS["plus"])])
+    is_state(s, sick=0)
+
+
+def scene_refused(s):
+    """9c: a refused action plays Refused: a red X over the head as the kitten shakes it. A web Feed
+    to a sleeping pet is refused. Three in a row play back to back from the queue, so [state]
+    1.3 s in counts a second of scene. Two shots show the X's red where sceneAt() put it, and
+    the background stays the sleeping pet's."""
+    boot(s)
+    do(s, "Sleep")
+
+    def refused(s):
+        send_raw(s, "w")
+        lines_until(s, "Action: Feed (refused)", 2)
+        return time.time()
+
+    def three(s):
+        send_raw(s, "www")
+        lines_until(s, "Action: Feed (refused)", 2)
+        return time.time()
+
+    scene_speed(s, "refused", three, 1800, at_s=1.3)
+    shots = scene_shots(s, "refused", refused, 600,
+                        [(100, ("cross",), KEY_COLORS["cross"]), (400, ("cross",), KEY_COLORS["cross"])])
+    for shot in shots:
+        check(shot.at(0, 100) == BG_DIM[3], f"at {shot.scene_ms} ms the background is {shot.at(0, 100):#06x}")
+    is_state(s, asleep=1, full=80)
 
 
 def scene_feed(s):
@@ -440,7 +607,7 @@ def pet_stats(s):
     bar_is(s, "Wake")
     press(s, "b", "Bar: Stats")
     press(s, "b", "Bar: Feed")
-    press(s, "a", "Action: Feed (refused)", "Bar: hide (action)")
+    refuse(s, "a", "Feed", "Bar: hide (action)")
     is_state(s, full=60, asleep=1)
     bar_to(s, "Play", "Clean", "Wake")
     act(s, "Wake")
@@ -454,7 +621,7 @@ def pet_sick(s):
     tick_hours(s, 1)
     is_state(s, poops=3, sick=1, age=HATCH + 600)  # 15 minutes with 3 poops makes it sick
     bar_to(s, "Play")
-    press(s, "a", "Action: Play (refused)", "Bar: hide (action)")  # a sick pet won't play
+    refuse(s, "a", "Play", "Bar: hide (action)")  # a sick pet won't play
     is_state(s, sick=1)
     bar_to(s, "Clean", "Sleep", "Medicine")  # Medicine shows up, just before Stats
     act(s, "Medicine")
@@ -928,7 +1095,7 @@ def web_action(s):
         check(st["loop_ms"] < LOOP_MS, f"a loop stalled with Wi-Fi on: {st}")
     bar_to(s, "Play", "Clean", "Sleep")
     act(s, "Sleep")
-    press(s, "w", "Web: 202 feed", "Action: Feed (refused)", never=["Saved"])
+    refuse(s, "w", "Feed", "Web: 202 feed", never=["Saved"])
     is_state(s, asleep=1, full=90)
     press(s, "n", "Pet: new", "Stage: Baby -> Egg")
     press(s, "w", "Web: 202 feed", "Action: Feed (refused)", never=["Saved"])
@@ -1004,6 +1171,11 @@ def main():
         for name, fn in (("pet-actions", lambda: pet_actions(s)),
                          ("shot-pet", lambda: shot_pet(s)),
                          ("scene-feed", lambda: scene_feed(s)),
+                         ("scene-play", lambda: scene_play(s)),
+                         ("scene-clean", lambda: scene_clean(s)),
+                         ("scene-sleep", lambda: scene_sleep(s)),
+                         ("scene-medicine", lambda: scene_medicine(s)),
+                         ("scene-refused", lambda: scene_refused(s)),
                          ("action-bar", lambda: action_bar(s)),
                          ("action-bar-timeout", lambda: action_bar_timeout(s)),
                          ("pet-stats", lambda: pet_stats(s)),
