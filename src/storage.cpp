@@ -62,16 +62,16 @@ void saveHomeSetup(const HomeSetup& setup) {
   prefs.end();
 }
 
-size_t loadWifiPassword(char* out, size_t cap) {
+size_t loadText(const char* key, char* out, size_t cap) {
   prefs.begin(NAMESPACE, true);
-  size_t size = prefs.getString("wifipass", out, cap);  // the length with its NUL, 0 if missing
+  size_t size = prefs.isKey(key) ? prefs.getString(key, out, cap) : 0;  // the length with its NUL
   prefs.end();
   return size ? strnlen(out, cap) : 0;
 }
 
-void saveWifiPassword(const char* password) {
+void saveText(const char* key, const char* text) {
   prefs.begin(NAMESPACE, false);
-  prefs.putString("wifipass", password);
+  prefs.putString(key, text);
   prefs.end();
 }
 

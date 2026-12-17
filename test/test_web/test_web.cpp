@@ -344,6 +344,75 @@ static void test_the_settings_item_steps_off_local_online_and_back() {
   }
 }
 
+static void test_the_topics_are_named_after_the_id() {
+  const Topics t = topicsFor("k7m2qz9x");
+  TEST_ASSERT_EQUAL_STRING("tama/k7m2qz9x/state", t.state);
+  TEST_ASSERT_EQUAL_STRING("tama/k7m2qz9x/action", t.action);
+  TEST_ASSERT_EQUAL_STRING("tama/k7m2qz9x/online", t.online);
+}
+
+static std::string stateOf(const PetState& s, uint32_t at) {
+  char out[STATE_JSON_MAX];
+  const size_t n = stateJson(s, at, out, sizeof(out));
+  TEST_ASSERT_TRUE_MESSAGE(n > 0, "stateJson didn't fit in STATE_JSON_MAX");
+  return std::string(out, n);
+}
+
+static void test_the_state_json_is_the_pet_json_plus_at() {
+  const PetState s = hatched();
+  const std::string pet = json(s);
+  TEST_ASSERT_EQUAL_STRING((pet.substr(0, pet.size() - 1) + ",\"at\":1765000123}").c_str(),
+                           stateOf(s, 1765000123).c_str());
+}
+
+static void test_the_longest_state_fits_and_a_short_buffer_is_never_overrun() {
+  PetState big = hatched();
+  big.stage = Stage::Adult;
+  big.form = Form::Scruffy;
+  big.careMistakes = UINT16_MAX;
+  big.ageMinutes = UINT32_MAX;
+  big.lastTickEpoch = UINT32_MAX;
+  big.poops = MAX_POOPS;
+  const std::string all = stateOf(big, UINT32_MAX);
+  TEST_ASSERT_TRUE(all.size() < STATE_JSON_MAX);
+  TEST_ASSERT_TRUE(all.find(",\"at\":4294967295}") == all.size() - 17);
+
+  const size_t petOnly = json(big).size() + 1;  // room for the pet's JSON, not for "at"
+  std::string out(petOnly + 8, '#');
+  TEST_ASSERT_EQUAL(0, stateJson(big, UINT32_MAX, out.data(), petOnly));
+  for (size_t i = petOnly; i < out.size(); i++) TEST_ASSERT_EQUAL('#', out[i]);
+}
+
+static Posted message(ActionQueue& q, const char* topic, const std::string& payload) {
+  const Topics t = topicsFor("k7m2qz9x");
+  return mqttAction(q, t, topic, reinterpret_cast<const uint8_t*>(payload.data()), payload.size());
+}
+
+static void test_an_action_message_goes_through_the_post_parser() {
+  ActionQueue q;
+  const Posted p = message(q, "tama/k7m2qz9x/action", "{\"action\":\"feed\"}");
+  TEST_ASSERT_EQUAL(202, p.status);
+  TEST_ASSERT_TRUE(q.pop() == Action::Feed);
+  TEST_ASSERT_EQUAL(400, message(q, "tama/k7m2qz9x/action", "{\"action\":\"dance\"}").status);
+  TEST_ASSERT_EQUAL(400, message(q, "tama/k7m2qz9x/action", "").status);
+  TEST_ASSERT_EQUAL(413, message(q, "tama/k7m2qz9x/action", "{\"action\":\"feed\"" + std::string(48, ' ') + "}").status);
+  TEST_ASSERT_TRUE(q.empty());
+}
+
+static void test_a_message_on_another_topic_queues_nothing() {
+  ActionQueue q;
+  TEST_ASSERT_EQUAL(404, message(q, "tama/k7m2qz9x/state", "{\"action\":\"feed\"}").status);
+  TEST_ASSERT_EQUAL(404, message(q, "tama/otherid1/action", "{\"action\":\"feed\"}").status);
+  TEST_ASSERT_EQUAL(404, message(q, "tama/k7m2qz9x/action/x", "{\"action\":\"feed\"}").status);
+  TEST_ASSERT_TRUE(q.empty());
+}
+
+static void test_retries_wait_15_s_then_double_up_to_10_min() {
+  const uint32_t WANT[] = {15000, 30000, 60000, 120000, 240000, 480000, 600000, 600000};
+  for (uint8_t n = 1; n <= 8; n++) TEST_ASSERT_EQUAL_UINT32(WANT[n - 1], retryDelayMs(n));
+  TEST_ASSERT_EQUAL_UINT32(600000, retryDelayMs(UINT8_MAX));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_each_action_key_parses_to_its_action);
@@ -367,5 +436,11 @@ int main() {
   RUN_TEST(test_an_m8_wifi_on_loads_as_local);
   RUN_TEST(test_each_mode_change_leaves_one_mode_running);
   RUN_TEST(test_the_settings_item_steps_off_local_online_and_back);
+  RUN_TEST(test_the_topics_are_named_after_the_id);
+  RUN_TEST(test_the_state_json_is_the_pet_json_plus_at);
+  RUN_TEST(test_the_longest_state_fits_and_a_short_buffer_is_never_overrun);
+  RUN_TEST(test_an_action_message_goes_through_the_post_parser);
+  RUN_TEST(test_a_message_on_another_topic_queues_nothing);
+  RUN_TEST(test_retries_wait_15_s_then_double_up_to_10_min);
   return UNITY_END();
 }

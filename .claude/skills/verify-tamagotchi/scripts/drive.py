@@ -21,6 +21,9 @@ import shot as shotlib  # noqa: E402
 
 PORT_GLOBS = ["/dev/cu.usbserial-*", "/dev/cu.wchusbserial*", "/dev/cu.usbmodem*"]
 SECRET = re.compile(r"(pass )[^\s'\"]+")
+# Every line any Session in this process received, before mask(). Held in memory, never written, so
+# a leak check can grep what the Stick really printed: the transcript's masking would hide a leak.
+RAW_LINES = []
 
 
 def mask(text):
@@ -73,6 +76,7 @@ class Session:
             while b"\n" in self.buf:
                 raw, self.buf = self.buf.split(b"\n", 1)
                 text = raw.decode("utf-8", "replace").rstrip("\r")
+                RAW_LINES.append(text)
                 self.note("<<", text)
                 self.pending.append(text)
                 yield text

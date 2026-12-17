@@ -16,9 +16,10 @@ void saveSettings();
 bool loadHomeSetup(HomeSetup& out);
 void saveHomeSetup(const HomeSetup& setup);
 
-// The Wi-Fi password, key "wifipass", made once per Stick by net. Returns its length, 0 if none.
-size_t loadWifiPassword(char* out, size_t cap);
-void   saveWifiPassword(const char* password);
+// Text that net makes once per Stick: the Wi-Fi password, key "wifipass", and the MQTT id, key
+// "mqttid". load returns its length, 0 if none.
+size_t loadText(const char* key, char* out, size_t cap);
+void   saveText(const char* key, const char* text);
 
 enum class SaveResult : uint8_t { Unchanged, Written, Failed };
 

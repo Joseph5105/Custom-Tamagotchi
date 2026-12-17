@@ -16,6 +16,7 @@ struct InputEvents {
   bool unplugged; // test hook only: power acts as if on battery (powerUnplugged())
   bool webFeed;   // test hook only: POST /api/action {"action":"feed"}, without the radio
   bool webSetup;  // test hook only: POST /api/setup with a home Wi-Fi that doesn't exist
+  bool mqttFeed;  // test hook only: {"action":"feed"} on tama/<id>/action, without the broker
 };
 
 InputEvents readInput();  // call once per loop, after M5.update()

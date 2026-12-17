@@ -712,7 +712,7 @@ Milestone 10 lets you open the pet's page from anywhere, not only on the Stick's
 ```mermaid
 flowchart LR
     PHONE["📱 Phone browser"] -- "HTTPS: the page" --> PAGES["GitHub Pages<br/>index.html · app.js · mqtt.min.js"]
-    PHONE -- "MQTT over secure WebSocket<br/>(wss, port 8884)" --> BROKER["HiveMQ Cloud<br/>Serverless (free)"]
+    PHONE -- "MQTT over secure WebSocket<br/>(wss, port 8084, path /mqtt)" --> BROKER["EMQX Cloud<br/>Serverless (free)"]
     STICK["🟧 Stick on home Wi-Fi<br/>(station mode)"] -- "MQTT over TLS<br/>(port 8883)" --> BROKER
 
     classDef out fill:#6b21a8,stroke:#c084fc,color:#fff
@@ -738,7 +738,7 @@ MQTT is the usual messaging protocol for small devices. Each side connects out t
 | Piece | Service | Free tier (check at sign-up, tiers change) | Why this one |
 |---|---|---|---|
 | The page | GitHub Pages | Free for public repos, with HTTPS | It lives in this repo. A workflow publishes `data/` on each push to `main` |
-| Messages | HiveMQ Cloud Serverless | About 100 connections and 10 GB a month, no credit card | Retained messages hold the last state, and persistent sessions hold queued actions, so no database is needed. The browser speaks MQTT over WebSocket, so no server code is needed |
+| Messages | EMQX Cloud Serverless | A monthly allowance of session minutes and traffic, far above one Stick and one phone, no credit card | Retained messages hold the last state, and persistent sessions hold queued actions, so no database is needed. The browser speaks MQTT over WebSocket, so no server code is needed. It replaced HiveMQ Cloud Serverless, which was retired before 10b |
 
 **Decision: a broker and a static page. No backend, database, or user accounts.** An earlier proposal used Vercel functions and Supabase. With one owner, those add two accounts and server code. They would store nothing that retained messages and sessions don't already hold. If the pet ever gets more than one owner, accounts can be added in front of the broker without touching the firmware.
 
@@ -757,11 +757,12 @@ An enum `WifiMode {Off, Local, Online}` replaces `bool wifi` in `Settings`. The 
 
 In 10a, Online joins and sets the clock, with no broker yet. A join that fails waits 15 s, then 30 s, doubling up to 10 min, and Settings shows why: not found, bad password, or no answer. Joining never holds the loop: `esp_wifi_connect()` returns at once, and `netUpdate()` checks for an address each pass.
 
-**Setup, with no secrets in the repo.** You create the HiveMQ cluster and two credentials in its web console: `stick` and `phone`. Then you switch the Stick to Local, join its network, and open its page. A new setup form takes your home Wi-Fi name and password, the broker's host name, the `stick` credential, and a time zone. `POST /api/setup` saves them in NVS. Only someone who can read the Stick's screen knows the password of its network, so only they can reach the form. As built, the form posts a URL-encoded form body (`ssid`, `pass`, `host`, `user`, `key`, `tz`), which the browser encodes with `URLSearchParams`. Six text fields need no JSON parser, only percent decoding. The online page asks for the broker host and the `phone` credential once and keeps them in the browser's `localStorage`. Nothing secret is in the repo or on GitHub Pages.
+**Setup, with no secrets in the repo.** You create the EMQX Serverless deployment and two credentials in its web console: `stick` and `phone`. Then you switch the Stick to Local, join its network, and open its page. A new setup form takes your home Wi-Fi name and password, the broker's host name, the `stick` credential, and a time zone. `POST /api/setup` saves them in NVS. Only someone who can read the Stick's screen knows the password of its network, so only they can reach the form. As built, the form posts a URL-encoded form body (`ssid`, `pass`, `host`, `user`, `key`, `tz`), which the browser encodes with `URLSearchParams`. Six text fields need no JSON parser, only percent decoding. The online page asks for the broker host and the `phone` credential once and keeps them in the browser's `localStorage`. Nothing secret is in the repo or on GitHub Pages.
 
 **Security.**
 
-- **TLS everywhere.** The Stick checks the broker's certificate against the ISRG Root X1 certificate (Let's Encrypt's root, which is public) built into the firmware. It never turns verification off.
+- **TLS everywhere.** The Stick checks the broker's certificate against DigiCert Global Root G2, a public root built into the firmware (`include/broker_ca.h`). The chain is `*.aka.eu-central-1.emqxsl.com`, then DigiCert Encryption Everywhere DV TLS CA - G2, then that root. It never turns verification off. The certificate's dates are not checked, because this framework builds mbedTLS without `CONFIG_MBEDTLS_HAVE_TIME_DATE`, so the Stick needs no clock before it connects.
+- **Serial never shows the broker.** Neither build prints the broker's host, user, or password. The host's first label is the deployment's id.
 - **The cluster is yours alone.** A client without one of your two credentials can't connect. You can revoke either credential in the console at any time.
 - **One parser.** An action from the broker goes through the same parser as `POST /api/action`: exactly `{"action":"<key>"}`, 64 bytes at most. Anything else is dropped and logged.
 - **The setup form is bounded too.** `POST /api/setup` keeps 256 bytes at most and checks each field's length after decoding: the Wi-Fi name 32 bytes, its password empty or 8 to 63. Neither password is ever printed on serial, in either build.
@@ -775,7 +776,7 @@ In 10a, Online joins and sets the clock, with no broker yet. A join that fails w
 - The estimate is 4 to 6 s at about 120 mA per check-in, so about 0.2 mAh, or 5 mAh a day (inferred). 10b measures it.
 - So on battery, the page can be up to an hour old, and an action you send applies within the hour. On USB it is live. The page says which.
 
-**Decision: the MQTT client runs in the loop, like the web server.** `PubSubClient` is synchronous, so `netUpdate()` calls its `loop()` each pass, and `PetState` keeps one writer. The cost: a TLS connect blocks the loop for an estimated 1 to 2 s. Connects happen at boot, at the dark timer wake, or after a reconnect delay that backs off from 15 s to 10 min, and never during a scene. If 10b measures a stall that people notice, the connect moves to its own task.
+**Decision: the MQTT client runs in the loop, like the web server.** `PubSubClient` is synchronous, so `netUpdate()` calls its `loop()` each pass, and `PetState` keeps one writer. The cost: a TLS connect blocks the loop for an estimated 1 to 2 s. Connects happen at boot, at the dark timer wake, or after a reconnect delay that backs off from 15 s to 10 min, and never during a scene. If 10b measures a stall that people notice, the connect moves to its own task. As built, the TCP connect, the TLS handshake, and the wait for CONNACK are each capped at 3 s, so a broker that doesn't answer can't hold the loop longer than that per step. The live stall is not measured yet (Notes from 10b).
 
 **The clock gets fixed too.** Online can reach the internet's time servers, so it sets the RTC with `configTzTime()` and the time zone from setup. Set clock stays for Local and Off. This closes the NTP gap from the M5 and M8 notes. As built, `configTzTime()` sets the zone and starts SNTP once the Stick has an address. At each sync (the first, then every 3 hours, ESP-IDF's `CONFIG_LWIP_SNTP_UPDATE_DELAY`), `main` writes the local time through `setClock()`, the path Set clock uses, and the pet's last tick moves by the same step, so a clock fix neither ages the pet nor sends it back in time. Not yet seen live: it needs the operator's home Wi-Fi.
 
@@ -792,7 +793,7 @@ In 10a, Online joins and sets the clock, with no broker yet. A join that fails w
 | 3 | Controls change in M3 (B shows the action bar, and blink moves to idle). | Built in 3b as § 9 proposes. The autonomous build run chose it, and the operator has not confirmed it yet. To change it, edit `src/screens/pet_screen.cpp`. |
 | 4 | Catch-up cap (7 days), the decay rates, and M7's growth: the adult cut-offs (24 and 72 mistakes), and sickness after 12 h of neglect | Game design. Tune them by playing. The time-warp commands make this fast. |
 | 5 | Does a live TLS connection fit the heap? M8's lowest was 99 KB with a laptop joined, and TLS takes an estimated 40 to 50 KB. | 10b's spike measures `heap_min` during the connect, against the 60 KB floor. Online replaces the access point, which frees part of what M8 used. |
-| 6 | How long does HiveMQ's free tier keep the session of a Stick that sleeps for an hour? | 10b's spike sends an action during an hour of sleep. The fallback is a retained inbox with sequence numbers (§ 14 plan, 10b). |
+| 6 | How long does EMQX's free tier keep the session of a Stick that sleeps for an hour? | 10b's spike sends an action during an hour of sleep. The fallback is a retained inbox with sequence numbers (§ 14 plan, 10b). |
 | 7 | Does TLS need the clock set before it accepts the broker's certificate? | 10b's spike connects with the RTC unset. If that fails, the Stick sets the clock over NTP first, which 10a already builds. |
 | 8 | Can a scene hold 20 frames a second while a jingle plays? | 9b measures `fps` during Feed. If the full-canvas push is the limit, push only the rows that the scene changed. |
 
@@ -951,7 +952,7 @@ flowchart LR
 
 The two chains branch from M8 and touch different files, except for small edits to `main.cpp` and `[state]`. Either chain can go first. Once PRs #8 and #9 merge, both chains branch from `main`.
 
-**Before 10b, you set up the broker.** Create a free HiveMQ Cloud Serverless cluster and the `stick` and `phone` credentials. Put the `phone` credential in `.claude/online.env` (git-ignored), so the check scripts can publish and subscribe. You type your home Wi-Fi password into the Stick's setup page yourself. It never goes into a file or a chat.
+**Before 10b, you set up the broker.** Create a free EMQX Cloud Serverless deployment and the `stick` and `phone` credentials. Put the `phone` credential in `.claude/online.env` (git-ignored), so the check scripts can publish and subscribe. You type your home Wi-Fi password into the Stick's setup page yourself. It never goes into a file or a chat.
 
 #### 9a. Screenshot hook (no visible change)
 
@@ -1059,27 +1060,47 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 #### 10b. The MQTT link
 
-- [ ] Depends on: 10a, and the broker from the step above.
-- [ ] Edits: `src/net.cpp` (the client, the topics, and the reconnect backoff), `include/net.h`, `src/main.cpp` (the check-in on a timer wake), `src/web_api.cpp` (`at` in the state JSON), `platformio.ini` (`PubSubClient`), the ISRG Root X1 certificate, `test/test_web/`, new `online_check.py` in the skill.
-- [ ] First, a throwaway spike against the real cluster. It measures `heap_min` during the TLS connect and the time the connect takes, and it confirms that the broker's certificate chains to ISRG Root X1. It also checks that an action sent during an hour of sleep arrives after the wake. If HiveMQ's free tier drops the session sooner, actions move to a retained inbox with sequence numbers that the Stick remembers, so each action applies once.
-- [ ] Builds: the state topic, the action topic, the online topic, and the hourly check-in.
-- [ ] You see: nothing new on the Stick. A broker client sees the pet.
-- [ ] Unit: the topic names come from the id. The state JSON is `GET /api/pet` plus `at`. An action payload goes through the POST parser.
-- [ ] Live: `online_check.py` subscribes to `tama/<id>/state` and reads the same stats as `[state]`. It publishes `{"action":"feed"}`, and the Stick prints `Action: Feed` and plays the Feed scene. A malformed payload logs and changes nothing. With `u` and `f`, the Stick sleeps, an action goes out, and the timer wake applies it. `online` reads `0` within 90 s of a reset.
-- [ ] Perf: `heap_min` above 60 KB while connected. A timer-wake check-in is awake for at most 8 s, measured from `Wake: timer` to `Power: sleep`. The loop stall of a reconnect is measured and reported, and more than 3 s fails. Flash stays under 75 % of the app slot.
+- [x] Depends on: 10a, and the broker from the step above. The broker is EMQX Cloud Serverless, since HiveMQ Cloud Serverless was retired.
+- [x] Edits: `src/net.cpp` (the client, the topics, and the reconnect backoff), `include/net.h`, `src/main.cpp` (the check-in on a timer wake), `src/web_api.cpp` (`at` in the state JSON), `platformio.ini` (`PubSubClient`), the DigiCert Global Root G2 certificate (`include/broker_ca.h`), `test/test_web/`, new `online_check.py` in the skill. Also `src/storage.cpp` (the id's key) and `src/input.cpp` (the hook's `q`).
+- [x] First, a throwaway spike against the real broker. Done from the Mac instead of the Stick, which has no home Wi-Fi yet: TLS on 8883 and WSS on 8084 (`/mqtt`) work with both logins, a wrong password is refused, a retained state reaches a new subscriber, and a QoS 1 action sent while a persistent session is away arrives on reconnect. The chain ends at DigiCert Global Root G2, not ISRG Root X1. The retained inbox fallback is not needed so far. A session held through a full hour of sleep is not yet seen.
+- [x] Builds: the state topic, the action topic, the online topic, and the hourly check-in.
+- [ ] You see: nothing new on the Stick. A broker client sees the pet. Needs the operator's home Wi-Fi.
+- [x] Unit: the topic names come from the id. The state JSON is `GET /api/pet` plus `at`. An action payload goes through the POST parser, and another topic queues nothing. The backoff is 15 s doubling to 10 min.
+- [x] Live, offline: `q` feeds through the MQTT handler, Online with no network keeps `mqtt=off`, and a timer wake in Online sleeps again 2.4 to 2.5 s after `Wake: timer`. Regress passes (Notes from 10b).
+- [x] Live, broker from the Mac: `online_check.py` passes all 7 checks.
+- [ ] Live, on the Stick: `online_check.py --stick` subscribes to `tama/<id>/state` and reads the same stats as `[state]`. It publishes `{"action":"feed"}`, and the Stick prints `Action: Feed`. A malformed payload logs and changes nothing. With `u` and `f`, the Stick sleeps, an action goes out, and the timer wake applies it. `online` reads `0` within 90 s of a reset. Needs the operator's home Wi-Fi.
+- [ ] Perf: `heap_min` above 60 KB while connected. A timer-wake check-in is awake for at most 8 s, measured from `Wake: timer` to `Power: sleep`. The loop stall of a reconnect is measured and reported, and more than 3 s fails. Needs the operator's home Wi-Fi.
+- [x] Perf: flash stays under 75 % of the app slot (67.8 %).
+
+**Notes from 10b.**
+
+- Measured how: `regress.py`, `web_check.py --join`, and `online_check.py` with the test build of this branch, and `pio run` for sizes. The Stick has no home Wi-Fi saved, so it never reached the broker. Evidence (local): `.claude/verify-evidence/regress-20261217-013903.log`, `.claude/verify-evidence/web-check-20261217-015732.log`, and `.claude/verify-evidence/online-check-20261217-020039.log`.
+- **Not yet proven, because it needs the operator's home Wi-Fi:** the Stick's own TLS connect, its heap while connected, the loop stall of a connect, a live action and state, a real check-in, and `online` reading 0 after a reset. `online_check.py --stick` holds every one of those checks. It runs once setup has saved the home Wi-Fi and the broker, and Net is on Online.
+- The broker moved to EMQX Cloud Serverless, because HiveMQ Cloud Serverless was retired. From this Mac, `online_check.py` passed all 7 broker checks. The chain is `*.aka.eu-central-1.emqxsl.com`, then DigiCert Encryption Everywhere DV TLS CA - G2, then DigiCert Global Root G2. A handshake trusting only that root works, and one trusting only ISRG Root X1 fails. The `stick` login works on TLS 8883, the `phone` login on WSS 8084 `/mqtt`, and a wrong password is refused. A retained state reaches a new subscriber. A QoS 1 action sent while a persistent session is away arrives when it connects again. A client that drops its socket gets its Will in 1.2 s, because the broker sees the socket close. A Stick that loses power instead leaves the Will for 1.5 keepalives, 90 s.
+- The link is a state machine in `net.cpp` beside the radio's: Off, Waiting, Up. It only runs while Online is joined. `[state]` ends in `mqtt=off|wait|up`. Joined starts it at once, with no wait for NTP, because this framework builds mbedTLS without `CONFIG_MBEDTLS_HAVE_TIME_DATE`, so the certificate's dates are never checked (read from the framework's sdkconfig, not seen live). That settles the open question of whether TLS needs the clock.
+- A connect opens TLS with the root, then MQTT 3.1.1 as `tama-<id>` with a persistent session, keepalive 60 s, and a Will of retained `0` on `tama/<id>/online`. Then it subscribes to `tama/<id>/action` at QoS 1, publishes retained `1` on online, and publishes the state. The TCP connect, the handshake, and CONNACK are each capped at 3 s. A failed connect waits 15 s, doubling to 10 min, through `retryDelayMs()` in `net.h`, which the Wi-Fi join now uses too. The broker login is read from NVS at each connect and never kept in RAM. Neither build prints the host, the user, or the password.
+- The state goes out retained on each change to the pet and at least every 60 s: `petJson()` plus `"at"`, the Stick's clock (`stateJson()` in `web_api.cpp`). An action goes through `mqttAction()`: only `tama/<id>/action` counts, and its payload goes through `postAction()`, with the same 64-byte limit and the same queue as the web. `PubSubClient` reads one message per loop, and main applies one action per loop, so the 4-slot queue can't overflow from the broker. Leaving Online with the link up publishes retained `0` and disconnects, so the page can show "last seen" at once.
+- `<id>` is 8 characters from the same 32 as the access point's password, drawn while the radio runs, saved once under `mqttid`. `storage` has one pair, `loadText()` and `saveText()`, for both keys.
+- The check-in. A timer wake in Online holds its sleep while `netCheckingIn()` is true: the join or the first connect is under way, the link came up under 1 s ago, a message is still unread, an action is queued, or the state on the broker is old. It gives up as soon as a join or connect fails, and `CHECK_IN_MAX_MS` stops it 7 s after boot whatever happens. Serial prints `Check-in: ended at <ms> ms, wifi <status>, mqtt=<link>`. With the made-up network, each timer wake slept again 2.4 to 2.5 s after `Wake: timer` (bar 8 s), and the check-in ended at 2,704 ms.
+- Test hook: `q` hands `{"action":"feed"}` on the action topic to the MQTT message handler. `h` now also saves the made-up broker `broker.invalid`, so the check-in has a broker to wait for. New recipes: `mqtt-action` and `checkin-offline`. New script: `online_check.py`, which needs a venv with `paho-mqtt` (SKILL.md).
+- Regress passed all 25 recipes at `dee71d9` in 18 min. `web_check.py --join` passed all 12 of its checks, including `online-fails-safely` and `setup-password-not-on-serial`. Online with the made-up network kept `heap_min` at 115,088 to 115,188 B, and Off after Online gave back all but 32 B, as in 10a.
+- Two fixes from the 10a verifier. `drive.py` masks `pass <x>` before it logs anything, so `web_check.py`'s leak grep over the transcript could never catch a password printed after `pass `. `drive.py` now keeps every raw line in memory (`RAW_LINES`), and the check greps those too: "not in 271 raw serial lines". A check fed a fake serial line proved it: the old grep missed the leak and the new one caught it. And the NVS copies in `.claude/verify-evidence/` would hold the home Wi-Fi and broker passwords in plain text. `restore_pet()` now deletes the copy and its read-back after a verified restore, so `regress.py`, `web_check.py`, and `online_check.py --stick` all leave none. The log keeps both sha1s. A failed restore keeps the copy.
+- Native tests: 100, up from 94 (`test_web` 21 to 27). Five planted bugs each failed a test: no topic check, a state JSON missing its closing brace, a misspelled action topic, a backoff capped at 16 min, and an action that skipped the queue and the size limit. Two other plants changed nothing a user could see, so no test caught them.
+- Flash use grew 96,124 B (1,237,671 to 1,333,795 B, 67.8 % of the app slot, bar 75 %), and static RAM 512 B (57,164 to 57,676 B). The throwaway prototype measured +129,864 B over M8 for TLS, `PubSubClient`, station Wi-Fi, and NTP. 10a already paid 15,924 B for station Wi-Fi and NTP, which leaves about 114 KB for the rest. This build adds 96 KB (inferred: 10a reaches the radio through ESP-IDF calls rather than the `WiFi` class the prototype used).
+- The operator's pet. Before any flash, this work copied the NVS (sha1 `f6586cc666e999af8962cae026e9284dddedbe79`). Each script restored its own copy and read it back before any boot with the same sha1: `29e1a201…` and `bb6c1149ba871dd2e4c201afa38fbda670452bba` (regress), and `c6c714567836e3884bc50c157c864f218a83a0b7` (web_check). The pet came back each time, older by the minutes the runs took. The Stick ends on the normal build, and it boots with `Pet: loaded`.
 
 #### 10c. The page online
 
 - [ ] Depends on: 10b.
 - [ ] Edits: `data/app.js` (the transport choice, the MQTT transport, and the credential form), `data/index.html`, new `web/mqtt.min.js` (a pinned copy, not in the firmware), new `.github/workflows/pages.yml`, `README.md`.
-- [ ] Builds: the GitHub Pages site and the page's MQTT transport.
+- [ ] Builds: the GitHub Pages site and the page's MQTT transport, over secure WebSocket on port 8084, path `/mqtt`.
 - [ ] You see: `https://joseph5105.github.io/Custom-Tamagotchi/` shows your pet from anywhere, with "online" or "last seen".
 - [ ] Unit: the transport choice picks HTTP on `192.168.4.1` and MQTT anywhere else.
-- [ ] Live: in a real browser on the Pages URL, entering the `phone` credential shows the stats from `[state]`. Tapping Feed makes the Stick print `Action: Feed` within 3 s while it is awake. With the Stick asleep, the page shows "last seen" and delivers the action at the next check-in. The local page at `192.168.4.1` still passes `web_check.py`.
+- [ ] Live: in a real browser on the Pages URL, entering the `phone` credential shows the stats from `[state]`. The page connects to EMQX over `wss://<host>:8084/mqtt`. Tapping Feed makes the Stick print `Action: Feed` within 3 s while it is awake. With the Stick asleep, the page shows "last seen" and delivers the action at the next check-in. The local page at `192.168.4.1` still passes `web_check.py`.
 - [ ] Perf: the Pages site loads under 150 KB gzipped. Tap to `Action:` takes at most 3 s while awake.
 - [ ] Review: the operator uses the page from a phone on mobile data.
 
-**Still unproven before any code:** the heap during a live TLS connect, how long HiveMQ's free tier keeps a sleeping Stick's session, whether the Stick's clock must be set before TLS accepts the certificate, and whether scenes hold 20 frames a second. Each has a check above that settles it.
+**Still unproven before any code:** the heap during a live TLS connect, how long EMQX's free tier keeps a sleeping Stick's session, whether the Stick's clock must be set before TLS accepts the certificate (the framework skips certificate dates, so likely not), and whether scenes hold 20 frames a second. Each has a check above that settles it.
 
 ---
 
@@ -1134,7 +1155,7 @@ flowchart LR
     M7["✅ 7. Evolution<br/>+ sound"]
     M8["✅ 8. 📡 Wi-Fi app"]
     M9["9. 🎬 Action scenes<br/>fish, ball, bubbles"]
-    M10["10. 🌍 Online play<br/>GitHub Pages + HiveMQ"]
+    M10["10. 🌍 Online play<br/>GitHub Pages + EMQX"]
     M0 --> M1 --> M2 --> M3 --> M4 --> M5 --> M6 --> M7 --> M8
     M8 --> M9
     M8 --> M10

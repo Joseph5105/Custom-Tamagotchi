@@ -20,7 +20,8 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `f` | fast power | from now, the screen dims after 3 s, turns off after 6 s, and the Stick sleeps after 10 s, and the timer wake comes after 60 s, not an hour. Lasts through deep sleep, until a reset |
 | `u` | unplugged | power acts as if on battery (`usb=0`), so the Stick deep sleeps on USB too. Lasts through deep sleep, until a reset |
 | `w` | web Feed | posts `{"action":"feed"}` to the web app's POST handler, as a phone's `POST /api/action` would, without the radio. Prints `Web: 202 feed`, and the same loop applies it |
-| `h` | home setup | posts the setup form for the home Wi-Fi `tama-test-nonexistent` (open, time zone `UTC0`, no broker) to the `POST /api/setup` handler, without the radio. Prints `Setup: saved tama-test-nonexistent, tz UTC0`. It replaces any home Wi-Fi saved before, so copy the NVS first |
+| `h` | home setup | posts the setup form for the home Wi-Fi `tama-test-nonexistent` (open, time zone `UTC0`, the made-up broker `broker.invalid` with user `stick`) to the `POST /api/setup` handler, without the radio. Prints `Setup: saved tama-test-nonexistent, tz UTC0`. It replaces any home Wi-Fi and broker saved before, so copy the NVS first |
+| `q` | MQTT Feed | hands `{"action":"feed"}` on `tama/<id>/action` to the MQTT message handler, as the broker would, without the broker. Prints `MQTT: 202 feed`, and the same loop applies it |
 | `s` | screenshot | prints the canvas as the last loop drew it, between `[shot begin] w=135 h=240 scene=<name\|none> t=<ms>` and `[shot end] crc=<8 hex digits>`. A scene frame's header adds `at=<ms into the scene> props=<prop>:<x>,<y>/...`. `tools/shot.py` turns it into a PNG. Use drive.py's `shot:` step |
 
 `[state]` fields added in M5: `epoch=` is the clock's time (local time counted as Unix seconds), `clock=rtc` when that time came from the RTC and `millis` when the RTC had none, `last=` is the pet's `lastTickEpoch`, and `board=` is `M5.getBoard()` (4 is M5StickCPlus).
@@ -34,6 +35,8 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 `[state]` fields changed in 10a: `wifi=<off|local|online>` (it was `0|1`), the mode running. `ip=` is the home Wi-Fi's address while Online is joined. `clock=` gained `ntp`, when NTP set the clock since the boot. The test build never prints the home Wi-Fi's password or the broker's password.
 
 `[state]` fields added in 9a: `scene=<feed|none>` (the action scene playing, from 9b) and `fps=` (canvas pushes in the last second, about 2 on the idle pet screen, 20 or more in a scene). A scene drops short presses of A, B and PWR, so wait it out (1.5 s for Feed) before the next press. See [`features/scenes.md`](features/scenes.md).
+
+`[state]` field added in 10b: `mqtt=<off|wait|up>`, the broker link. `off` when Online isn't joined or no broker is saved, `wait` until the next connect, `up` while connected. Neither build prints the broker's host, user, or password: the host's first label is the cluster's id. Both builds print it, so it comes before the test build's `scene=` and `fps=`.
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
 
@@ -89,7 +92,21 @@ The web app's HTTP side needs this Mac on the Stick's own network, so it has its
 ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/web_check.py --join
 ```
 
-The recipes overwrite the user's pet, so `regress.py` saves it first. Before any recipe, esptool copies the NVS partition (`0x9000`, 20 KB: the settings and the pet save) to `regress-<timestamp>-nvs.bin`. At the end it puts the brightness and volume back through Settings, then writes the NVS copy back and reads it again before any boot (`-nvs-readback.bin`). The two sha1s must match, and the log records both. The last two lines, `restore` and `restore-pet`, check that the user's settings and the same pet came back. The pet then catches up on the minutes the run took, as it would after being off. If the run dies halfway, put the pet back by hand:
+`web_check.py`'s `setup-password-not-on-serial` greps the raw serial lines, which `drive.py` keeps in memory (`RAW_LINES`) before it masks `pass <x>`, and the transcript too. Grepping only the masked transcript would miss a password the Stick printed after `pass `.
+
+The MQTT side of Online has its own script too, and a venv for its one dependency. It reads the broker host and both logins from `.claude/online.env` (git-ignored) and prints none of them. Make the venv once:
+
+```bash
+python3 -m venv .claude/mqtt-venv && .claude/mqtt-venv/bin/pip install paho-mqtt==2.2.0 pyserial==3.5
+```
+
+Without `--stick` it checks the broker from this Mac on throwaway topics, with no Stick. With `--stick` it checks the firmware on the broker, which needs the Stick Online and joined to the operator's home Wi-Fi. See [`features/mqtt.md`](features/mqtt.md).
+
+```bash
+.claude/mqtt-venv/bin/python .claude/skills/verify-tamagotchi/scripts/online_check.py [--stick]
+```
+
+The recipes overwrite the user's pet, so `regress.py` saves it first. Before any recipe, esptool copies the NVS partition (`0x9000`, 20 KB: the settings and the pet save) to `regress-<timestamp>-nvs.bin`. At the end it puts the brightness and volume back through Settings, then writes the NVS copy back and reads it again before any boot (`-nvs-readback.bin`). The two sha1s must match, and the log records both. The last two lines, `restore` and `restore-pet`, check that the user's settings and the same pet came back. The pet then catches up on the minutes the run took, as it would after being off. After that verified restore, it deletes both `.bin` files: once a home Wi-Fi or a broker is saved, they hold those passwords in plain text, and the Stick already holds the same bytes. The log keeps the sha1s. `web_check.py` and `online_check.py --stick` restore and delete the same way. If the run dies halfway, the copy stays, so put the pet back by hand:
 
 ```bash
 ~/.platformio/packages/tool-esptool/esptool --port /dev/cu.usbserial-<id> write-flash 0x9000 .claude/verify-evidence/regress-<timestamp>-nvs.bin
@@ -121,7 +138,7 @@ The recipes overwrite the user's pet, so `regress.py` saves it first. Before any
 - Keep the Mac awake for long runs. A sleeping Mac stretches `wait:` and `--hold` (a 130 s hold once took 10 minutes, and on 2026-12-13 another took 15 under `caffeinate -i`, while the Mac cycled through dark wakes). `regress.py` runs `caffeinate -i -s` for itself (`-s` only holds on AC power). Wrap your own long `drive.py` runs in `caffeinate -i -s`, and check `pmset -g log | grep -E ' (Sleep|DarkWake) '` when a run's times look stretched.
 - esptool reads the NVS at its default 115200 baud. At 1500000 the read failed with "No more data to read from the serial port".
 - There is one Stick and one serial port, so two runs can't share it. Never run two `drive.py` at once.
-- Every button event beeps at the saved volume.
+- The test build is silent: `soundVolume()` keeps the speaker at 0, so runs make no noise. The volume setting, `[state] vol=`, and the saved NVS value still follow Settings, and `sound=` still reports a melody playing. Only the normal build beeps, at the saved volume.
 - From milestone 6 the screen dims after 30 s without a button press and goes dark after 60 s, and the first press after that only wakes it (`Power: awake`). A recipe that pauses 30 s or more between presses must expect that. On USB the Stick never deep sleeps unless the hook's `u` says so.
 - Holding PWR for about 6 s powers the Stick off. The hook only sends a click, but a human holding PWR during a run turns it off.
 - With Wi-Fi on, a shot of Settings shows the Wi-Fi password, in the PNG and in the logged dump. `drive.py` masks it in text, not in pixels. Don't keep or share such a shot.

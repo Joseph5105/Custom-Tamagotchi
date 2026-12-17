@@ -44,15 +44,12 @@ void soundUpdate() {
   if (note && millis() - noteStartMs >= note->ms) start(note + 1);
 }
 
-// The test build is silent: the setting is kept and reported, but the speaker stays at 0, so the
-// recipes don't beep. soundPlaying() follows the melody's own clock, so it still reports a melody.
-void soundVolume(uint8_t volume) {
+// The test build is silent: the speaker stays at 0 while the setting, [state] vol= and NVS keep
+// the user's level. soundPlaying() follows the melody, not the speaker, so it reads the same.
 #ifdef TAMA_TEST_HOOK
-  (void)volume;
-  M5.Speaker.setVolume(0);
+void soundVolume(uint8_t) { M5.Speaker.setVolume(0); }
 #else
-  M5.Speaker.setVolume(volume);
+void soundVolume(uint8_t volume) { M5.Speaker.setVolume(volume); }
 #endif
-}
 
 bool soundPlaying() { return note != nullptr; }

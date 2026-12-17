@@ -1240,6 +1240,53 @@ def wifi_modes(s):
     return summary
 
 
+def mqtt_action(s):
+    """Section 14: an action from the broker is a button press too. The hook's q hands
+    {"action":"feed"} to the MQTT message handler, as a message on tama/<id>/action would arrive,
+    and the same loop applies it. Online with no network keeps the link off, and Local still
+    takes web actions after it."""
+    boot(s)
+    press(s, "h", f"Setup: saved {TEST_SSID}")
+    tick_hours(s, 1)
+    is_state(s, full=65, age=HATCH + 60, mqtt="off")
+    press(s, "q", "MQTT: 202 feed", "Action: Feed", "Saved: change")
+    is_state(s, full=90, age=HATCH + 60)
+    set_wifi(s, "online")
+    st = is_state(s, wifi="online", ip="none", mqtt="off")
+    lines_until(s, f"Wi-Fi: can't join {TEST_SSID}: ", JOIN_FAIL_S)
+    st = is_state(s, wifi="online", ip="none", mqtt="off")
+    check(st["heap_min"] > HEAP_FLOOR, f"heap_min {st['heap_min']} in Online")
+    set_wifi(s, "local")
+    press(s, "w", "Web: 202 feed", "Action: Feed")
+    set_wifi(s, "off")
+    return f"q fed the pet 65 -> 90; Online with no network: mqtt=off, heap_min {st['heap_min']}"
+
+
+def checkin_offline(s):
+    """A timer wake in Online, with a broker saved but no network, sleeps again soon: the failed
+    join ends the check-in, and CHECK_IN_MAX_MS caps it. Bar: Wake: timer to Power: sleep 8 s."""
+    boot(s, new_pet=False)
+    press(s, "h", f"Setup: saved {TEST_SSID}")
+    set_wifi(s, "online")
+    press(s, "u", "[hook] u")
+    press(s, "f", "[hook] f")
+    need(s, "Power: sleep, wake on A or in 60 s", 14)
+    awake = []
+    for _ in range(2):
+        lines_until(s, "Wake: timer", WAKE_S)
+        woke = time.time()
+        lines = lines_until(s, "Power: sleep, wake on A or in 60 s", 12)
+        awake.append(time.time() - woke)
+        ended = next((l for l in lines if "Check-in: ended at " in l), None)
+        check(ended, f"no Check-in line: {lines}")
+        check(any(f"Wi-Fi: online, joining {TEST_SSID}" in l for l in lines), f"Online didn't start: {lines}")
+        check(awake[-1] <= 8, f"awake {awake[-1]:.1f} s from Wake: timer to Power: sleep")
+        s.note("--", f"timer wake awake {awake[-1]:.1f} s; {ended}")
+    boot(s, new_pet=False)
+    set_wifi(s, "off")
+    return f"two timer wakes, awake {', '.join(f'{a:.1f}' for a in awake)} s each (bar 8 s); {ended.split('Check-in: ')[1]}"
+
+
 def bump_hour(s):
     press(s, "b")
     press(s, "b")
@@ -1331,6 +1378,19 @@ def sha1(path):
 
 
 def restore_pet(port, log, backup, start_lines, start):
+    """Write the NVS copy back, check it, then delete the copy and its read-back. Once a home Wi-Fi
+    or a broker is saved, both files hold their passwords in plain text, and after a verified
+    restore the Stick holds the same bytes. A failed restore keeps both, for the write-flash by hand
+    in SKILL.md."""
+    verdict = verified_restore(port, log, backup, start_lines, start)
+    readback = backup.replace("-nvs.bin", "-nvs-readback.bin")
+    for path in (backup, readback):
+        os.remove(path)
+    log.write(f"nvs copies deleted after the verified restore: {backup}, {readback}\n")
+    return verdict + "; copies deleted"
+
+
+def verified_restore(port, log, backup, start_lines, start):
     out = esptool(port, "write-flash", NVS[0], backup)
     check("Hash of data verified" in out, f"esptool did not verify the write: {out[-300:]}")
     readback = backup.replace("-nvs.bin", "-nvs-readback.bin")
@@ -1419,11 +1479,14 @@ def main():
                    ("web-action", lambda: web_action(s)),
                    ("ntp", lambda: ntp(s)),
                    ("wifi-modes", lambda: wifi_modes(s)),
+                   ("mqtt-action", lambda: mqtt_action(s)),
+                   ("checkin-offline", lambda: checkin_offline(s)),
                    ("settings", lambda: settings_cycle(s, start)),
                    ("settings-persistence", lambda: persistence(s, start)),
                    ("settings-hold-a-closes", lambda: hold_a_closes(s)))
         names = [name for name, _ in recipes]
-        assert names.index("ntp") < names.index("wifi-modes"), "wifi-modes' h replaces the home Wi-Fi ntp needs"
+        assert all(names.index("ntp") < names.index(n) for n in ("wifi-modes", "mqtt-action", "checkin-offline")), \
+            "their h replaces the home Wi-Fi ntp needs"
         for name, fn in recipes:
             if only and name not in only:
                 continue

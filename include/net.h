@@ -4,11 +4,13 @@
 #include <optional>
 #include "pet.h"
 #include "settings.h"
+#include "web_api.h"
 
 // The radio (ARCHITECTURE.md sections 12 and 14). Local: the Stick runs its own WPA2 access point,
 // Tamagotchi-XXXX, and a web server at 192.168.4.1 that main runs from its loop. Online: the Stick
-// joins the home Wi-Fi saved by the setup form and sets the clock over NTP. net reads the pet and
-// queues actions. It never changes the pet: main applies each queued action and each NTP time.
+// joins the home Wi-Fi saved by the setup form, sets the clock over NTP, and links to the MQTT
+// broker saved with it: it publishes the pet and takes actions from tama/<id>/action. net reads the
+// pet and queues actions. It never changes the pet: main applies each queued action and NTP time.
 
 // Runs one mode and stops the others. Off stops the radio and frees its memory. Asking for the
 // mode that runs does nothing.
@@ -26,11 +28,28 @@ const char* netHome();      // Online: the home Wi-Fi's name, "" when none is sa
 const char* netStatus();    // Online: "not set up", "joining", "joined" or "retry in 25 s"
 const char* netProblem();   // Online: why the last join failed ("not found", "bad password",
                             // "no answer", "failed"), or "" since the last success
+const char* netLink();      // the broker link: "off" (not joined, or no broker saved), "wait" or "up"
+// A timer wake's check-in (ARCHITECTURE.md section 14) still has something to do: the join or the
+// broker's first connect is under way, or the link came up under a second ago, or an action or a
+// new state is still on its way. False once a join or connect fails, so a Stick with no network
+// sleeps again at once.
+bool netCheckingIn();
 
 // POST /api/action with this body, as if it came over Wi-Fi (the test hook's w). Returns the status.
 int netPost(const char* body, size_t size);
 // POST /api/setup with this body, as if it came over Wi-Fi (the test hook's h). Returns the status.
 int netPostSetup(const char* body, size_t size);
+// A message on tama/<id>/action with this payload, as if the broker sent it (the test hook's q).
+int netMqttMessage(const char* payload, size_t size);
+
+// The wait after `failures` failed tries in a row, for a Wi-Fi join and for the broker alike:
+// 15 s, then 30 s, doubling up to 10 min.
+constexpr uint32_t RETRY_FIRST_MS = 15000;
+constexpr uint32_t RETRY_MAX_MS = 600000;
+constexpr uint32_t retryDelayMs(uint8_t failures) {
+  const uint8_t doublings = failures <= 1 ? 0 : failures - 1 > 6 ? 6 : failures - 1;
+  return (RETRY_FIRST_MS << doublings) < RETRY_MAX_MS ? RETRY_FIRST_MS << doublings : RETRY_MAX_MS;
+}
 
 // What a mode change does: stop what runs, then start the mode wanted, so two never run at once.
 struct RadioPlan {
