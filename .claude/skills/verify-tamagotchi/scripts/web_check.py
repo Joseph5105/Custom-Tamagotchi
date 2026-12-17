@@ -36,7 +36,7 @@ import argparse, json, os, re, subprocess, sys, tempfile, threading, time, urlli
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from drive import Session, find_port, mask  # noqa: E402
-from regress import (AP_IP, BOB_MS, HATCH, HEAP_FLOOR, LOOP_MS, NVS, TEST_SSID, Fail,  # noqa: E402
+from regress import (AP_IP, BOB_MS, HATCH, HEAP_FLOOR, LOOP_MS, NVS, SCENE_S, TEST_SSID, Fail,  # noqa: E402
                      access_point, boot, check, esptool, first_boot, git_version, hatch, is_state,
                      online_fails, open_wifi_item, press, restore_pet, set_wifi, state, wake)
 
@@ -203,7 +203,7 @@ def checks(s, results):
                 s.pending.clear()
                 posted = status_of("-X", "POST", "-H", "Content-Type: application/json",
                                    "--data-binary", f'{{"action":"{action}"}}', URL + "/api/action")
-                s.wait(1.2)  # the jingle plays and ends
+                s.wait(SCENE_S[action.title()] + 0.9)  # the scene ends, and the bob is back 500 ms later
                 check(posted == 202, f"POST {action}: {posted}")
                 check(any(f"Action: {action.title()}" in line for line in s.pending),
                       f"the Stick never did {action}: {s.pending}")
