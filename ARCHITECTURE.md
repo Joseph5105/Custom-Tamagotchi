@@ -171,8 +171,9 @@ flowchart TD
 | `include/storage.h`, `src/storage.cpp` | NVS namespace `tama`: the settings keys (`bright`, `volume`, `wifi`), the Wi-Fi password `wifipass`, and the pet blob `pet`. Skips a pet write that would change nothing |
 | `include/save_format.h`, `src/save_format.cpp` | The pet blob's bytes: encode, decode, CRC-16. Plain C++ |
 | `include/calendar.h` | Calendar date ↔ Unix seconds, for the RTC and Set clock. Plain C++ |
-| `src/display.cpp` | The one full-screen `M5Canvas` that every screen draws into |
-| `src/input.cpp` | `readInput()`: turns M5 button state (and test-build serial chars) into one `InputEvents` per loop |
+| `include/display.h`, `src/display.cpp` | The one full-screen `M5Canvas` that every screen draws into, and `displayPush()`, which shows it. In the test build: the `s` screenshot dump, and the push times behind `fps=` |
+| `src/input.cpp` | `readInput()`: turns M5 button state (and test-build serial chars) into one `InputEvents` per loop. The test build's `s` prints a screenshot at once |
+| `tools/shot.py` | Turns the test build's screenshot dump into a PNG, with only the Python standard library. Its docstring is the dump format. `--self-test` round-trips a known image |
 | `include/pet.h`, `src/pet.cpp` | `PetState`, `petNew()`, `petTick()`, `petCatchUp()`, `petApply()`, `petNeedsCare()`, `petGrowUp()`: the decay rates, the growth table, neglect and sickness, the catch-up guards, the action table, and what counts as needing care. Plain C++ with no M5 include |
 | `test/test_pet/`, `test/test_save/`, `test/test_calendar/`, `test/test_idle/`, `test/test_web/` | Native unit tests for the pet model, the save blob, the calendar math, the idle rules, and the web app's rules, run on the Mac with `pio test -e native` |
 | `include/sprites.h` | The 32×40 kitten and a palette for each adult and the Elder. The 16×20 egg. The 10×10 icons, drawn ×2: the action bar, Medicine, and the poop |
@@ -927,7 +928,7 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 - Test hook: `w` posts `{"action":"feed"}` through the POST handler, without the radio. `[state]` gained `wifi=`, `ip=`, `sta=`, `heap=`, and `heap_min=`. New recipes: `wifi-toggle`, `wifi-sleep`, and `web-action`. The HTTP side has its own script, `web_check.py`, since it needs the Mac on the Stick's network.
 - Needs a person: the page on a phone (its layout, stats that match the Stick, the buttons), the Settings rows with Wi-Fi on, and whether the pet screen should show that Wi-Fi is on.
 
-**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4). M5 added `n`, a new pet as at a first boot, so recipes don't depend on the saved pet, and `[state]` fields `epoch=`, `clock=rtc|millis`, `last=` (the pet's last tick), and `board=`. `regress.py` copies the NVS before its recipes and writes it back after, so the user's pet returns. M6 added `f` (power's timers in seconds) and `u` (act unplugged), and `[state]` fields `power=`, `usb=`, `usb_ma=`, and `bat_ma=`. M7 added `m` (`petTick(pet, 1)`, to hatch an egg and land on a birthday), and `[state]` fields `form=`, `sound=` (a melody playing), `bob_ms=`, and `loop_ms=`. M8 added `w` (a web Feed through the POST handler), and `[state]` fields `wifi=`, `ip=`, `sta=` (devices joined), `heap=`, and `heap_min=`.
+**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4). M5 added `n`, a new pet as at a first boot, so recipes don't depend on the saved pet, and `[state]` fields `epoch=`, `clock=rtc|millis`, `last=` (the pet's last tick), and `board=`. `regress.py` copies the NVS before its recipes and writes it back after, so the user's pet returns. M6 added `f` (power's timers in seconds) and `u` (act unplugged), and `[state]` fields `power=`, `usb=`, `usb_ma=`, and `bat_ma=`. M7 added `m` (`petTick(pet, 1)`, to hatch an egg and land on a birthday), and `[state]` fields `form=`, `sound=` (a melody playing), `bob_ms=`, and `loop_ms=`. M8 added `w` (a web Feed through the POST handler), and `[state]` fields `wifi=`, `ip=`, `sta=` (devices joined), `heap=`, and `heap_min=`. 9a added `s` (a screenshot, which `tools/shot.py` turns into a PNG), and `[state]` fields `scene=` and `fps=` (canvas pushes in the last second).
 
 
 ### Plan for milestones 9 and 10
@@ -951,13 +952,23 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 #### 9a. Screenshot hook (no visible change)
 
-- [ ] Depends on: M8.
-- [ ] Edits: `src/input.cpp`, `src/display.cpp` (dump the canvas), `src/main.cpp` (`scene=` and `fps=` in `[state]`), new `tools/shot.py`, the `verify-tamagotchi` skill.
-- [ ] Builds: the `s` hook and `tools/shot.py`, which turns a dump into a PNG. Test build only.
-- [ ] You see: no change on the Stick.
-- [ ] Unit: `tools/shot.py --self-test` round-trips a known image through the encoder and decoder.
+- [x] Depends on: M8.
+- [x] Edits: `src/input.cpp`, `src/display.cpp` (dump the canvas), `src/main.cpp` (`scene=` and `fps=` in `[state]`), new `tools/shot.py`, the `verify-tamagotchi` skill.
+- [x] Builds: the `s` hook and `tools/shot.py`, which turns a dump into a PNG. Test build only.
+- [x] You see: no change on the Stick.
+- [x] Unit: `tools/shot.py --self-test` round-trips a known image through the encoder and decoder.
 - [ ] Live: on a fresh `nmmmmm` pet, `s` gives a 135×240 PNG. The pixel at each eye's center has palette color 7, and the background has `BG`. All 23 regress recipes pass.
-- [ ] Perf: a shot takes under 3 s over serial. `loop_ms` stays under 60 outside the shot. The normal build's size doesn't change.
+- [x] Perf: a shot takes under 3 s over serial. `loop_ms` stays under 60 outside the shot. The normal build's size doesn't change.
+
+**Notes from 9a.**
+
+- The dump. A run is 3 bytes: its length minus 1, then its RGB565 color, high byte first. 3 bytes are 4 base64 characters, so each line of 30 runs (120 characters) decodes on its own. The CRC is the ROM's `esp_rom_crc32_le()`, the same CRC-32 as zlib's, over the canvas bytes as stored, which are big-endian RGB565. The docstring of `tools/shot.py` is the format. drive.py's new `shot:<path.png>` step sends `s`, checks the dump, and saves the PNG.
+- Where the code differs from the plan. `src/input.cpp` prints the shot itself, right after `[hook] s`. It sets no `InputEvents` field for `main`, because a new field would grow the struct in the normal build too. The three screens now push through `displayPush()`, which the test build times for `fps=` and for the shot's `t=`. `t=` is the `millis()` of the frame's push, not a time into a scene, so 9b subtracts the scene's start. The two new `[state]` fields sit inside `#ifdef TAMA_TEST_HOOK`, since the normal build compiles `printState()` even though it never prints.
+- The normal build is the same size. `pio run -e m5stick-c` at dd60178 and at this branch both report flash 1,221,747 B and RAM 56,788 B. `xtensa-esp32-elf-nm -S` lists every symbol at the same size. The two `firmware.bin` files differ only in the ELF's SHA-256 inside the app descriptor and in the image's checksum and hash at the end. At first GCC outlined `displayPush()` and the build shrank 44 B, so the normal build's `displayPush()` is `[[gnu::always_inline]]`. `tools/check-firmware.sh m5stick-c` finds no `[hook]` string. The test build is 1,222,639 B of flash and 57,044 B of RAM.
+- Unit. `python3 tools/shot.py --self-test` passes. Its known image has single-pixel runs, a black and white checkerboard, a run of exactly 256 pixels, and one of 257. It decodes the dump raw, inside drive.py's log prefixes, and between noise lines. A flipped color bit fails on the CRC, a missing line on the pixel count, and a stray line on base64. It reads its own PNG back with zlib. `pio test -e native` passes 82 of 82.
+- Live. `regress.py --only shot-pet` (`regress-20261216-222205.log`) passed. The fresh Baby's shot took 0.31 s from `s` to `[shot end]`, 27 lines. The kitten's box is 64 x 80 at (35, 116), and both eye centers read `0x1882`. The PNG shows the orange Baby on the night-blue background, checked by eye.
+- Perf. The shot's own loop took 260 ms, the `loop_ms=` of the `[state]` read right after it. One second later `loop_ms=34`, and the idle pet screen shows `fps=2`. A shot's time follows its size, at about 11.5 KB a second over serial. The operator's Teen on the pet screen, with five need cues and four poops, took 0.68 s (62 lines). Settings, mostly text, took 1.33 s (123 lines). Both are in `shot-heavy-20261216-222302.log`.
+- That Settings shot showed the Wi-Fi password in its pixels, and drive.py masks the password only in text. The PNG and its dump lines were deleted, and the verify skill now warns about it.
 
 #### 9b. Scene engine and the Feed scene
 
@@ -1039,16 +1050,16 @@ flowchart TD
     ROOT --> DATA["📁 data/ ✅<br/>the web page, built into firmware.bin"]
     ROOT --> DOC["📄 ARCHITECTURE.md · README.md"]
     SRC --> ANIM["anim.cpp (M9)<br/>scenes, sceneAt()"]
-    ROOT --> TOOLS["📁 tools/<br/>shot.py (M9)"]
+    ROOT --> TOOLS["📁 tools/ ✅<br/>shot.py · check-firmware.sh"]
     ROOT --> WEB["📁 web/<br/>mqtt.min.js (M10, Pages only)"]
     ROOT --> GHA["📁 .github/workflows/<br/>pages.yml (M10)"]
 
     classDef done fill:#166534,stroke:#4ade80,color:#fff
     classDef cfg fill:#1e3a8a,stroke:#60a5fa,color:#fff
     classDef future fill:#6b21a8,stroke:#c084fc,color:#fff
-    class MAIN,INP,SET,PETD,SAVE,PWRC,SND,SCR,TEST,PETC,DATA done
+    class MAIN,INP,SET,PETD,SAVE,PWRC,SND,SCR,TEST,PETC,DATA,TOOLS done
     class INI,ROOT,SRC,INC,DOC cfg
-    class ANIM,TOOLS,WEB,GHA future
+    class ANIM,WEB,GHA future
 ```
 
 ✅ = exists today. Purple = planned in milestones 9 and 10.
