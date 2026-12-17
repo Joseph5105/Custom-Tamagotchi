@@ -24,8 +24,8 @@ extern const Screen settingsScreen;  // src/screens/settings_screen.cpp
 extern PetState pet;
 
 // A pet action from the bar or the web app (pet_screen.cpp): the pet does it with its jingle and its
-// scene, or a hop while it has none, or buzzes when petApply() refuses it. A scene plays only on the
-// pet screen. Prints "Action: <name>" or "Action: <name> (refused)".
+// scene, or buzzes and plays the Refused scene when petApply() refuses it (an Egg only buzzes).
+// A scene plays only on the pet screen. Prints "Action: <name>" or "Action: <name> (refused)".
 void petAct(Action a, uint32_t nowMs);
 
 // The scene playing now, or nullptr. main leaves web actions queued while one plays.
