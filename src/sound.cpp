@@ -44,12 +44,6 @@ void soundUpdate() {
   if (note && millis() - noteStartMs >= note->ms) start(note + 1);
 }
 
-// The test build is silent: the speaker stays at 0 while the setting, [state] vol= and NVS keep
-// the user's level. soundPlaying() follows the melody, not the speaker, so it reads the same.
-#ifdef TAMA_TEST_HOOK
-void soundVolume(uint8_t) { M5.Speaker.setVolume(0); }
-#else
 void soundVolume(uint8_t volume) { M5.Speaker.setVolume(volume); }
-#endif
 
 bool soundPlaying() { return note != nullptr; }

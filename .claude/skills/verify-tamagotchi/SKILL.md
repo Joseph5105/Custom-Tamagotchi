@@ -56,7 +56,7 @@ Run everything from the repo root. `drive.py` finds the first `/dev/cu.usbserial
    PLATFORMIO_SETTING_ENABLE_TELEMETRY=no ~/.platformio/penv/bin/pio run -e m5stick-c-test -t upload
    ```
    Ready when the output ends with `[SUCCESS]`. Flashing resets the Stick.
-   The test build is silent. `soundVolume()` keeps the speaker at volume 0, while the Volume setting is stored, saved and reported (`[state] vol=`) as usual. Melodies still run on their own clock, so `sound=` reads 1 while one plays. To hear a jingle, flash the normal build.
+   The test build plays sound at the saved volume, like the normal build. `sound=` reads 1 while a melody plays.
 3. Wait for boot: `DRIVE --reset 'send:?' 'expect:[state] mode=pet'`.
 
 For a compile-only check without the device, use `pio run -e m5stick-c -e m5stick-c-test`. It proves the code builds and nothing more.
@@ -145,7 +145,7 @@ The recipes overwrite the user's pet, so `regress.py` saves it first. Before any
 - Keep the Mac awake for long runs. A sleeping Mac stretches `wait:` and `--hold` (a 130 s hold once took 10 minutes, and on 2026-12-13 another took 15 under `caffeinate -i`, while the Mac cycled through dark wakes). `regress.py` runs `caffeinate -i -s` for itself (`-s` only holds on AC power). Wrap your own long `drive.py` runs in `caffeinate -i -s`, and check `pmset -g log | grep -E ' (Sleep|DarkWake) '` when a run's times look stretched.
 - esptool reads the NVS at its default 115200 baud. At 1500000 the read failed with "No more data to read from the serial port".
 - There is one Stick and one serial port, so two runs can't share it. Never run two `drive.py` at once.
-- The test build is silent: `soundVolume()` keeps the speaker at 0, so runs make no noise. The volume setting, `[state] vol=`, and the saved NVS value still follow Settings, and `sound=` still reports a melody playing. Only the normal build beeps, at the saved volume.
+- Runs make noise: the test build beeps at the saved volume, as the normal build does.
 - From milestone 6 the screen dims after 30 s without a button press and goes dark after 60 s, and the first press after that only wakes it (`Power: awake`). A recipe that pauses 30 s or more between presses must expect that. On USB the Stick never deep sleeps unless the hook's `u` says so.
 - Holding PWR for about 6 s powers the Stick off. The hook only sends a click, but a human holding PWR during a run turns it off.
 - With Wi-Fi on, a shot of Settings shows the Wi-Fi password, in the PNG and in the logged dump. `drive.py` masks it in text, not in pixels. Don't keep or share such a shot.
