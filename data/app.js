@@ -94,7 +94,7 @@ async function postAction(key) {
   setTimeout(refresh, 300);  // the Stick applies the action on its next loop
 }
 
-const SETUP_BODY_MAX = 256;
+const SETUP_BODY_MAX = 935;  // include/web_api.h
 const POSIX_TZ_BY_IANA_ZONE = {
   "America/Los_Angeles": "PST8PDT,M3.2.0,M11.1.0", "America/Denver": "MST7MDT,M3.2.0,M11.1.0",
   "America/Phoenix": "MST7", "America/Chicago": "CST6CDT,M3.2.0,M11.1.0",

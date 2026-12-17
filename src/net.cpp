@@ -88,7 +88,8 @@ enum class Conn : uint8_t { Idle, Reading, Writing };
 static NetworkClient client;
 static Conn conn = Conn::Idle;
 static uint32_t openedMs = 0;
-static char request[HEAD_MAX + SETUP_BODY_MAX];
+static char request[HEAD_MAX + SETUP_BODY_MAX];  // the longest head, then the longest body
+static_assert(ACTION_BODY_MAX <= SETUP_BODY_MAX, "a setup is the longest body any route takes");
 static size_t got = 0;      // bytes of `request` read
 static size_t bodyAt = 0;   // where the body starts, 0 until the head's blank line has arrived
 static RequestHead head{};
@@ -601,6 +602,10 @@ int netPostSetup(const char* b, size_t size) {
 bool netSetupWaiting() { return prompt.waiting(); }
 
 uint32_t netSetupLeftMs() { return prompt.leftMs(millis()); }
+
+void netSetupShow() { prompt.show(); }
+
+bool netSetupShown() { return prompt.shown(); }
 
 void netSetupAnswer(bool save) {
   const std::optional<HomeSetup> setup = prompt.answer(save);

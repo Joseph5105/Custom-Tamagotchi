@@ -90,7 +90,11 @@ struct HomeSetup {
 
 // POST /api/setup takes the form a browser sends (application/x-www-form-urlencoded) with the
 // fields ssid, pass, host, user, key and tz, each exactly once, in any order.
-constexpr size_t SETUP_BODY_MAX = 256;  // a longer body is refused unread
+// The longest body a browser sends: each field at its limit with every byte as %XX, its key, and
+// the five &s.
+constexpr size_t SETUP_BODY_MAX =
+  3 * (SSID_MAX + WIFI_PASS_MAX + BROKER_HOST_MAX + BROKER_USER_MAX + BROKER_PASS_MAX + TZ_MAX) +
+  sizeof("ssid=&pass=&host=&user=&key=&tz=") - 1;  // 935. A longer body is refused unread
 // `size` is the body's whole length. `body` holds its first min(size, SETUP_BODY_MAX) bytes.
 // 200: `setup` holds the fields, decoded. 400: `field` and `error` say what is wrong. 413: too long.
 // 409 comes only from SetupPrompt::offer(): a setup already waits.
@@ -114,7 +118,12 @@ class SetupPrompt {
   SetupPosted offer(const char* body, size_t size, uint32_t nowMs);
   bool waiting() const { return waiting_; }
   uint32_t leftMs(uint32_t nowMs) const;  // 0 when nothing waits
-  // A or B: the setup to save on A, nothing on B. Nothing when none waits.
+  // The Stick drew the question. Until then answer() does nothing: a press in the loop a setup
+  // arrives came before anyone could read it. Each new setup starts unshown.
+  void show() { shown_ = waiting_; }
+  bool shown() const { return shown_; }
+  // A or B: the setup to save on A, nothing on B. Nothing, and no change, when none waits or it
+  // hasn't shown.
   std::optional<HomeSetup> answer(bool save);
   bool expire(uint32_t nowMs);  // true once, when a setup's wait runs out and it is wiped
 
@@ -122,6 +131,7 @@ class SetupPrompt {
   void wipe();
   HomeSetup setup_{};
   bool waiting_ = false;
+  bool shown_ = false;
   uint32_t sinceMs_ = 0;
 };
 

@@ -274,7 +274,7 @@ uint32_t SetupPrompt::leftMs(uint32_t nowMs) const {
 }
 
 std::optional<HomeSetup> SetupPrompt::answer(bool save) {
-  if (!waiting_) return std::nullopt;
+  if (!shown_) return std::nullopt;
   const std::optional<HomeSetup> saved = save ? std::optional<HomeSetup>(setup_) : std::nullopt;
   wipe();
   return saved;
@@ -288,7 +288,7 @@ bool SetupPrompt::expire(uint32_t nowMs) {
 
 void SetupPrompt::wipe() {
   memset(&setup_, 0, sizeof(setup_));
-  waiting_ = false;
+  waiting_ = shown_ = false;
 }
 
 std::optional<RequestHead> parseHead(const char* head, size_t size) {

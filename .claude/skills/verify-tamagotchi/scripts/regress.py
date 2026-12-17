@@ -1211,11 +1211,21 @@ def setup_confirm(s):
     is_state(s, mode="pet", stage="Baby", age=HATCH)
     press(s, "h", "Setup: 202 waiting for A")
     press(s, "b", "Setup: not saved, B", never=["Bar: show", "Setup: saved"])
-    press(s, "h", "Setup: 202 waiting for A")
+    # The firmware takes one char a loop, so this a lands in the loop right after the POST, before
+    # the question has drawn. Nobody saw it, so it answers nothing.
+    send_raw(s, "ha")
+    s.wait(0.3)
+    lines = list(s.pending)
+    s.pending.clear()
+    check(any("Setup: 202 waiting for A" in l for l in lines), f"h never posted: {lines}")
+    check(any("[hook] a" in l for l in lines), f"a never arrived: {lines}")
+    check(not any("Setup: saved" in l or "Setup: not saved" in l for l in lines),
+          f"an a before the question drew answered it: {lines}")
     press(s, "A", never=["Open settings", "Setup:"])  # a hold of A is no answer
     press(s, "a", f"Setup: saved {TEST_SSID}", never=["BtnA: hop"])
     press(s, "a", "BtnA: hop", never=["Setup:"])
-    return "the question shows over the pet; 409 while it waits; n and B throw it away; hold A does nothing; A saves"
+    return ("the question shows over the pet; 409 while it waits; n and B throw it away; an a in the loop"
+            " after the POST and a hold of A do nothing; A saves")
 
 
 def new_password(s):

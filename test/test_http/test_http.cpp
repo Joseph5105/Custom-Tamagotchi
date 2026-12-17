@@ -102,8 +102,15 @@ static void test_a_post_from_another_origin_gets_403_and_changes_nothing() {
                                            "{\"action\":\"feed\"}").status, origin);
     TEST_ASSERT_EQUAL_MESSAGE(403, s.serve(setupPost("X-Tama: 1\r\n" + line), GOOD_SETUP).status, origin);
   }
-  TEST_ASSERT_EQUAL(403, checked(actionPost("Content-Type: application/json\r\nOrigin: http://192.168.4.1\r\n"
-                                            "Origin: http://evil.example\r\n")));
+  // Two Origins get 403 whatever they say, so neither the first nor the last can win.
+  for (const char* origins : {"Origin: http://192.168.4.1\r\nOrigin: http://evil.example\r\n",
+                              "Origin: http://evil.example\r\nOrigin: http://192.168.4.1\r\n",
+                              "Origin: http://192.168.4.1\r\nOrigin: http://192.168.4.1\r\n"}) {
+    TEST_ASSERT_EQUAL_MESSAGE(403, s.serve(actionPost(std::string("Content-Type: application/json\r\n") + origins),
+                                           "{\"action\":\"feed\"}").status, origins);
+    TEST_ASSERT_EQUAL_MESSAGE(403, s.serve(setupPost(std::string("X-Tama: 1\r\n") + origins), GOOD_SETUP).status,
+                              origins);
+  }
   TEST_ASSERT_TRUE(s.queue.empty());
   TEST_ASSERT_FALSE(s.prompt.waiting());
   // No Origin (curl, the test hook) and the Stick's own both pass. A GET from anywhere still
@@ -152,8 +159,8 @@ static void test_content_length_must_be_digits_that_fit_the_route() {
   TEST_ASSERT_EQUAL(400, checked(action + "17\r\nContent-Length: 17"));
   TEST_ASSERT_EQUAL(400, checked(action + "17\r\nTransfer-Encoding: chunked"));
   const std::string setup = request("POST /api/setup HTTP/1.1", "X-Tama: 1\r\n") + "\r\nContent-Length: ";
-  TEST_ASSERT_EQUAL(0, checked(setup + "256"));
-  TEST_ASSERT_EQUAL(413, checked(setup + "257"));
+  TEST_ASSERT_EQUAL(0, checked(setup + std::to_string(SETUP_BODY_MAX)));
+  TEST_ASSERT_EQUAL(413, checked(setup + std::to_string(SETUP_BODY_MAX + 1)));
 }
 
 static void test_a_wrong_method_gets_405_with_allow_and_no_cors_header() {
@@ -196,6 +203,7 @@ static void test_a_good_setup_gets_202_and_waits_for_a() {
   TEST_ASSERT_EQUAL_STRING("{\"ok\":true,\"confirm\":\"on the Stick\"}", r.json);
   TEST_ASSERT_TRUE(s.prompt.waiting());
   TEST_ASSERT_EQUAL_UINT32(SetupPrompt::WAIT_MS, s.prompt.leftMs(s.nowMs));
+  s.prompt.show();
   const std::optional<HomeSetup> saved = s.prompt.answer(true);
   TEST_ASSERT_TRUE(saved.has_value());
   TEST_ASSERT_EQUAL_STRING("Home", saved->ssid);
@@ -216,6 +224,7 @@ static void test_a_second_setup_while_one_waits_gets_409() {
   TEST_ASSERT_EQUAL(409, r.status);
   TEST_ASSERT_EQUAL(409, s.serve(setupPost("X-Tama: 1\r\n", "junk"), "junk").status);
   TEST_ASSERT_EQUAL_UINT32(SetupPrompt::WAIT_MS - 1000, s.prompt.leftMs(s.nowMs));  // the wait didn't restart
+  s.prompt.show();
   TEST_ASSERT_EQUAL_STRING("Home", s.prompt.answer(true)->ssid);                   // the first one waits on
 }
 
@@ -223,6 +232,7 @@ static void test_b_or_60_s_throws_the_setup_away() {
   Server s;
   const std::string head = setupPost("X-Tama: 1\r\n");
   TEST_ASSERT_EQUAL(202, s.serve(head, GOOD_SETUP).status);
+  s.prompt.show();
   TEST_ASSERT_FALSE(s.prompt.answer(false).has_value());
   TEST_ASSERT_FALSE(s.prompt.waiting());
   TEST_ASSERT_FALSE(s.prompt.answer(true).has_value());
@@ -238,6 +248,35 @@ static void test_b_or_60_s_throws_the_setup_away() {
   TEST_ASSERT_FALSE(s.prompt.answer(true).has_value());
 }
 
+// main reads the buttons in the same loop that netUpdate() takes a POST. A press in that loop came
+// before the question was on screen, so it neither saves nor throws away the setup.
+static void test_a_press_before_the_question_shows_does_nothing() {
+  Server s;
+  const std::string head = setupPost("X-Tama: 1\r\n");
+  TEST_ASSERT_EQUAL(202, s.serve(head, GOOD_SETUP).status);
+  TEST_ASSERT_FALSE(s.prompt.shown());
+  TEST_ASSERT_FALSE(s.prompt.answer(true).has_value());
+  TEST_ASSERT_FALSE(s.prompt.answer(false).has_value());
+  TEST_ASSERT_TRUE(s.prompt.waiting());
+  s.prompt.show();
+  TEST_ASSERT_TRUE(s.prompt.shown());
+  TEST_ASSERT_EQUAL_STRING("Home", s.prompt.answer(true)->ssid);
+  TEST_ASSERT_FALSE(s.prompt.shown());
+
+  // A setup that ran out leaves the next one unshown, so its first draw beeps and a press waits for it.
+  TEST_ASSERT_EQUAL(202, s.serve(head, GOOD_SETUP).status);
+  s.prompt.show();
+  TEST_ASSERT_TRUE(s.prompt.expire(s.nowMs + SetupPrompt::WAIT_MS));
+  TEST_ASSERT_FALSE(s.prompt.shown());
+  s.prompt.show();  // nothing waits: nothing to show
+  TEST_ASSERT_FALSE(s.prompt.shown());
+  s.nowMs += SetupPrompt::WAIT_MS;
+  TEST_ASSERT_EQUAL(202, s.serve(head, GOOD_SETUP).status);
+  TEST_ASSERT_FALSE(s.prompt.shown());
+  TEST_ASSERT_FALSE(s.prompt.answer(true).has_value());
+  TEST_ASSERT_TRUE(s.prompt.waiting());
+}
+
 static void test_a_setup_that_doesnt_parse_never_waits() {
   Server s;
   const char* noTz = "ssid=Home&pass=&host=&user=&key=";
@@ -246,7 +285,8 @@ static void test_a_setup_that_doesnt_parse_never_waits() {
   TEST_ASSERT_EQUAL_STRING("{\"error\":\"missing\",\"field\":\"tz\"}", r.json);
   TEST_ASSERT_EQUAL_STRING("tz missing", r.note);
   TEST_ASSERT_FALSE(s.prompt.waiting());
-  TEST_ASSERT_EQUAL(413, s.prompt.offer(std::string(257, 'x').data(), 257, 0).status);
+  const std::string tooLong(SETUP_BODY_MAX + 1, 'x');
+  TEST_ASSERT_EQUAL(413, s.prompt.offer(tooLong.data(), tooLong.size(), 0).status);
   TEST_ASSERT_FALSE(s.prompt.waiting());
 }
 
@@ -289,6 +329,7 @@ int main() {
   RUN_TEST(test_a_good_setup_gets_202_and_waits_for_a);
   RUN_TEST(test_a_second_setup_while_one_waits_gets_409);
   RUN_TEST(test_b_or_60_s_throws_the_setup_away);
+  RUN_TEST(test_a_press_before_the_question_shows_does_nothing);
   RUN_TEST(test_a_setup_that_doesnt_parse_never_waits);
   RUN_TEST(test_the_reply_head_names_its_status_length_and_close);
   RUN_TEST(test_a_full_queue_still_answers_503);

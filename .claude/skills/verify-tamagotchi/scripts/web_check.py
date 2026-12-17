@@ -59,6 +59,8 @@ SETUP = {"ssid": TEST_SSID, "pass": FAKE_PASS, "host": "", "user": "", "key": ""
 EVIL = "http://evil.example"  # another site's page, open in a phone joined to the Stick
 REQUEST_S = 2.0               # REQUEST_MS in include/web_api.h: a whole request's time
 SETUP_WAIT_S = 60             # SetupPrompt::WAIT_MS
+SETUP_BODY_MAX = 935          # include/web_api.h: every field at its longest, each byte as %XX
+OURS = "http://192.168.4.1"   # STICK_ORIGIN
 CONFIRM = {"ok": True, "confirm": "on the Stick"}
 
 
@@ -300,7 +302,7 @@ def checks(s, results):
             ("a 7-byte password", urllib.parse.urlencode({**SETUP, "pass": "seven77"}), 400, "pass too short"),
             ("not a time zone", urllib.parse.urlencode({**SETUP, "tz": "America/Los_Angeles"}), 400,
              "tz not a time zone"),
-            ("257 bytes", good + "&" + "x" * (256 - len(good)), 413, "too long"),
+            (f"{SETUP_BODY_MAX + 1} bytes", good + "&" + "x" * (SETUP_BODY_MAX - len(good)), 413, "too long"),
         ]
         wrong = []
         for label, form, want, line in cases:
@@ -314,6 +316,13 @@ def checks(s, results):
         if status != 405:
             wrong.append(f"GET /api/setup: {status}")
         check(not wrong, "; ".join(wrong))
+        # The longest form a browser can send fits, and B throws it away.
+        longest = {"ssid": 32, "pass": 63, "host": 63, "user": 32, "key": 64}
+        biggest = "&".join(f"{k}=" + "%41" * n for k, n in longest.items()) + "&tz=" + "%41" * 46 + "%38"
+        check(len(biggest) == SETUP_BODY_MAX, f"the longest form is {len(biggest)} bytes")
+        status, _, body = post_form_body_unlogged(s, biggest)
+        check(status == 202, f"POST the longest setup ({len(biggest)} bytes): {status} {body}")
+        press(s, "b", "Setup: not saved, B")
         status, _, body = post_form_body_unlogged(s, good)
         lines = serial_lines(s)
         check(status == 202 and json.loads(body) == CONFIRM, f"POST a good setup: {status} {body}")
@@ -342,6 +351,12 @@ def checks(s, results):
                                                   "--data-binary", "ssid=x&pass=&host=&user=&key=&tz=UTC0",
                                                   URL + "/api/setup"), 403),
             ("GET /api/pet with a rebound Host", lambda: curl(s, "-H", "Host: evil.example", URL + "/api/pet"), 421),
+            ("a feed with two Origins, ours last", lambda: curl(s, "-X", "POST", "-H", f"Origin: {EVIL}", "-H",
+                                                               f"Origin: {OURS}", "-H", "Content-Type: application/json",
+                                                               "--data-binary", '{"action":"feed"}',
+                                                               URL + "/api/action"), 403),
+            ("a setup with two Origins, ours last", lambda: post_form_body_unlogged(
+                s, urllib.parse.urlencode(SETUP), f"Origin: {EVIL}", f"Origin: {OURS}"), 403),
         ]
         wrong = [f"{label}: {got}, want {want}" for label, request, want in cases
                  if (got := request()[0]) != want]
@@ -358,7 +373,7 @@ def checks(s, results):
         check(not any(t in l for l in lines for t in ("Action:", "Setup: 202", "Setup: saved")), f"it acted: {lines}")
         same = {k: after[k] for k in FIELDS if k not in ("age", "last")}
         check(same == {k: before[k] for k in FIELDS if k not in ("age", "last")}, f"the pet changed: {before} -> {after}")
-        return f"{len(cases)} blind requests refused (403, 415, 403, 403, 421), OPTIONS 405 with no CORS header, nothing acted"
+        return f"{len(cases)} blind requests refused (403, 415, 403, 403, 421, 403, 403), OPTIONS 405 with no CORS header, nothing acted"
 
     def slow_body():
         wake(s)

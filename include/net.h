@@ -47,6 +47,8 @@ int netPostSetup(const char* body, size_t size);
 // question over any screen while one waits. netUpdate() throws it away after 60 s.
 bool     netSetupWaiting();
 uint32_t netSetupLeftMs();             // 0 when none waits
+void     netSetupShow();               // the question is on screen: from the next loop, A and B count
+bool     netSetupShown();              // false for each new setup until netSetupShow()
 void     netSetupAnswer(bool save);    // A saves it, B throws it away. Either way RAM forgets it
 // A message on tama/<id>/action with this payload, as if the broker sent it (the test hook's q).
 int netMqttMessage(const char* payload, size_t size);
