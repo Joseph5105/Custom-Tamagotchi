@@ -58,12 +58,16 @@ MODE_LINE = {"off": "Wi-Fi: off", "local": "Wi-Fi: local", "online": "Wi-Fi: onl
 TEST_SSID = "tama-test-nonexistent"
 JOINING = re.compile(r"Wi-Fi: online, joining (.+)$")
 JOIN_STALL_MS = 400
+BROKER_TIMEOUT_MS = 3000    # BROKER_TIMEOUT_S in src/net.cpp caps each of the TCP connect, the TLS
+CONNECT_STALL_MS = 3 * BROKER_TIMEOUT_MS + JOIN_STALL_MS  # handshake and CONNACK in one loop
 JOIN_FAIL_S = 25
 RETRY_FIRST_S = 15
 NTP_S = 30
 SHOT_S = 3                  # Part C 9a: a shot takes under 3 s over serial
 SHOT_LOOP_MS = 60
 BG = 0x1907                 # BG in src/screens/pet_screen.cpp, color565(30, 35, 60)
+ACCENT = 0xFC60             # ACCENT in src/screens/setup_prompt.cpp, color565(255, 140, 0)
+PROMPT_BG = 0x10A4          # BOX there, color565(20, 22, 35)
 EYE = 0x1882                # CAT_PALETTE[7] in include/sprites.h
 LID = 0x5162                # CAT_PALETTE[1]: a blink draws the eyes' middle row as outline
 CAT_W, CAT_H = 32, 40       # CAT_PIXELS
@@ -930,6 +934,9 @@ def settings_cycle(s, start):
     if state(s)["sel"] != "wifi":
         raise Fail("B did not move to Wi-Fi")
     s.send("b")
+    if state(s)["sel"] != "newpass":
+        raise Fail("B did not move to New pass")
+    s.send("b")
     if state(s)["sel"] != "bright":
         raise Fail("B did not wrap to Bright")
     s.send("p")
@@ -1184,6 +1191,61 @@ def web_action(s):
     set_wifi(s, "off")
 
 
+def save_setup(s):
+    """The hook's h posts the test home Wi-Fi, which waits for A (section 15). The hook's y is A."""
+    press(s, "h", "Setup: 202 waiting for A")
+    press(s, "y", f"Setup: saved {TEST_SSID}, tz UTC0")
+
+
+def setup_confirm(s):
+    """Section 15: a posted setup waits for A, with its question over the screen. A second post
+    gets 409. The hook's n and the B button throw it away, and n starts no new pet there. A saves
+    it, and after the answer the buttons are the pet's again."""
+    boot(s)
+    press(s, "h", "Setup: 202 waiting for A")
+    shot, _ = take_shot(s, "setup-question")
+    border, fill = shot.pixels[56 * shot.w + shot.w // 2], shot.pixels[100 * shot.w + 8]
+    check((border, fill) == (ACCENT, PROMPT_BG), f"no question box: border {border:#06x}, fill {fill:#06x}")
+    press(s, "h", "Setup: 409 waiting")
+    press(s, "n", "Setup: not saved, B", never=["Pet: new", "Setup: saved"])
+    is_state(s, mode="pet", stage="Baby", age=HATCH)
+    press(s, "h", "Setup: 202 waiting for A")
+    press(s, "b", "Setup: not saved, B", never=["Bar: show", "Setup: saved"])
+    press(s, "h", "Setup: 202 waiting for A")
+    press(s, "A", never=["Open settings", "Setup:"])  # a hold of A is no answer
+    press(s, "a", f"Setup: saved {TEST_SSID}", never=["BtnA: hop"])
+    press(s, "a", "BtnA: hop", never=["Setup:"])
+    return "the question shows over the pet; 409 while it waits; n and B throw it away; hold A does nothing; A saves"
+
+
+def new_password(s):
+    """Settings' New pass: in Local, a hold of A makes a new access point password and the access
+    point starts again with it. B backs out with nothing changed. Off has nothing to make."""
+    boot(s, new_pet=False)
+    open_wifi_item(s)
+    _, old = access_point(to_mode(s, "local"))
+    press(s, "b")
+    is_state(s, mode="settings", sel="newpass")
+    press(s, "a", never=["Wi-Fi:"])
+    press(s, "b", never=["Wi-Fi:"])
+    press(s, "a", never=["Wi-Fi:"])
+    _, new = access_point(press(s, "A", "Wi-Fi: new password", "Wi-Fi: local"))
+    check(new != old, "the new password is the old one")
+    press(s, "a", never=["Close settings"])
+    is_state(s, mode="settings", sel="newpass", wifi="local")
+    press(s, "p", "Close settings")
+    set_wifi(s, "off")
+    press(s, "A", "Open settings")
+    for _ in range(4):
+        press(s, "b")
+    is_state(s, sel="newpass", wifi="off")
+    press(s, "a")
+    press(s, "A", never=["Wi-Fi:", "Close settings"])
+    press(s, "p", never=["Close settings"])
+    press(s, "p", "Close settings")
+    return "Local: B backs out, hold A makes a different password and restarts the access point; Off: hold A does nothing"
+
+
 def online_fails(s, ssid):
     to_mode(s, "local")  # the first radio start since boot keeps about 20 KB for good (Notes from 8)
     to_mode(s, "off")
@@ -1221,7 +1283,7 @@ def online_fails(s, ssid):
 def wifi_modes(s):
     boot(s, new_pet=False)
     is_state(s, wifi="off", ip="none")
-    press(s, "h", f"Setup: saved {TEST_SSID}")
+    save_setup(s)
     open_wifi_item(s)
     summary = online_fails(s, TEST_SSID)
     to_mode(s, "online")
@@ -1246,7 +1308,7 @@ def mqtt_action(s):
     and the same loop applies it. Online with no network keeps the link off, and Local still
     takes web actions after it."""
     boot(s)
-    press(s, "h", f"Setup: saved {TEST_SSID}")
+    save_setup(s)
     tick_hours(s, 1)
     is_state(s, full=65, age=HATCH + 60, mqtt="off")
     press(s, "q", "MQTT: 202 feed", "Action: Feed", "Saved: change")
@@ -1266,7 +1328,7 @@ def checkin_offline(s):
     """A timer wake in Online, with a broker saved but no network, sleeps again soon: the failed
     join ends the check-in, and CHECK_IN_MAX_MS caps it. Bar: Wake: timer to Power: sleep 8 s."""
     boot(s, new_pet=False)
-    press(s, "h", f"Setup: saved {TEST_SSID}")
+    save_setup(s)
     set_wifi(s, "online")
     press(s, "u", "[hook] u")
     press(s, "f", "[hook] f")
@@ -1302,7 +1364,7 @@ def bump_hour(s):
 
 def unbump_hour(s, delta):
     is_state(s, mode="settings", sel="wifi")
-    for _ in range(3):
+    for _ in range(4):
         press(s, "b")
     is_state(s, sel="time")
     press(s, "a", "Clock: edit ")
@@ -1320,7 +1382,7 @@ def ntp(s):
         return ntp_live(s, home)
     if not home:
         to_mode(s, "off")
-        press(s, "h", f"Setup: saved {TEST_SSID}")
+        save_setup(s)
         to_mode(s, "online")
     before = state(s)
     lines_until(s, f"Wi-Fi: can't join {TEST_SSID}: ", JOIN_FAIL_S)
@@ -1337,12 +1399,14 @@ def ntp(s):
 def ntp_live(s, home):
     to_mode(s, "off")
     press(s, "b")
+    press(s, "b")
     delta = bump_hour(s)
     before = state(s)
     to_mode(s, "online")
     try:
         joined = lines_until(s, f"Wi-Fi: joined {home} as ", JOIN_FAIL_S)[-1]
-        stepped = lines_until(s, "Clock: ntp ", NTP_S)[-1]
+        after_join = lines_until(s, "Clock: ntp ", NTP_S)
+        stepped = after_join[-1]
     except Fail:
         wake(s)
         to_mode(s, "off")
@@ -1357,7 +1421,12 @@ def ntp_live(s, home):
     check(after["age"] - before["age"] <= 1, f"the pet lived the step: {before} -> {after}")
     check(after["last"] <= after["epoch"] < after["last"] + 60, f"not caught up to now: {after}")
     check(after["heap_min"] > HEAP_FLOOR, f"heap_min {after['heap_min']} joined")
-    check(after["loop_ms"] <= JOIN_STALL_MS, f"joining held a loop {after['loop_ms']} ms")
+    # With a broker saved, 10b connects to it in the loop after the join, and that one loop waits
+    # for up to three 3 s caps. online_fails() bars the join's own loops at JOIN_STALL_MS.
+    connect = next((l for l in after_join + s.pending if "MQTT: up as" in l or "MQTT: can't connect" in l), "")
+    bar = CONNECT_STALL_MS if after["mqtt"] != "off" else JOIN_STALL_MS
+    s.note("--", f"mqtt={after['mqtt']} loop_ms={after['loop_ms']} bar {bar} ms; {connect}")
+    check(after["loop_ms"] <= bar, f"joining held a loop {after['loop_ms']} ms (bar {bar}, mqtt={after['mqtt']})")
     to_mode(s, "off")
     press(s, "p", "Close settings")
     return (f"{joined.split('Wi-Fi: ', 1)[1]}; NTP step {step:+d} s after Set clock {delta:+d} s; Stick"
@@ -1481,11 +1550,14 @@ def main():
                    ("wifi-modes", lambda: wifi_modes(s)),
                    ("mqtt-action", lambda: mqtt_action(s)),
                    ("checkin-offline", lambda: checkin_offline(s)),
+                   ("setup-confirm", lambda: setup_confirm(s)),
+                   ("new-password", lambda: new_password(s)),
                    ("settings", lambda: settings_cycle(s, start)),
                    ("settings-persistence", lambda: persistence(s, start)),
                    ("settings-hold-a-closes", lambda: hold_a_closes(s)))
         names = [name for name, _ in recipes]
-        assert all(names.index("ntp") < names.index(n) for n in ("wifi-modes", "mqtt-action", "checkin-offline")), \
+        assert all(names.index("ntp") < names.index(n)
+                   for n in ("wifi-modes", "mqtt-action", "checkin-offline", "setup-confirm")), \
             "their h replaces the home Wi-Fi ntp needs"
         for name, fn in recipes:
             if only and name not in only:

@@ -581,7 +581,7 @@ stateDiagram-v2
 flowchart LR
     PHONE["📱 Phone / laptop browser"] -- "Wi-Fi (Stick as access point<br/>'Tamagotchi-XXXX')" --> WS
     subgraph STICK["🟧 Stick"]
-        WS["net: WebServer<br/>handleClient() each loop"]
+        WS["net: one connection<br/>read without waiting, each loop"]
         Q["action queue"]
         PET["pet"]
         FS["firmware.bin:<br/>index.html, app.js"]
@@ -599,7 +599,7 @@ flowchart LR
     class PHONE out
 ```
 
-**Decision: use the built-in synchronous `WebServer`, called from the loop, not an async server.** Requests are handled on the same thread as everything else, so `PetState` has one writer and needs no locks. Web actions go through the same `petApply` as button presses.
+**Decision: use the built-in synchronous `WebServer`, called from the loop, not an async server.** Requests are handled on the same thread as everything else, so `PetState` has one writer and needs no locks. Web actions go through the same `petApply` as button presses. 11b keeps the loop and the one thread but drops `WebServer`, whose reads wait for each line and body chunk: `net` reads one connection without waiting, and the checks live in `web_api` (Notes from 11b).
 
 **No internet, no ISP, no online server.** The Stick doesn't join a Wi-Fi network, and the page isn't hosted online. The Stick *is* the network, and it serves the page itself. A home router does two jobs. It runs a local network: it broadcasts a Wi-Fi name, checks the password, and hands each device an address. It also connects that network to an ISP, which is what reaches the internet.
 
@@ -792,11 +792,11 @@ Milestone 11 fixes what the security scan of `main` (d4c15ba, 2026-12-17) found.
 | # | Gap | Who can use it | The fix | Milestone |
 |---|---|---|---|---|
 | 1 | `PubSubClient` 2.8 trusts the topic length in a PUBLISH and copies that many bytes into its 512-byte buffer (`PubSubClient.cpp:397`). The library has had no release since 2020 | A broker that is not the user's. TLS pins the real one, so the way in is #2 | Vendor the library into `lib/PubSubClient/` with a length check, and drop it from `lib_deps` | 11a |
-| 2 | `POST /api/setup` needs nothing beyond the access point's password, and that password never changes | Anyone who has seen the Settings screen | The Stick asks "Save Wi-Fi setup? A yes, B no" and saves only on A. Settings gains **New Wi-Fi password** | 11b |
-| 3 | The web server checks no `Host`, `Origin`, or `Content-Type` | A web page open in a phone joined to the Stick's network can send a blind POST. DNS rebinding can read `GET /api/pet` | Refuse a `Host` other than `192.168.4.1`. Refuse a POST whose `Origin` is present and is not `http://192.168.4.1`. `/api/action` needs `Content-Type: application/json`, and `/api/setup` needs `X-Tama: 1`. Either one makes a browser ask the Stick first, and the Stick never says yes | 11b |
-| 4 | The body loop has no overall deadline, and a negative `Content-Length` reads as huge | Anyone on the Stick's network can freeze the loop | Close the socket once a body passes its limit, and give a whole request 2 s | 11b |
+| 2 | `POST /api/setup` needs nothing beyond the access point's password, and that password never changes | Anyone who has seen the Settings screen | The Stick asks "Save Wi-Fi setup? A yes, B no" and saves only on A. Settings gains **New Wi-Fi password** | 11b ✅ |
+| 3 | The web server checks no `Host`, `Origin`, or `Content-Type` | A web page open in a phone joined to the Stick's network can send a blind POST. DNS rebinding can read `GET /api/pet` | Refuse a `Host` other than `192.168.4.1`. Refuse a POST whose `Origin` is present and is not `http://192.168.4.1`. `/api/action` needs `Content-Type: application/json`, and `/api/setup` needs `X-Tama: 1`. Either one makes a browser ask the Stick first, and the Stick never says yes | 11b ✅ |
+| 4 | The body loop has no overall deadline, and a negative `Content-Length` reads as huge | Anyone on the Stick's network can freeze the loop | Close the socket once a body passes its limit, and give a whole request 2 s | 11b ✅ |
 | 5 | The access point is WPA2-PSK without protected management frames | Anyone in range can knock the phone off. Anyone who knows the password and captures the phone's join can decrypt the setup POST, which carries the home Wi-Fi and broker passwords | WPA2/WPA3 transition mode with PMF capable. WPA3 gives every client its own keys | 11c |
-| 6 | The page sets no Content Security Policy and can be framed. The login fields auto-capitalize, which turned `stick` into `Stick` on a phone (2026-12-17) | Another site can frame the page. A phone keyboard breaks logins | A CSP `<meta>`, `referrer` no-referrer, a frame-buster, and `autocapitalize="off" spellcheck="false"` on every login field | 11c |
+| 6 | The page sets no Content Security Policy and can be framed. The login fields auto-capitalize, which turned `stick` into `Stick` on a phone (2026-12-17) | Another site can frame the page. A phone keyboard breaks logins | A CSP `<meta>`, `referrer` no-referrer, a frame-buster, and `autocapitalize="off" spellcheck="false"` on every login field (that last part landed in 11b) | 11c |
 | 7 | The broker has no topic rules. `phone` can publish a fake `state`, and `stick` can send actions | Anyone holding a leaked login | EMQX authorization rules (the user sets them in the console, steps below). `online_check.py` checks them | 11c |
 | 8 | The workflows pin actions by tag, not commit | A moved tag could deploy a defaced page | Pin each action to a commit SHA, and let Dependabot bump them | 11c |
 
@@ -1269,13 +1269,25 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 #### 11b. Setup confirmed on the Stick
 
-- [ ] Depends on: 11a.
-- [ ] Edits: `net` (the prompt, the request checks, the body deadline), `web_api` (the checks as pure functions), `screens/settings_screen` (New Wi-Fi password), `data/app.js` ("Press A on the Stick to save", and the `X-Tama` header).
-- [ ] You see: after saving the form on your phone, the Stick asks "Save Wi-Fi setup?". A saves it.
-- [ ] Unit: `Host`, `Origin`, and header checks. The 202, 409, and 413 replies.
-- [ ] Device: `web_check.py` gains blind-POST, slow-body, and confirm-timeout checks. The test hook gets `y` and `n` for A and B at the prompt.
+- [x] Depends on: 11a.
+- [x] Edits: `net` (the prompt, the request checks, the body deadline), `web_api` (the checks as pure functions), `screens/settings_screen` (New Wi-Fi password), `data/app.js` ("Press A on the Stick to save", and the `X-Tama` header). As built, also a new `screens/setup_prompt.cpp`, `main` (the question over any screen), `power` (`powerKeepAwake()`), `input` (`y`, and `n` as B at the question), `data/index.html` (`autocapitalize="off" spellcheck="false"` on every login and setup field, moved up from 11c), new `test/test_http/`, and `regress.py`'s `ntp` recipe (Notes from 11b).
+- [x] You see: after saving the form on your phone, the Stick asks "Save Wi-Fi setup?". A saves it.
+- [x] Unit: `Host`, `Origin`, and header checks. The 202, 409, and 413 replies.
+- [x] Device: `web_check.py` gains blind-POST, slow-body, B-discards, and confirm-timeout checks. The test hook gets `y` and `n` for A and B at the prompt.
 - [ ] Review: the operator confirms a real setup on the Stick.
 
+**Notes from 11b.**
+
+- Measured how: `pio test -e native`, a planted-bug script, `regress.py`, `web_check.py --join`, and `pio run` for sizes. Evidence (local): `.claude/verify-evidence/m11b-planted-bugs-*.log`, `regress-20261217-142236.log`, `web-check-20261217-150451.log`, `m11b-final-boot-*.log`, and the shots `setup-question-20261217-144322.png` and `web-setup-question-*.png`.
+- **`WebServer` is gone.** Its reads wait: up to 10 s for the head, and 5 s per body chunk with no overall cap, so a body sent a byte every 4 s held the loop for minutes (§15, row 4). A 2 s cap on it would still freeze the pet for 2 s. `net` now holds one connection and moves it on each loop without waiting: `recv` and `send` with `MSG_DONTWAIT`, into one 1,792-byte buffer (a 1,536-byte head and a 256-byte body). 2 s after the connection opened, it closes, done or not. What it decides is in `web_api`: `parseHead()`, `checkHead()`, `answer()`, and `replyHead()`.
+- **The checks, in order.** A `Host` other than `192.168.4.1` (or `:80`), none, or two get 421. An unknown path 404, a wrong method 405 with `Allow`, and `OPTIONS` is a wrong method, so no reply carries a CORS header. Then, for a POST: an `Origin` other than `http://192.168.4.1` (an exact match, so `null` too) gets 403; `/api/action` without `application/json` 415; `/api/setup` without `X-Tama: 1` 403; no `Content-Length` 411; one that isn't 1 to 9 digits, comes twice, or comes with a `Transfer-Encoding` 400; one over the route's limit 413, before any body is read, and the connection closes. A head over 1,536 bytes gets 431. Serial prints each refusal as `Web: 403 other origin` or `Setup: 403 no X-Tama`.
+- **The setup question.** `SetupPrompt` in `web_api` holds one setup for 60 s in RAM. A second post gets 409 and leaves the first one's wait alone. A, or the hook's `y`, saves it (`Setup: saved <name>, tz <zone>`). B or the hook's `n` throws it away (`Setup: not saved, B`), and so does the timeout (`Setup: not saved, no answer in 60 s`). Either way its bytes are zeroed. The question is drawn over the last frame of whatever screen is up, takes every button while it shows (the screen under it doesn't run), and keeps the screen lit. When it goes, that screen's `enter()` draws it again, so Settings goes back to its first item. The hook's network events (`w`, `h`, `q`) still arrive while it shows: an early build cleared them too, and `setup-confirm` caught it when its second `h` printed no 409.
+- **New pass.** Settings' fifth item. In Local, A asks, and a hold of A makes a new password (the radio runs, so `esp_random()` draws on its noise), saves it, and starts the access point again with it. In Off or Online it says "Set Net to Local." and a hold does nothing. To fit a fifth item, the items sit 20 px apart (were 22) and the info rows 12 px (were 14). No shot of Settings was taken: it shows the password.
+- Native tests: 136, up from 122 (`test_http` 0 to 14). Eleven bugs planted one at a time in `web_api.cpp` each failed at least one test: no Host check, two Hosts accepted, no Origin check, no JSON check, no `X-Tama` check, `strtol` for `Content-Length` (so `-1` reads as no length), no 413, no 409, B saving too, a wait that never runs out, and a CORS header on every reply.
+- Regress passed all 35 recipes (33, plus the new `setup-confirm` and `new-password`) and both restore checks in about 21 min. `ntp` joined the home Wi-Fi in 3,153 ms and connected to the broker in 1,257 ms, and the longest loop was 1,302 ms. Its bar for that loop is now 9,400 ms when a broker is saved (`mqtt` isn't `off`): three 3 s caps (`BROKER_TIMEOUT_S` for the TCP connect, the TLS handshake, and CONNACK), plus the join's 400 ms. Without a broker it stays 400 ms. `online_fails()` still bars every loop of the join itself at 400 ms.
+- `web_check.py --join` passed all 17 checks. A feed with another `Origin` got 403, a `text/plain` feed 415, a setup with another `Origin` 403, one without `X-Tama` 403, a rebound `Host` 421, and the `OPTIONS` preflight 405 with no `Access-Control-*` header, and nothing acted. A body sent a byte every 0.25 s was cut at 2.02 s while the loop's longest gap stayed 34 ms and the bob 509 ms. A head that never ends was cut at 2.12 s. `Content-Length: 999999999` got 413 and a close in 0.02 s, and `-1` got 400. B and the hook's `n` each threw a posted setup away, and an unanswered one went 60.1 s after its POST, with the screen still awake 40 s in. `heap_min` 94,132 B with a phone joined (floor 60 KB). The first run failed `web-get-matches-state` and `web-post-feed` only because the Mac took 938 s to get a DHCP lease from the Stick, so the pet had aged past the stats those two checks expect. They run first now, right after the join.
+- Flash fell 15,636 B (1,346,519 to 1,330,883 B, 67.7 % of the app slot), mostly `WebServer`. Static RAM grew 2,160 B (57,684 to 59,844 B), the request buffer and the reply.
+- The operator's pet. Before any flash, the NVS was copied (sha1 `4c1b6d2b23bee0110aa64b84e8828535b54ea86d`). Each script restored its own copy and read it back with the same sha1. An early `regress.py` run crashed on a script bug before its restore. Last, with the normal build flashed, the first copy went back and read back with sha1 `4c1b6d2b23bee0110aa64b84e8828535b54ea86d` before any boot. The Stick boots with `Pet: loaded, caught up 55 min`, joins the home Wi-Fi in 2,997 ms, and prints `MQTT: up` in 1,156 ms. Every NVS copy was deleted. Your own saved setup is untouched. A new setup from the page now needs A on the Stick.
 #### 11c. WPA3, the page's CSP, broker rules
 
 - [ ] Depends on: 11b.
@@ -1343,9 +1355,9 @@ flowchart TD
     SRC --> PWRC["power.cpp ✅<br/>idle timers, backlight, deep sleep"]
     SRC --> SND["sound.cpp ✅<br/>melody player, jingles"]
     SRC --> PETC["net.cpp ✅ · web_api.cpp ✅<br/>Wi-Fi, web server, action queue"]
-    SRC --> SCR["📁 screens/ ✅<br/>pet_screen · stats_screen · settings_screen"]
+    SRC --> SCR["📁 screens/ ✅<br/>pet_screen · stats_screen · settings_screen · setup_prompt"]
     ROOT --> INC["📁 include/<br/>sprites.h ✅ · settings.h ✅ · input.h ✅<br/>screen.h ✅ · display.h ✅ · pet.h ✅<br/>clock.h ✅ · storage.h ✅ · save_format.h ✅ · calendar.h ✅<br/>power.h ✅ · idle.h ✅ · sound.h ✅<br/>net.h ✅ · web_api.h ✅"]
-    ROOT --> TEST["📁 test/ ✅<br/>test_pet · test_save · test_calendar · test_idle · test_web<br/>native unit tests"]
+    ROOT --> TEST["📁 test/ ✅<br/>test_pet · test_save · test_calendar · test_idle · test_web<br/>test_http · test_mqtt_frame · test_anim<br/>native unit tests"]
     ROOT --> DATA["📁 data/ ✅<br/>the web page, built into firmware.bin"]
     ROOT --> DOC["📄 ARCHITECTURE.md · README.md"]
     SRC --> ANIM["anim.cpp (M9)<br/>scenes, sceneAt()"]
