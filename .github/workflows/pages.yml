@@ -1,0 +1,50 @@
+name: Pages
+
+# Publishes the pet's page (data/ plus web/mqtt.min.js) to GitHub Pages, where it reaches the Stick
+# through the MQTT broker (ARCHITECTURE.md section 14). Needs Settings > Pages > Source: GitHub Actions.
+
+on:
+  push:
+    branches: [main]
+    paths: [data/**, web/**, .github/workflows/pages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  MQTT_JS_VERSION: 5.18.0  # npm mqtt@5.18.0, dist/mqtt.min.js
+  MQTT_JS_SHA256: f5a911dde39d20e40076d2a0d47b4dc77835d72175488fbad1d471b6c172a71b
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the pinned mqtt.min.js
+        run: echo "$MQTT_JS_SHA256  web/mqtt.min.js" | sha256sum --check --strict
+
+      - name: Assemble the site
+        run: |
+          mkdir _site
+          cp data/index.html data/app.js web/mqtt.min.js _site/
+          ls -l _site
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v5
