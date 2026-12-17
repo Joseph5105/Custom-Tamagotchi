@@ -405,7 +405,21 @@ def bar_over_scene(s):
                  f"..{max(bones, default=None)}, props {shot.props}")
     check(shot.scene == "feed" and st["bar"] != "hidden", f"want the bar shown over a Feed frame: {shot}, bar={st['bar']}"[:200])
     check(bones and max(bones) < 202, f"the bones reach row {max(bones, default=None)}, into the bar")
-    check(any(c == POOP for c in shot.pixels[210 * shot.w:230 * shot.w]), "no poop in the poop row")
+    s.wait(max(0.0, t0 + SCENE_S["Feed"] + 0.2 - time.time()))
+    # The bar covers the poop row while shown, as before 9c. Once it hides, a Feed's bones land
+    # above the poops and leave them whole.
+    need(s, "Bar: hide (timeout)", 6)
+    send_raw(s, "w")
+    lines_until(s, "Action: Feed", 2)
+    t0 = time.time()
+    s.wait(1.25)
+    shot, _ = take_shot(s, "scene-feed-poops")
+    bones = [i // shot.w for i, c in enumerate(shot.pixels) if c == BONE]
+    poop = [i // shot.w for i, c in enumerate(shot.pixels) if c == POOP]
+    s.note("--", f"Feed over a poop: {shot.scene_ms} ms in, bones' rows ..{max(bones, default=None)},"
+                 f" poop rows {min(poop, default=None)}..{max(poop, default=None)}")
+    check(shot.scene == "feed" and bones and max(bones) < 202, f"the bones reach row {max(bones, default=None)}")
+    check(poop and min(poop) >= 210, f"the poop's rows are {min(poop, default=None)}.., want the poop row from 210")
     s.wait(max(0.0, t0 + SCENE_S["Feed"] + 0.2 - time.time()))
 
 

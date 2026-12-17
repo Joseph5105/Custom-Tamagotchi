@@ -21,7 +21,7 @@ Every action the pet takes plays a short scene with props (ARCHITECTURE.md secti
 - `scene-speed`: a scene redraws every loop, at least 20 frames a second (`fps=`), and no loop takes over 60 ms (`loop_ms=`). The bob and the blink pause during it.
 - `scene-end`: when the scene's length is up, `scene=none`, and the bob comes back 500 ms later.
 - `scene-one-at-a-time`: during a scene, short presses of A, B and PWR are dropped (their `[hook]` echo prints, nothing else), and web actions wait in the queue until it ends. Hold A still opens Settings, which ends the scene.
-- `scene-bar`: a web action can start a scene while the bar is shown. The bar stays (it times out as usual), and every prop stays above `PROP_FLOOR` (y = 202), the bar's top and above the poop row, so neither covers the other. `test_anim` checks every scene and form, and `scene-play` takes a shot of Feed's bones over the bar and a poop.
+- `scene-bar`: a web action can start a scene while the bar is shown. The bar stays (it times out as usual), and every prop stays above `PROP_FLOOR` (y = 202), the bar's top and above the poop row, so neither covers the other. `test_anim` checks every scene and form. `scene-play` takes a shot of Feed's bones over the shown bar, then, once the bar hides, of the bones above a poop. The shown bar covers the poop row, as it did before 9c.
 - `scene-queue`: the web queue holds 4 actions and drains one per scene. The page taps at most about every 0.4 s (its buttons stay disabled until 300 ms after the reply, then it reads `/api/pet`), so a fast user's taps get 503 (`busy`) once 4 wait. The page shows "The Stick said 503". `scene-queue` measures which taps get 503.
 
 ## How to get to it (user POV)
