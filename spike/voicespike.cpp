@@ -9,8 +9,11 @@
 CLIP(v8k) CLIP(v11k) CLIP(v16k) CLIP(v8k_loud) CLIP(v11k_loud)
 #define DATA(sym) _binary_spike_clips_##sym##_raw_start, _binary_spike_clips_##sym##_raw_end
 
+enum Kind : uint8_t { CLIP, JINGLE, CLIPPED };
+
 struct Variant {
   const char* name;
+  Kind kind;
   const uint8_t* start;
   const uint8_t* end;
   uint32_t clipHz;
@@ -18,16 +21,38 @@ struct Variant {
   uint8_t mag;     // speaker_config_t::magnification: the board default is 48
 };
 
+// The Feed jingle from src/sound.cpp, played with tone() as the pet does: the loudness to compare.
+struct Tone { uint16_t hz, ms; };
+const Tone EAT[] = {{2600, 60}, {0, 40}, {2600, 60}, {0, 40}, {3100, 120}};
+
 const Variant VARIANTS[] = {
-    {"8k plain", DATA(v8k), 8000, 48000, 48},
-    {"11k plain", DATA(v11k), 11025, 48000, 48},
-    {"16k plain", DATA(v16k), 16000, 48000, 48},
-    {"8k loud", DATA(v8k_loud), 8000, 48000, 48},
-    {"11k loud", DATA(v11k_loud), 11025, 48000, 48},
-    {"11k loud mag96", DATA(v11k_loud), 11025, 48000, 96},
-    {"11k loud out96k", DATA(v11k_loud), 11025, 96000, 48},
-    {"8k loud mag96", DATA(v8k_loud), 8000, 48000, 96},
+    {"Feed jingle", JINGLE, nullptr, nullptr, 0, 48000, 48},
+    {"11k clipped", CLIPPED, DATA(v11k_loud), 11025, 48000, 48},
+    {"8k clipped", CLIPPED, DATA(v8k_loud), 8000, 48000, 48},
+    {"8k plain", CLIP, DATA(v8k), 8000, 48000, 48},
+    {"11k plain", CLIP, DATA(v11k), 11025, 48000, 48},
+    {"16k plain", CLIP, DATA(v16k), 16000, 48000, 48},
+    {"8k loud", CLIP, DATA(v8k_loud), 8000, 48000, 48},
+    {"11k loud", CLIP, DATA(v11k_loud), 11025, 48000, 48},
+    {"11k loud mag96", CLIP, DATA(v11k_loud), 11025, 48000, 96},
+    {"11k loud out96k", CLIP, DATA(v11k_loud), 11025, 96000, 48},
+    {"8k loud mag96", CLIP, DATA(v8k_loud), 8000, 48000, 96},
 };
+
+// "Clipped" speech: every sample is pushed to fully on or fully off, so the buzzer swings as hard as
+// it does for a jingle. Harsh, but the words often survive.
+uint8_t* clipped[2] = {nullptr, nullptr};  // for VARIANTS[1] and [2]
+void makeClipped() {
+  for (int i = 0; i < 2; ++i) {
+    const Variant& v = VARIANTS[1 + i];
+    const size_t len = v.end - v.start;
+    clipped[i] = (uint8_t*)malloc(len);
+    for (size_t k = 0; k < len; ++k) {
+      const int d = int(v.start[k]) - 128;
+      clipped[i][k] = d > 6 ? 255 : d < -6 ? 0 : 128;  // a small dead band keeps hiss out of the gaps
+    }
+  }
+}
 constexpr size_t COUNT = sizeof(VARIANTS) / sizeof(VARIANTS[0]);
 
 size_t current = 0;
@@ -59,14 +84,28 @@ void draw(const char* status) {
   M5.Display.print("A: play    B: next variant");
 }
 
+void playJingle(bool muted) {
+  draw("playing...");
+  M5.Speaker.setVolume(muted ? 0 : 255);
+  const uint32_t t0 = millis();
+  for (const Tone& t : EAT) {
+    if (t.hz) M5.Speaker.tone(t.hz, t.ms);
+    delay(t.ms);
+  }
+  Serial.printf("[play] 1 \"Feed jingle\" muted=%d took_ms=%lu\n", muted, (unsigned long)(millis() - t0));
+  draw("played the Feed jingle");
+}
+
 void play(bool muted) {
   const Variant& v = VARIANTS[current];
+  if (v.kind == JINGLE) return playJingle(muted);
   const size_t len = v.end - v.start;
+  const uint8_t* data = v.kind == CLIPPED ? clipped[current - 1] : v.start;
   const uint32_t expectMs = uint32_t(uint64_t(len) * 1000 / v.clipHz);
   draw("playing...");
   M5.Speaker.setVolume(muted ? 0 : 255);
   const uint32_t t0 = millis();
-  const bool queued = M5.Speaker.playRaw(v.start, len, v.clipHz, false, 1, 0, true);
+  const bool queued = M5.Speaker.playRaw(data, len, v.clipHz, false, 1, 0, true);
   uint32_t loops = 0, maxGap = 0, last = t0;
   while (queued && M5.Speaker.isPlaying()) {
     M5.update();
@@ -98,6 +137,7 @@ void setup() {
   M5.begin(cfg);
   Serial.begin(115200);
   M5.Display.setRotation(1);
+  makeClipped();
   applyConfig(VARIANTS[current]);
   Serial.printf("[voicespike] ready, %u variants\n", unsigned(COUNT));
   draw("ready");
