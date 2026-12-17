@@ -24,6 +24,7 @@
   label { display: grid; gap: 4px; font-size: 14px; }
   input { font: inherit; padding: 8px; border: 1px solid #374151; border-radius: 6px; background: #111827; color: #eee; }
   #setupStatus { font-size: 14px; }
+  #forget { background: #374151; color: #eee; }
 </style>
 </head>
 <body>
@@ -34,7 +35,7 @@
 <div id="notes"></div>
 <div id="actions"></div>
 <div id="status"></div>
-<details>
+<details id="setupBox" hidden>
 <summary>Home Wi-Fi setup, for Online</summary>
 <form id="setup">
 <label>Home Wi-Fi name <input name="ssid" required maxlength="32" autocomplete="off"></label>
@@ -46,6 +47,17 @@
 <label>Broker password <input name="key" type="password" maxlength="64" autocomplete="off"></label>
 <button>Save on the Stick</button>
 <div id="setupStatus"></div>
+</form>
+</details>
+<details id="loginBox" hidden>
+<summary>Broker login, kept in this browser only</summary>
+<form id="login">
+<label>Broker host, from the EMQX console <input name="host" required maxlength="63" autocomplete="off" spellcheck="false"></label>
+<label>User <input name="user" required maxlength="32" value="phone" autocomplete="username"></label>
+<label>Password <input name="pass" type="password" required maxlength="64" autocomplete="current-password"></label>
+<label>Stick id, 8 characters. Leave empty to find it <input name="stick" maxlength="8" autocomplete="off" spellcheck="false"></label>
+<button>Connect</button>
+<button type="button" id="forget">Forget this login</button>
 </form>
 </details>
 <script src="app.js"></script>
