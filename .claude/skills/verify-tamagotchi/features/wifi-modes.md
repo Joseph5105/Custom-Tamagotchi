@@ -37,4 +37,5 @@ Preconditions:
 - The test build never prints the home Wi-Fi's password or the broker's password. `web_check.py` posts the form from a file, so its transcript doesn't carry the password either, and it fails if the password shows up anywhere in the transcript.
 - A wait of 30 s or more in Settings dims the screen, and the next press only wakes it. `regress.py`'s `wake()` spends that press on B.
 - The ntp recipe compares the Stick's `epoch=` with this Mac's local time. Save the same time zone in setup as this Mac uses, or the check is off by the zones' difference.
-- NTP keeps the RTC right while Online is joined: every hourly SNTP sync steps the clock again, and the pet's last tick with it. At the fall DST change the step is an hour back, and the pet loses no hour.
+- NTP keeps the RTC right while Online is joined: SNTP syncs again every 3 hours (ESP-IDF's `CONFIG_LWIP_SNTP_UPDATE_DELAY`), and each sync steps the clock and the pet's last tick together. At a DST change the Stick's clock takes the hour at the next sync, up to 3 hours later, and the pet neither gains nor loses it.
+- The first radio start since boot keeps about 20 KB of heap for good (Notes from 8). A heap check before and after Online must start from an Off that already ran a mode once, as `online_fails()` does.
