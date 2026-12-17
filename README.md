@@ -25,8 +25,9 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 10. Online play: the page on GitHub Pages, the Stick through a free EMQX broker ([plan](ARCHITECTURE.md#14--online-play-milestone-10-planned)) | ✅ Done (the operator played from a phone on 2026-12-17) |
 | 11. Security hardening: a patched MQTT library, setup confirmed on the Stick, WPA3, broker rules ([plan](ARCHITECTURE.md#15--security-hardening-milestone-11-planned)) | ⬜ Planned |
 | 12. Updates over the internet: signed firmware from GitHub Pages, Install from the page, automatic rollback ([plan](ARCHITECTURE.md#16--updates-over-the-internet-milestone-12-planned)) | ⬜ Planned |
-| 13. Voice messages: record on the page, the cat says it on the Stick ([plan](ARCHITECTURE.md#17--voice-messages-milestone-13-planned)) | ⬜ Planned |
+| 13. Notes: type a message on the page with emoji and stickers, and the cat says it in a speech bubble, with read receipts ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | ⬜ Planned |
 | 14. Ready to give: quiet hours, setup with only her Wi-Fi, New egg, her own login, a dress rehearsal ([plan](ARCHITECTURE.md#18--ready-to-give-milestone-14-planned)) | ⬜ Planned |
+| 15. Voice messages through the SPK2 Hat ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | ⬜ Planned (waits for the Hat) |
 
 ---
 

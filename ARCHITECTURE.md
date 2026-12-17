@@ -8,7 +8,7 @@
 This document has three parts:
 
 - **Part A: How it works today.** The toolchain, the hardware, and the code as of milestone 8.
-- **Part B: Proposed design.** The structure and decisions that carry the project through milestones 3–13. Milestones 11 (security hardening), 12 (updates over the internet), 13 (voice messages), and 14 (ready to give) are planned, not built.
+- **Part B: Proposed design.** The structure and decisions that carry the project through milestones 3–15. Milestones 11 (security hardening), 12 (updates over the internet), 13 (notes with emoji and stickers), 14 (ready to give), and 15 (voice, with the SPK2 Hat) are planned, not built.
 - **Part C: Milestone plan.** What each milestone builds, in which module, and how to prove it works.
 
 **Color key used in every diagram**
@@ -291,7 +291,7 @@ Since M8 the Stick uses the `min_spiffs.csv` table that ships with the ESP32 Ard
 
 ---
 
-# Part B: Proposed Design (milestones 3–14)
+# Part B: Proposed Design (milestones 3–15)
 
 ## 6. 🎯 Goals and Constraints
 
@@ -787,7 +787,7 @@ In 10a, Online joins and sets the clock, with no broker yet. A join that fails w
 
 ## 15. 🛡️ Security Hardening (milestone 11, planned)
 
-Milestone 11 fixes what the security scan of `main` (d4c15ba, 2026-12-17) found. It comes first, before the update system and the voice feature, because both of them add new ways in. The scan found nothing critical and no dependency with a known flaw that an attacker can reach in this build. These are the gaps, worst first.
+Milestone 11 fixes what the security scan of `main` (d4c15ba, 2026-12-17) found. It comes first, before the update system and the messages, because both of them add new ways in. The scan found nothing critical and no dependency with a known flaw that an attacker can reach in this build. These are the gaps, worst first.
 
 | # | Gap | Who can use it | The fix | Milestone |
 |---|---|---|---|---|
@@ -806,8 +806,8 @@ Milestone 11 fixes what the security scan of `main` (d4c15ba, 2026-12-17) found.
 
 | User | Allow publish | Allow subscribe | Everything else |
 |---|---|---|---|
-| `stick` | `tama/+/state`, `tama/+/online` | `tama/+/action`, `tama/+/voice` (M13) | Deny |
-| `phone` | `tama/+/action`, `tama/+/voice` (M13) | `tama/+/state`, `tama/+/online` | Deny |
+| `stick` | `tama/+/state`, `tama/+/online` | `tama/+/action`, `tama/+/msg` (M13) | Deny |
+| `phone` | `tama/+/action`, `tama/+/msg` (M13) | `tama/+/state`, `tama/+/online` | Deny |
 | `her` (M14) | Same as `phone` | Same as `phone` | Deny |
 
 **The setup confirmation.** A POST that parses returns `202 {"ok":true,"confirm":"on the Stick"}` and opens a prompt on the Stick for 60 s, over whatever screen is up. A saves, B or the timeout throws it away. Only one setup can wait at a time: a second POST while one waits gets `409`. The page says "Press A on the Stick to save". The parsed setup waits in RAM only and is cleared after either answer.
@@ -869,45 +869,59 @@ The signed bytes are one line, `tama-fw <version> <size> <sha256>\n`, so the Sti
 
 **Space.** The two 1.875 MB app slots that M8's `min_spiffs` table made are exactly OTA's slots, so nothing moves. The firmware is 1.35 MB (68 %). The update code adds an estimated 25 KB (a guess: HTTPClient, `Update`, and the PSA ECDSA verify).
 
-## 17. 🎙️ Voice Messages (milestone 13, planned)
+## 17. 💌 Messages from the Phone (milestone 13, planned; voice in milestone 15)
 
-Milestone 13 lets you record a short message on the page, or pick an audio file, and have the cat say it on the Stick.
+Milestone 13 lets the giver type a message on the page, with any emoji and stickers, and the cat on her Stick says it in a speech bubble. Voice messages follow in milestone 15, once the SPK2 Hat arrives. They travel the same way, so 13 builds the shared part.
 
-**The risk to settle first.** The Stick has no real speaker. M5Unified drives the StickC Plus's passive buzzer on GPIO 2 in buzzer mode (`spk_cfg.buzzer = true`, read from `M5Unified.inl`), which plays sampled audio as fast on/off pulses. Tones and jingles sound fine. Speech may come out rough or hard to understand. So 13a is a spike: play two clips of speech on the Stick and have the operator listen. If speech is not good enough, the choices are:
-- **(a)** M5Stack's SPK2 Hat, a small I²S speaker that plugs into the top of the Stick. M5Unified already supports it on the StickC Plus.
-- **(b)** A "cat voice": the clip's loudness drives meows and chirps instead of the raw audio.
+**Why voice moved to M15 (13a, settled 2026-12-17).** The spike played the same phrase in 8 versions on the buzzer: 8, 11, and 16 kHz, plain and tuned for the buzzer, gain 48 and 96, and output at 48 and 96 kHz. Each version played its full 2.86 s without stalling the loop (`m13a-timing.log`). The operator heard every version as too quiet, while the jingles are loud. A jingle drives the buzzer fully on and off at one pitch near its resonance. A clip is a smooth waveform made of fast pulses, which moves the buzzer far less, most of all at speech's lower pitches. The operator chose M5Stack's SPK2 Hat (an I²S speaker on top of the Stick, supported by M5Unified on the StickC Plus) and is buying it. Branch `spike/m13a-buzzer-voice` keeps the spike.
 
-13b and 13c wait for that decision.
+**The design: the phone draws, the Stick shows.** The Stick has one small font and no emoji. Fonts for every emoji, every sticker, and every language would not fit and would never be done. The phone already draws all of them. So the page draws the message into a picture exactly the size of the bubble, and the Stick shows that picture. Whatever the phone can draw, the cat can say, with no font work on the Stick.
 
-**The clip.** 8,000 samples a second, 8-bit, mono, at most 10 s (80,000 B). The browser converts any recording into that, so the Stick never decodes an audio format.
+**The note.** A picture 127 × 96 pixels, 8-bit indexed: a 256-color palette (RGB565, 512 B), then 12,192 B of pixels, 12,704 B in all. The Stick draws the bubble's outline and its tail toward the cat's mouth around it. One note is one bubble. The page's preview is drawn by the same code that makes the picture, so what fits on the phone fits on the Stick.
 
-**Where it lives.** The 128 KB `spiffs` partition from M8's table sits unused. M13 writes one clip into it directly with `esp_partition_write`, with no file system: a 32-byte header (`magic`, `id`, `length`, `rate`, `crc32`, a 20 Hz loudness envelope's offset), then the samples. A new clip replaces the old one. The header goes in last, so a clip cut off halfway never looks complete.
+**The composer on the page.** A text box, the phone's own emoji keyboard, and a sticker tray:
+- **Built-in stickers** come from `web/stickers/`: pixel hearts, cat faces, "miss you", a sun, and a moon, drawn to match the pet.
+- **Custom stickers.** "Add your own" takes any photo or image, crops it square, shrinks it to 32 or 48 px, and keeps it in this browser's storage for next time.
+- A sticker is placed by tapping it, and dragged to move it.
 
-**How it travels.** Over MQTT, because the page already talks to the Stick that way, and the broker holds messages for a sleeping Stick.
-- Topic `tama/<id>/voice`, QoS 1, not retained. Each message is an 8-byte header (`id` u32, `index` u16, `count` u16) plus up to 1,024 B of samples, so a 10 s clip is 79 messages.
-- The Stick writes each one at `index * 1024` and keeps a bitmap. When every chunk is in and the CRC matches, it writes the header, and the pet shows a 📩 above its head. A short chime plays, except in quiet hours (§ 18).
-- `PubSubClient`'s buffer grows from 512 B to 1,100 B (the vendored copy from 11a).
+The page draws the text with the system font, wraps it to the bubble, picks the largest size that fits (16 down to 10 px), lays the stickers on top, and turns the result into 256 colors.
+
+**How it travels.** The topic `tama/<id>/msg` carries every kind of message, notes now and voice in M15. QoS 1, not retained, so the broker holds it for a sleeping Stick.
+- Each MQTT message is a 12-byte header (`kind` u8: 1 note, 2 voice; `id` u32; `index` u16; `count` u16; `crc32` of the whole message, kept in the last chunk), plus up to 1,024 B. A note is 13 of them.
+- `PubSubClient`'s buffer grows from 512 B to 1,100 B, in the vendored copy from 11a.
+- The Stick writes each chunk into its slot and keeps a bitmap. When every chunk is in and the CRC matches, it writes the slot's header last, so a note cut off halfway never shows as complete.
 - A check-in stays awake while chunks arrive, up to 20 s instead of 7.
-- A Stick on its own network (Local) doesn't take clips in M13.
 
-**Who sends.** Either page login, `phone` or `her` (M14), can send a clip, so messages go both ways. The Stick keeps the newest one.
+**Where notes live.** The 128 KB `spiffs` partition, unused since M8, without a file system (`esp_partition_write`):
+- The first 64 KB hold 4 note slots of 16 KB, a ring with the oldest replaced. Each slot's header holds `magic`, `kind`, `id`, `length`, `crc32`, `sent` (UTC seconds), and `read`.
+- The other 64 KB are kept for M15's voice clip.
 
-**Playing it.** A new action, **Listen**, appears on the bar while a clip is waiting. It plays a Talk scene: the mouth opens with the clip's loudness, and a speech bubble shows. `M5.Speaker.playRaw()` plays the clip at the user's volume. The page also has "Play on the Stick now" (`{"cmd":"say"}`). A clip stays until a new one replaces it, so it can be heard again.
+**Reading it on the Stick.**
+- A new note shows a 💌 above the cat and plays a short chime, except in quiet hours (§ 18).
+- A **Read** action appears on the bar while notes are kept. A shows the newest unread: the cat looks up, its mouth moves for a beat, and the bubble opens above it. B steps to older notes, and any other press closes it. On battery, the screen stays on while a note is open.
+- On battery, a note arrives at the next hourly check-in. On USB power, or while the Stick is awake, it arrives within seconds.
 
-**The page.** It records with `MediaRecorder` (the Pages site is HTTPS, so the browser allows the microphone) or takes a file. It decodes with `decodeAudioData`, resamples to 8 kHz in an `OfflineAudioContext`, normalizes the loudness, and plays back the 8 kHz version so you hear about what the Stick will play. Then it sends the chunks and shows "Sent, the Stick will get it at its next check-in" or "Delivered".
+**Read receipts.** The state gains `notes` (how many are unread) and `read` (the newest read note's `id`). The giver's page shows each sent note with "Delivered" once the Stick has it, and "Read ✓" with her local time once she opens it.
 
-**Space and cost.** About 6 KB of firmware (a guess), 600 B more heap for the bigger buffer, and 80 KB of the partition. A clip is about 82 KB of broker traffic, which barely touches EMQX's free tier.
+**Who sends.** The `phone` and `her` logins may publish `tama/+/msg`, and only `stick` may subscribe to it (§ 15's rules). The Stick checks every header: the kind, a count of at most 13 for a note, the CRC, and the picture's exact size. Anything else is dropped.
+
+**Space and cost.** About 8 KB of firmware (a guess), 600 B more heap for the bigger buffer, and 64 KB of the partition. A note is about 13 KB of broker traffic, which barely touches EMQX's free tier.
+
+**Voice in M15.** M15 builds on the same transport, slots, and Talk beat:
+- `kind` 2 on `tama/<id>/msg`, played through the SPK2 Hat with `M5.Speaker.playRaw()`, and the Listen action.
+- The page records with `MediaRecorder`, resamples, and shows a preview.
+- With the Hat, clips can be 16 kHz. At 64 KB that is 4 s, so M15 decides between that and taking more of the partition (risk 9).
 
 ## 18. 🎁 Ready to Give (milestone 14, planned)
 
-The Stick is going to someone far away. After that, nobody can plug it into this Mac. Everything it ever needs has to arrive over the internet (M12), its owner has to be able to set it up on her own Wi-Fi in a couple of minutes, and it must never wake her at night. Milestone 14 covers the rest of what that takes. Voice messages (M13) are the one feature added for her.
+The Stick is going to someone far away. After that, nobody can plug it into this Mac. Everything it ever needs has to arrive over the internet (M12), its owner has to be able to set it up on her own Wi-Fi in a couple of minutes, and it must never wake her at night. Milestone 14 covers the rest of what that takes. Notes with emoji and stickers (M13), and voice messages once the SPK2 Hat arrives (M15), are the features added for her.
 
-**Two people, one pet.** The gift's owner plays with the Stick in her home and her time zone. The giver looks after the pet and sends voice messages from the Pages URL in his. Each has their own broker login, and both see the same pet.
+**Two people, one pet.** The gift's owner plays with the Stick in her home and her time zone. The giver looks after the pet and sends notes from the Pages URL in his. Each has their own broker login, and both see the same pet.
 
 | Who | Where | Broker login | What they do |
 |---|---|---|---|
-| The owner | Her home Wi-Fi, her time zone | `her` (new) | Plays on the Stick and on the page, listens to messages, can send her own |
-| The giver | Anywhere | `phone` | Cares for the pet from the page and sends voice messages |
+| The owner | Her home Wi-Fi, her time zone | `her` (new) | Plays on the Stick and on the page, reads notes |
+| The giver | Anywhere | `phone` | Cares for the pet from the page and sends notes |
 | The Stick | Her home Wi-Fi | `stick` | As in M10 |
 
 **What changes, and why.**
@@ -919,7 +933,7 @@ The Stick is going to someone far away. After that, nobody can plug it into this
 | 3 | **Setup with only her Wi-Fi.** On the Stick's own page, the broker fields become "Keep the saved broker (recommended)" and stay empty. Empty broker fields keep what the Stick already has. Her time zone comes from her phone, as it does today | The giver sets up the broker before wrapping it. She types only her Wi-Fi name and password, then presses A on the Stick (11b) |
 | 4 | **New egg.** Settings gains `New egg`, held for 3 s, which starts a new pet: stage Egg, a new hatch. It keeps the settings, the Wi-Fi, and the broker | She unwraps an egg that hatches for her, not the test pet |
 | 5 | **Her own login.** The giver adds the user `her` in the EMQX console, with the same rules as `phone` (§ 15). The page already takes any login and finds the Stick by itself | Either login can be changed without touching the other, and nobody has to share a password |
-| 6 | **A first-run card on her page.** The first time a login connects, the page shows three lines: what the buttons do, that messages show a 📩, and that it checks in hourly on battery | She has no README |
+| 6 | **A first-run card on her page.** The first time a login connects, the page shows three lines: what the buttons do, that notes show a 💌, and that it checks in hourly on battery | She has no README |
 
 **The handoff, in order (the giver's checklist, kept in `README.md`).**
 1. Flash the last release over USB. It is the last USB flash, so the version on the Stick must already have M12.
@@ -928,7 +942,7 @@ The Stick is going to someone far away. After that, nobody can plug it into this
 4. In the EMQX console, add the user `her` and the rules for it. Send her the Pages link and her login.
 5. When she has it: she holds the side button to turn it on, sets Net to Local, joins `Tamagotchi-XXXX` with the password on the Settings screen, types her Wi-Fi on `http://192.168.4.1`, presses A, and sets Net to Online.
 
-**Not in M14.** Love notes, "thinking of you" taps, a countdown to the next visit, special days, and doodles. Each of them can come later as an update over the internet, since M12 makes that possible.
+**Not in M14.** "Thinking of you" taps, a countdown to the next visit, special days, and doodles. Each of them can come later as an update over the internet, since M12 makes that possible.
 
 ## 19. ⚠️ Open Risks and Questions
 
@@ -942,8 +956,8 @@ The Stick is going to someone far away. After that, nobody can plug it into this
 | 6 | How long does EMQX's free tier keep the session of a Stick that sleeps for an hour? | 10b's spike sends an action during an hour of sleep. The fallback is a retained inbox with sequence numbers (§ 14 plan, 10b). |
 | 7 | Does TLS need the clock set before it accepts the broker's certificate? | 10b's spike connects with the RTC unset. If that fails, the Stick sets the clock over NTP first, which 10a already builds. |
 | 8 | Can a scene hold 20 frames a second while a jingle plays? | 9b measures `fps` during Feed. If the full-canvas push is the limit, push only the rows that the scene changed. |
-| 9 | Can the buzzer play speech well enough? | 13a's spike, with the operator listening. The fallbacks are the SPK2 Hat or a "cat voice" (§ 17) |
-| 10 | Does EMQX Serverless hold 79 queued QoS 1 messages of 1 KB for a sleeping Stick, and how big can one message be? | 13b's spike sends a full clip to a persistent session that stays away for an hour |
+| 9 | ✅ Can the buzzer play speech well enough? No: too quiet (13a, 2026-12-17). The SPK2 Hat is on order. Still open for M15: is 4 s at 16 kHz enough, or does voice need more of the partition? | M15 decides once the Hat is here (§ 17) |
+| 10 | Does EMQX Serverless hold 13 queued QoS 1 messages of 1 KB (a note; a voice clip is more) for a sleeping Stick, and how big can one message be? | 13b sends a note to a persistent session that stays away for an hour |
 | 11 | Does the heap hold an HTTPS download while the rest of the firmware runs? | 12b measures `heap_min` with MQTT dropped first. If it's tight, the download happens right after a reboot, before the pet's screens start |
 | 12 | Does the ESP32's access point run WPA2/WPA3 transition mode with the operator's phone? | 11c tries it. If a phone fails, WPA2 with PMF capable stays |
 | 13 | Who keeps the signing key? Losing it means no more OTA until a USB flash brings a new public key. Leaking it means anyone can sign an update | The operator makes it once (`openssl ecparam -genkey -name prime256v1`), puts it in the repo secret, and keeps an offline copy |
@@ -977,12 +991,14 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 | **12a** | Versions and signed manifests | new `update` (parsing + verify only), `version.txt`, `include/update_key.h`, new `release.yml` | Native: a good manifest passes. A flipped byte in any field, a wrong key, a version at or below `fwfloor`, and a malformed line each fail. CI: a test tag on a fork-free dry run builds, signs, and the Stick-side verifier accepts the output |
 | **12b** | Download, install, and roll back | `update`, `main`, `net`, `screens/update_screen` | Device, with a local HTTPS rig and a test key in the test build only: a newer signed image installs and boots with the new `fw=`. A bad signature, a wrong hash, an older version, and a download cut off halfway are refused, and the old firmware keeps running. An image that crashes on boot rolls back by itself. `heap_min` > 60 KB during the download |
 | **12c** | Install from the page, firmware on Pages | `data/app.js`, `pages.yml` | Live: after the operator pushes a tag, the page offers the update, Install brings the Stick up on the new version with the pet intact, and the operator's USB cable stays unplugged |
-| **13a** | Spike: can the buzzer speak? | throwaway build only | The operator listens to two speech clips on the Stick and picks: the buzzer, the SPK2 Hat, or the "cat voice" |
-| **13b** | The clip's trip and its storage | `net`, new `voice`, `web_api` | Native: chunk reassembly in any order, duplicates, a missing chunk, a bad CRC. Device: a 10 s clip sent by `voice_check.py` while the Stick sleeps arrives at the next check-in, survives a reset, and a clip cut off halfway never shows as complete |
-| **13c** | Record on the page, the Talk scene | `data/app.js`, `anim`, `pet_screen`, `sound` | Live: recording on the Pages URL plays on the Stick. Device: the mouth follows the loudness in matched shots. The operator listens |
+| **13a** ✅ | Spike: can the buzzer speak? | throwaway build only | Settled 2026-12-17: every version too quiet to the operator, who chose the SPK2 Hat. Voice moves to M15 |
+| **13b** | The message trip and its storage | `net`, new `messages`, `web_api` | Native: chunk reassembly in any order, duplicates, a missing chunk, a bad CRC, a wrong size. Device: a note sent by `msg_check.py` while the Stick sleeps arrives at the next check-in, survives a reset, and a note cut off halfway never shows as complete |
+| **13c** | The composer, the bubble, read receipts | `data/app.js`, `data/index.html`, `web/stickers/`, `anim`, `pet_screen`, `screens/note_screen` | Live: a note with text, emoji, a built-in sticker, and a custom one, sent from the Pages URL, shows on the Stick in matched shots, pixel for pixel as previewed. The page shows "Delivered", then "Read ✓" after A. The operator reads one |
 | **14a** | Quiet hours and `at` in UTC | `settings`, `screens/settings_screen`, `main`, `sound`, `web_api`, `data/app.js` | Native: `quietNow()` across midnight and with quiet hours off. Device: a time-warped care wake inside quiet hours prints `Care: quiet` and plays nothing, and outside them it beeps. Live: a page in another time zone shows the right "last seen" |
 | **14b** | Setup with only her Wi-Fi, New egg, her login, the first-run card | `web_api`, `net`, `data/`, `screens/settings_screen`, `pet`, `README.md` | Native: empty broker fields keep the saved ones. Device: a setup with only an SSID and password reaches the broker. New egg gives a fresh Egg and keeps Wi-Fi and broker. Live: the `her` login sees the same pet and can't publish `state` |
-| **14c** | The dress rehearsal | no new code | Live, end to end, on a network that is not the giver's (a phone hotspot standing in for her home): the handoff checklist from step 2, a voice message, one update over the internet, and a night of quiet hours with the battery at the end recorded |
+| **14c** | The dress rehearsal | no new code | Live, end to end, on a network that is not the giver's (a phone hotspot standing in for her home): the handoff checklist from step 2, a note with stickers, one update over the internet, and a night of quiet hours with the battery at the end recorded |
+| **15a** | Sound through the SPK2 Hat | `sound`, `settings` | Device: with the Hat on, jingles and a test clip play through it, and with it off they play on the buzzer. The operator listens |
+| **15b** | Voice messages | `messages`, `data/app.js`, `anim`, `pet_screen` | Live: a recording on the Pages URL plays on the Stick through the Hat, with the Talk beat. The operator listens |
 
 **Notes from 3a.** Where the code differs from the design above, and why:
 
@@ -1332,26 +1348,27 @@ The two chains branch from M8 and touch different files, except for small edits 
 - [ ] You do: push the first tag (`v1.3.0`). That publishes a release, which is a deploy, so it's yours to start.
 - [ ] Live: the Done-when row, with no USB cable.
 
-#### 13a. Spike: can the buzzer speak?
+#### 13a. Spike: can the buzzer speak? ✅
 
-- [ ] Depends on: main.
-- [ ] Builds: a throwaway build that plays two embedded 8 kHz speech clips at the user's volume. This one is not silent: the operator listens.
-- [ ] Review: the operator picks the buzzer, the SPK2 Hat, or the "cat voice". 13b and 13c follow that pick.
-- [ ] When: early, in parallel with M11. If the Hat is the pick, it has to arrive before the handoff.
+- [x] Builds: a throwaway build (`spike/m13a-buzzer-voice`, 656edd7) that plays one phrase in 8 versions. A plays, B moves on.
+- [x] Device: each version plays its full 2.86 s (2,842 to 2,857 ms), and the loop never pauses more than 3 ms (`m13a-timing.log`).
+- [x] Review: the operator heard every version as too quiet, the jingles as loud, and chose the SPK2 Hat (§ 17). The pet was back on the normal build, online, right after.
 
-#### 13b. The clip's trip and its storage
+#### 13b. The message trip and its storage
 
-- [ ] Depends on: 11a and 13a.
-- [ ] Edits: new `src/voice.cpp` (reassembly and the partition), `net` (the voice topic, the bigger buffer, the longer check-in), `web_api` (the chunk header parser).
+- [ ] Depends on: 11a.
+- [ ] Edits: new `src/messages.cpp` and `include/messages.h` (the chunk header parser and reassembly, pure so they build native, plus the slots in the partition), `net` (the `msg` topic, the bigger buffer, the longer check-in), `web_api` (`notes` and `read` in the state).
 - [ ] Unit: the reassembly cases in the Done-when row.
-- [ ] Device: new `voice_check.py` sends a clip as the page would, with the `phone` login.
+- [ ] Device: new `msg_check.py` sends a note as the page would, with the `phone` login, to the real Stick.
 
-#### 13c. Record on the page, the Talk scene
+#### 13c. The composer, the bubble, read receipts
 
 - [ ] Depends on: 13b.
-- [ ] Edits: `data/app.js` (record, convert, preview, send), `data/index.html`, `anim` (the Talk row), `pet_screen` (📩 and the Listen action), `sound` (`playRaw`).
-- [ ] Live: `page_check.py` sends a generated clip and the fake Stick gets every chunk. On the real Stick it plays.
-- [ ] Review: the operator records a message and hears it.
+- [ ] Edits: `data/app.js` and `data/index.html` (the composer, the sticker tray, custom stickers, the sent list with receipts), new `web/stickers/` (also copied to Pages by `pages.yml`), `anim` (the Talk beat), `pet_screen` (💌 and the Read action), new `screens/note_screen`.
+- [ ] Unit: the page's renderer turns a known note into a known picture (a golden file), in `page_check.py`.
+- [ ] Live: the Done-when row. `[state]` gains `notes=` and `read=`. The test hook gets `m`, a built-in note.
+- [ ] Perf: drawing a note on the Stick takes under 100 ms.
+- [ ] Review: the operator sends a note with stickers and reads it on the Stick.
 
 #### 14a. Quiet hours and `at` in UTC
 
@@ -1373,9 +1390,23 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 - [ ] Depends on: 12c, 13c, 14b.
 - [ ] You do: the handoff checklist, played by the giver on a phone hotspot that stands in for her home. One night on battery with quiet hours on.
-- [ ] Live: every step works with no USB cable. A voice message sent from the giver's login plays. A new release installs. Nothing sounds during quiet hours, and the battery level the next morning is recorded.
+- [ ] Live: every step works with no USB cable. A note sent from the giver's login shows, and the page shows "Read ✓". A new release installs. Nothing sounds during quiet hours, and the battery level the next morning is recorded.
 - [ ] Review: the giver signs off. Then it's ready to wrap.
 
+
+#### 15a. Sound through the SPK2 Hat
+
+- [ ] Depends on: the Hat arriving, and 14b.
+- [ ] Edits: `sound` (pick the Hat when it answers, the buzzer otherwise), `settings`.
+- [ ] Device: the Done-when row. The test build stays silent on both.
+- [ ] Review: the operator listens to a jingle and a clip through the Hat.
+
+#### 15b. Voice messages
+
+- [ ] Depends on: 13c and 15a.
+- [ ] Edits: `messages` (`kind` 2 and the voice slot), `data/app.js` (record, resample, preview, send), `anim` (Talk with the clip's loudness), `pet_screen` (the Listen action).
+- [ ] Live: the Done-when row.
+- [ ] Review: the operator records a message and hears it on the Stick.
 ---
 
 ## 20. 📁 Project Files: Current and Planned
@@ -1432,8 +1463,9 @@ flowchart LR
     M10["10. 🌍 Online play<br/>GitHub Pages + EMQX"]
     M11["11. 🛡️ Security<br/>hardening"]
     M12["12. 📦 Updates over<br/>the internet"]
-    M13["13. 🎙️ Voice<br/>messages"]
+    M13["13. 💌 Notes with<br/>emoji + stickers"]
     M14["14. 🎁 Ready<br/>to give"]
+    M15["15. 🎙️ Voice<br/>(SPK2 Hat)"]
     M0 --> M1 --> M2 --> M3 --> M4 --> M5 --> M6 --> M7 --> M8
     M8 --> M9
     M8 --> M10
@@ -1442,12 +1474,13 @@ flowchart LR
     M11 --> M13
     M12 --> M14
     M13 --> M14
+    M14 --> M15
 
     classDef done fill:#166534,stroke:#4ade80,color:#fff
     classDef next fill:#c2410c,stroke:#fdba74,color:#fff
     classDef later fill:#1e3a8a,stroke:#60a5fa,color:#fff
     class M0,M1,M2,M3,M4,M5,M6,M7,M8,M9,M10 done
-    class M11,M12,M13,M14 next
+    class M11,M12,M13,M14,M15 next
 ```
 
 ---
