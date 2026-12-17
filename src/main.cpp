@@ -44,7 +44,7 @@ static void printState() {
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
                 " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%d ip=%s sta=%d heap=%lu heap_min=%lu"
 #ifdef TAMA_TEST_HOOK
-                " scene=none fps=%u"  // test build only, so the normal build stays the same size
+                " scene=none fps=%u"
 #endif
                 "\n",
                 entry(current).mode,

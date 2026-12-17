@@ -49,11 +49,11 @@ class Session:
         self.ser.rts = False
         self.ser.open()
         self.t0 = time.time()
-        self.quiet = False  # log received lines without printing them: a shot's hundreds of lines
+        self.mute_received = False
 
     def note(self, kind, text):
         line = f"{time.time() - self.t0:7.2f} {kind} {mask(text)}"
-        if not (self.quiet and kind == "<<"):
+        if not (self.mute_received and kind == "<<"):
             print(line, flush=True)
         self.log.write(line + "\n")
         self.log.flush()
@@ -105,11 +105,11 @@ class Session:
         lines, secs = [], None
         for text in self.read_lines(start + timeout):
             lines.append(text)
-            self.quiet = self.quiet or "[shot begin]" in text
+            self.mute_received = self.mute_received or "[shot begin]" in text
             if "[shot end]" in text:
                 secs = time.time() - start
                 break
-        self.quiet = False
+        self.mute_received = False
         self.pending.clear()
         if secs is None:
             self.note("!!", f"timed out after {timeout}s waiting for '[shot end]'")

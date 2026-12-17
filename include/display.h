@@ -9,9 +9,9 @@ void displayBegin();  // set portrait rotation and allocate the canvas. Call onc
 
 #ifdef TAMA_TEST_HOOK
 void displayPush();         // canvas.pushSprite(0, 0), and note the time for displayFps() and the shot
-unsigned displayFps();      // pushes in the last second, for [state]'s fps=
-void displayShot();         // print the canvas for tools/shot.py (the hook's s)
+unsigned displayFps();      // pushes in the last second
+void displayShot();         // print the canvas for tools/shot.py
 #else
-// Always inlined, so the normal build's code is what it was before the test hook counted pushes
+// GCC outlines it without always_inline, which changes the normal build's size
 [[gnu::always_inline]] inline void displayPush() { canvas.pushSprite(0, 0); }
 #endif

@@ -10,13 +10,14 @@ void displayBegin() {
 #ifdef TAMA_TEST_HOOK
 #include <esp_rom_crc.h>
 
-constexpr uint8_t PUSHES = 64;  // more than a second of pushes at the fastest redraw
-static uint32_t pushAt[PUSHES];  // millis() of the latest pushes, a ring
-static uint8_t pushes = 0;       // pushes so far, wrapping. 256 is a multiple of PUSHES
+constexpr uint8_t MAX_FPS = 64;
+static uint32_t pushAt[MAX_FPS];
+static uint8_t pushes = 0;
+static_assert(256 % MAX_FPS == 0, "the uint8_t push count wraps onto the ring");
 
 void displayPush() {
   canvas.pushSprite(0, 0);
-  pushAt[pushes++ % PUSHES] = millis();
+  pushAt[pushes++ % MAX_FPS] = millis();
 }
 
 unsigned displayFps() {
@@ -26,8 +27,7 @@ unsigned displayFps() {
   return n;
 }
 
-// The dump format is in tools/shot.py. A run is 3 bytes, its length - 1 and its RGB565 color
-// high byte first, printed as 4 base64 chars, so every line holds whole runs.
+// The dump format is in tools/shot.py.
 constexpr int LINE_RUNS = 30;
 constexpr int MAX_RUN = 256;
 
@@ -36,7 +36,7 @@ void displayShot() {
   const uint16_t* px = static_cast<const uint16_t*>(canvas.getBuffer());  // RGB565, bytes swapped
   const int n = canvas.width() * canvas.height();
   Serial.printf("[shot begin] w=%d h=%d scene=none t=%lu\n", (int)canvas.width(), (int)canvas.height(),
-                (unsigned long)pushAt[uint8_t(pushes - 1) % PUSHES]);
+                (unsigned long)pushAt[uint8_t(pushes - 1) % MAX_FPS]);
   char line[LINE_RUNS * 4 + 1];
   int len = 0;
   for (int i = 0; i < n;) {

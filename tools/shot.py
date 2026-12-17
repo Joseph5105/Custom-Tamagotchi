@@ -24,7 +24,7 @@ LINE_RUNS = 30
 MAX_RUN = 256
 BEGIN = re.compile(r"\[shot begin\] w=(\d+) h=(\d+) scene=(\S+) t=(\d+)")
 END = re.compile(r"\[shot end\] crc=([0-9a-f]{8})")
-LOG_PREFIX = re.compile(r"^\s*\d+\.\d+ << ")  # drive.py's "  12.34 << " before each received line
+LOG_PREFIX = re.compile(r"^\s*\d+\.\d+ << ")
 
 
 class ShotError(Exception):
@@ -57,7 +57,6 @@ def crc(pixels):
 
 
 def encode(shot):
-    """The dump's lines, as src/display.cpp prints them."""
     px, runs, i = shot.pixels, bytearray(), 0
     while i < len(px):
         n = 1
@@ -107,7 +106,6 @@ def build(head, body, want_crc):
 
 
 def png(shot):
-    """An 8-bit RGB PNG of the shot."""
     raw = bytearray()
     for y in range(shot.h):
         raw.append(0)  # filter: none
@@ -130,13 +128,13 @@ def self_test():
     w, h = 135, 240
     bg = rgb565(30, 35, 60)
     px = [bg] * (w * h)
-    for x in range(w):  # row 10: every pixel a different color, so 135 runs of 1
+    for x in range(w):
         px[10 * w + x] = x * 487
-    for y in range(20, 40):  # a checkerboard of the extremes
+    for y in range(20, 40):
         for x in range(w):
             px[y * w + x] = 0xFFFF if (x + y) % 2 else 0x0000
-    px[60 * w:60 * w + 256] = [0x1882] * 256  # exactly one full run
-    px[70 * w:70 * w + 257] = [0xED0A] * 257  # one past it
+    px[60 * w:60 * w + MAX_RUN] = [0x1882] * MAX_RUN
+    px[70 * w:70 * w + MAX_RUN + 1] = [0xED0A] * (MAX_RUN + 1)
     known = Shot(w, h, "none", 1234, tuple(px))
 
     lines = encode(known)
@@ -146,9 +144,10 @@ def self_test():
         shots = decode(text)
         assert shots and all(s == known for s in shots), "the round trip changed the image"
 
-    damaged = list(lines)  # the first run's color, 1 bit off: the length and the line still parse
-    first = damaged[1]
-    damaged[1] = first[:3] + ("B" if first[3] == "A" else "A") + first[4:]
+    def flip_color_bit(line):
+        return line[:3] + ("B" if line[3] == "A" else "A") + line[4:]
+
+    damaged = [lines[0], flip_color_bit(lines[1]), *lines[2:]]
     for bad, why in ((damaged, "crc"), (lines[:2] + lines[3:], "pixels"),
                      (lines[:3] + ["Saved: x"] + lines[3:], "base64")):
         try:
