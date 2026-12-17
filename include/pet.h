@@ -50,6 +50,9 @@ void        petTick(PetState& s, uint32_t minutes);
 // Time passes up to `nowEpoch`: petTick() for the whole minutes since lastTickEpoch, at most
 // CATCH_UP_MAX_MINUTES. If the clock went backwards, the pet keeps its stats and counts from now.
 void        petCatchUp(PetState& s, uint32_t nowEpoch);
+// The clock was set from `was` to `now` (Set clock, NTP). lastTickEpoch moves by the same step, so
+// the pet neither lives the difference nor sees a clock that went backwards.
+void        petClockMoved(PetState& s, uint32_t was, uint32_t now);
 bool        petApply(PetState& s, Action a);         // a player acts. false = not allowed now
 // Moves the pet along the evolution table until no row matches: the stage and form its age and
 // care mistakes reach.

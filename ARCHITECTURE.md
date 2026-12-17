@@ -115,7 +115,7 @@ flowchart TD
         S1["M5.begin(cfg)"]
         S2["loadSettings()<br/>brightness, volume from flash"]
         S4["loadPet() · clockBegin()<br/>petCatchUp(pet, clockNow())<br/>or petNew() if no save · save"]
-        S5["powerBegin(): screen on, or dark when a<br/>timer wake finds no need · applySettings()<br/>(Wi-Fi on? start the access point)<br/>care jingle · grew while off? → its jingle"]
+        S5["powerBegin(): screen on, or dark when a<br/>timer wake finds no need · applySettings()<br/>(Wi-Fi Local or Online? start it)<br/>care jingle · grew while off? → its jingle"]
         S3["displayBegin(): one full-screen canvas<br/>Pet enter(): draw kitten"]
         S0 --> S1 --> S2 --> S4 --> S5 --> S3
     end
@@ -124,13 +124,13 @@ flowchart TD
 
     subgraph LOOP["loop() · ~100× per second"]
         direction TB
-        L1["M5.update() · soundUpdate()<br/>(next note of a melody)<br/>netUpdate(): answer one web request"]
+        L1["M5.update() · soundUpdate()<br/>(next note of a melody)<br/>netUpdate(): answer one web request,<br/>or take the home Wi-Fi join one step"]
         L2["readInput()<br/>buttons → InputEvents<br/>(+ serial in test build)"]
         LT["petCatchUp(pet, clockNow()): a minute at a time<br/>(test build: t = petTick(pet, 60), m = 1 min, n = new pet)"]
         LP{"powerUpdate(): idle 30 s dim · 60 s off<br/>5 min sleep (not on USB, not with a phone joined)<br/>a press that wakes the screen is dropped"}
         LZ(["exit() · save · Wi-Fi off · deep sleep<br/>until A or the hourly timer"])
         L3["next = current screen's update(in, now)<br/>Pet: bob · blink · hop · squeak · condition · action bar → petApply(), Stats item → Stats, hold A → Settings<br/>Stats: A / hold A / PWR → Pet<br/>Settings: B next · A change · Time → Set clock, hold A / PWR → Pet"]
-        LW["a web action queued? → petAct(): petApply()<br/>· its jingle · a hop, as A on the bar"]
+        LW["NTP synced? → setClock(), the last tick moves too<br/>a web action queued? → petAct(): petApply()<br/>· its jingle · a hop, as A on the bar"]
         LS["pet changed? → save<br/>stage changed? → Stage line · jingle · save<br/>5 min since a save? → save"]
         L4{"next ≠ current?"}
         L5["change tone<br/>old exit() · new enter() · save<br/>(Settings exit saves settings)"]
@@ -155,26 +155,26 @@ flowchart TD
 
 | File | Owns |
 |---|---|
-| `src/main.cpp` | `setup()`, `loop()`, the screen table, the only code that changes screens, the one `PetState`, its catch-up, when it is saved (deep sleep included), the jingle for each new stage, the timer wake's care check, applying web actions, `setClock()`, and the `[state]` test-hook line |
+| `src/main.cpp` | `setup()`, `loop()`, the screen table, the only code that changes screens, the one `PetState`, its catch-up, when it is saved (deep sleep included), the jingle for each new stage, the timer wake's care check, applying web actions, `setClock()` (from Set clock or NTP), and the `[state]` test-hook line |
 | `include/screen.h` | `ScreenId` and `Screen {enter, update, exit}` |
 | `src/screens/pet_screen.cpp` | The pet screen: each form's look (sprite, palette, scale), its animation timers, the pet's condition cues, the action bar and its jingles, `petAct()` (an action with its jingle, from the bar or the web), and the `bar=` and `bob_ms=` fields of `[state]` |
 | `src/screens/stats_screen.cpp` | The Stats screen: the four stats as bars, then stage (and an adult's form), age, poops, sleep, health, and care mistakes |
-| `src/screens/settings_screen.cpp` | The Settings screen, its cursor, the Set clock editor, the Wi-Fi item and its join rows, and the `[settings]` info line |
-| `src/settings.cpp` | The brightness, volume and Wi-Fi values. The volume goes to `sound`, the brightness through `power`, Wi-Fi to `net` |
-| `include/net.h`, `src/net.cpp` | Wi-Fi: the WPA2 access point, its name and password, the web server and its routes, the action queue. The only code that uses the radio |
-| `include/web_api.h`, `src/web_api.cpp` | The web app's rules: the POST body parser, the action queue, the answers, and the pet as JSON. Plain C++ |
+| `src/screens/settings_screen.cpp` | The Settings screen, its cursor, the Set clock editor, the Net item (Off, Local, Online), the rows each mode shows, and the `[settings]` info line |
+| `include/settings.h`, `src/settings.cpp` | The brightness, volume and Wi-Fi mode (`WifiMode`). The volume goes to `sound`, the brightness through `power`, the Wi-Fi mode to `net` |
+| `include/net.h`, `src/net.cpp` | Wi-Fi: one mode at a time. Local is the WPA2 access point, its name and password, the web server and its routes, and the action queue. Online joins the home Wi-Fi, retries with backoff, and starts NTP. The only code that uses the radio |
+| `include/web_api.h`, `src/web_api.cpp` | The web app's rules: the action body parser, the setup form parser, the action queue, the answers, and the pet as JSON. Plain C++ |
 | `data/index.html`, `data/app.js` | The web page, built into `firmware.bin` |
 | `include/sound.h`, `src/sound.cpp` | The melody player: `soundPlay()`, `soundTone()`, `soundUpdate()`, the volume, and the jingles. The only code that uses `M5.Speaker` |
 | `include/power.h`, `src/power.cpp` | The idle timers, the backlight (dim, off), deep sleep and its wake sources, the wake cause, USB detection, and the `f` and `u` test-hook overrides |
 | `include/idle.h` | The idle state machine: `PowerState`, the 30 s / 60 s / 5 min times, and the rule that a press that wakes the screen does nothing else. Plain C++ |
-| `include/clock.h`, `src/clock.cpp` | `clockNow()`: Unix seconds from the RTC, or from the save when the RTC has no time, then counting `millis()`. `clockSet()` for Set clock |
-| `include/storage.h`, `src/storage.cpp` | NVS namespace `tama`: the settings keys (`bright`, `volume`, `wifi`), the Wi-Fi password `wifipass`, and the pet blob `pet`. Skips a pet write that would change nothing |
+| `include/clock.h`, `src/clock.cpp` | `clockNow()`: Unix seconds from the RTC, or from the save when the RTC has no time, then counting `millis()`. `clockSet()` for Set clock and NTP, and `clockSource()`: millis, RTC, or NTP |
+| `include/storage.h`, `src/storage.cpp` | NVS namespace `tama`: the settings keys (`bright`, `volume`, `wifimode`, and M8's `wifi`, moved on the first load), the Wi-Fi password `wifipass`, the home setup (`homessid`, `homepass`, `mqtthost`, `mqttuser`, `mqttpass`, `tz`), and the pet blob `pet`. Skips a pet write that would change nothing |
 | `include/save_format.h`, `src/save_format.cpp` | The pet blob's bytes: encode, decode, CRC-16. Plain C++ |
-| `include/calendar.h` | Calendar date ↔ Unix seconds, for the RTC and Set clock. Plain C++ |
+| `include/calendar.h` | Calendar date ↔ Unix seconds, for the RTC and Set clock, and NTP's UTC as local time in the saved zone. Plain C++ |
 | `include/display.h`, `src/display.cpp` | The one full-screen `M5Canvas` that every screen draws into, and `displayPush()`, which shows it. In the test build: the `s` screenshot dump, and the push times behind `fps=` |
 | `src/input.cpp` | `readInput()`: turns M5 button state (and test-build serial chars) into one `InputEvents` per loop. The test build's `s` prints a screenshot at once |
 | `tools/shot.py` | Turns the test build's screenshot dump into a PNG, with only the Python standard library. Its docstring is the dump format. `--self-test` round-trips a known image |
-| `include/pet.h`, `src/pet.cpp` | `PetState`, `petNew()`, `petTick()`, `petCatchUp()`, `petApply()`, `petNeedsCare()`, `petGrowUp()`: the decay rates, the growth table, neglect and sickness, the catch-up guards, the action table, and what counts as needing care. Plain C++ with no M5 include |
+| `include/pet.h`, `src/pet.cpp` | `PetState`, `petNew()`, `petTick()`, `petCatchUp()`, `petApply()`, `petNeedsCare()`, `petGrowUp()`, `petClockMoved()`: the decay rates, the growth table, neglect and sickness, the catch-up guards, the action table, and what counts as needing care. Plain C++ with no M5 include |
 | `test/test_pet/`, `test/test_save/`, `test/test_calendar/`, `test/test_idle/`, `test/test_web/` | Native unit tests for the pet model, the save blob, the calendar math, the idle rules, and the web app's rules, run on the Mac with `pio test -e native` |
 | `include/sprites.h` | The 32×40 kitten and a palette for each adult and the Elder. The 16×20 egg. The 10×10 icons, drawn ×2: the action bar, Medicine, and the poop |
 
@@ -748,20 +748,23 @@ MQTT is the usual messaging protocol for small devices. Each side connects out t
 | A tunnel (Cloudflare Tunnel, ngrok) to the Stick's page | It needs a computer running at home to host the tunnel. The Stick can't run one |
 | Vercel and Supabase | The extra parts described above |
 
-**Wi-Fi modes.** The Settings Wi-Fi item cycles **Off → Local → Online**.
+**Wi-Fi modes.** The Settings Wi-Fi item cycles **Off → Local → Online**. As built in 10a, the item reads Net, because "Wi-Fi" runs into "Online" at text size 2.
 
 - **Local** is M8 as it is: the Stick's own WPA2 network and its page at `192.168.4.1`.
 - **Online** joins your home Wi-Fi as a normal device (station mode) and connects to the broker. Only one mode runs at a time.
 
-An enum `WifiMode {Off, Local, Online}` replaces `bool wifi` in `Settings`. The NVS key `wifi` becomes `wifimode`, and a saved `wifi=1` reads as Local.
+An enum `WifiMode {Off, Local, Online}` replaces `bool wifi` in `Settings`. The NVS key `wifi` becomes `wifimode`, and a saved `wifi=1` reads as Local. The first load writes `wifimode` and removes `wifi`, so M8 firmware put back on the Stick reads Wi-Fi as off.
 
-**Setup, with no secrets in the repo.** You create the HiveMQ cluster and two credentials in its web console: `stick` and `phone`. Then you switch the Stick to Local, join its network, and open its page. A new setup form takes your home Wi-Fi name and password, the broker's host name, the `stick` credential, and a time zone. `POST /api/setup` saves them in NVS. Only someone who can read the Stick's screen knows the password of its network, so only they can reach the form. The online page asks for the broker host and the `phone` credential once and keeps them in the browser's `localStorage`. Nothing secret is in the repo or on GitHub Pages.
+In 10a, Online joins and sets the clock, with no broker yet. A join that fails waits 15 s, then 30 s, doubling up to 10 min, and Settings shows why: not found, bad password, or no answer. Joining never holds the loop: `esp_wifi_connect()` returns at once, and `netUpdate()` checks for an address each pass.
+
+**Setup, with no secrets in the repo.** You create the HiveMQ cluster and two credentials in its web console: `stick` and `phone`. Then you switch the Stick to Local, join its network, and open its page. A new setup form takes your home Wi-Fi name and password, the broker's host name, the `stick` credential, and a time zone. `POST /api/setup` saves them in NVS. Only someone who can read the Stick's screen knows the password of its network, so only they can reach the form. As built, the form posts a URL-encoded form body (`ssid`, `pass`, `host`, `user`, `key`, `tz`), which the browser encodes with `URLSearchParams`. Six text fields need no JSON parser, only percent decoding. The online page asks for the broker host and the `phone` credential once and keeps them in the browser's `localStorage`. Nothing secret is in the repo or on GitHub Pages.
 
 **Security.**
 
 - **TLS everywhere.** The Stick checks the broker's certificate against the ISRG Root X1 certificate (Let's Encrypt's root, which is public) built into the firmware. It never turns verification off.
 - **The cluster is yours alone.** A client without one of your two credentials can't connect. You can revoke either credential in the console at any time.
 - **One parser.** An action from the broker goes through the same parser as `POST /api/action`: exactly `{"action":"<key>"}`, 64 bytes at most. Anything else is dropped and logged.
+- **The setup form is bounded too.** `POST /api/setup` keeps 256 bytes at most and checks each field's length after decoding: the Wi-Fi name 32 bytes, its password empty or 8 to 63. Neither password is ever printed on serial, in either build.
 - **Known risk: the secrets in NVS are not encrypted.** Anyone holding the Stick and a USB cable can read the home Wi-Fi password and the `stick` credential with one `esptool` command. A guest network limits the damage, and the broker credential can be revoked. ESP32 flash encryption would fix it, but it burns eFuses and can't be undone, so it is not part of this plan.
 - **Known limit: no captive portals.** Campus and café networks that need a login page won't work, because the Stick has no browser.
 
@@ -774,7 +777,7 @@ An enum `WifiMode {Off, Local, Online}` replaces `bool wifi` in `Settings`. The 
 
 **Decision: the MQTT client runs in the loop, like the web server.** `PubSubClient` is synchronous, so `netUpdate()` calls its `loop()` each pass, and `PetState` keeps one writer. The cost: a TLS connect blocks the loop for an estimated 1 to 2 s. Connects happen at boot, at the dark timer wake, or after a reconnect delay that backs off from 15 s to 10 min, and never during a scene. If 10b measures a stall that people notice, the connect moves to its own task.
 
-**The clock gets fixed too.** Online can reach the internet's time servers, so it sets the RTC with `configTzTime()` and the time zone from setup. Set clock stays for Local and Off. This closes the NTP gap from the M5 and M8 notes.
+**The clock gets fixed too.** Online can reach the internet's time servers, so it sets the RTC with `configTzTime()` and the time zone from setup. Set clock stays for Local and Off. This closes the NTP gap from the M5 and M8 notes. As built, `configTzTime()` sets the zone and starts SNTP once the Stick has an address. At each sync (the first, then every 3 hours, ESP-IDF's `CONFIG_LWIP_SNTP_UPDATE_DELAY`), `main` writes the local time through `setClock()`, the path Set clock uses, and the pet's last tick moves by the same step, so a clock fix neither ages the pet nor sends it back in time. Not yet seen live: it needs the operator's home Wi-Fi.
 
 **The page has one UI and two transports.** `data/app.js` checks where it was loaded from. From `192.168.4.1` it uses HTTP, as today. From GitHub Pages it loads `mqtt.min.js` and talks to the broker. The firmware never holds `mqtt.min.js`, only the few lines that choose the transport.
 
@@ -928,7 +931,7 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 - Test hook: `w` posts `{"action":"feed"}` through the POST handler, without the radio. `[state]` gained `wifi=`, `ip=`, `sta=`, `heap=`, and `heap_min=`. New recipes: `wifi-toggle`, `wifi-sleep`, and `web-action`. The HTTP side has its own script, `web_check.py`, since it needs the Mac on the Stick's network.
 - Needs a person: the page on a phone (its layout, stats that match the Stick, the buttons), the Settings rows with Wi-Fi on, and whether the pet screen should show that Wi-Fi is on.
 
-**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4). M5 added `n`, a new pet as at a first boot, so recipes don't depend on the saved pet, and `[state]` fields `epoch=`, `clock=rtc|millis`, `last=` (the pet's last tick), and `board=`. `regress.py` copies the NVS before its recipes and writes it back after, so the user's pet returns. M6 added `f` (power's timers in seconds) and `u` (act unplugged), and `[state]` fields `power=`, `usb=`, `usb_ma=`, and `bat_ma=`. M7 added `m` (`petTick(pet, 1)`, to hatch an egg and land on a birthday), and `[state]` fields `form=`, `sound=` (a melody playing), `bob_ms=`, and `loop_ms=`. M8 added `w` (a web Feed through the POST handler), and `[state]` fields `wifi=`, `ip=`, `sta=` (devices joined), `heap=`, and `heap_min=`. 9a added `s` (a screenshot, which `tools/shot.py` turns into a PNG), and `[state]` fields `scene=` and `fps=` (canvas pushes in the last second).
+**The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4). M5 added `n`, a new pet as at a first boot, so recipes don't depend on the saved pet, and `[state]` fields `epoch=`, `clock=rtc|millis`, `last=` (the pet's last tick), and `board=`. `regress.py` copies the NVS before its recipes and writes it back after, so the user's pet returns. M6 added `f` (power's timers in seconds) and `u` (act unplugged), and `[state]` fields `power=`, `usb=`, `usb_ma=`, and `bat_ma=`. M7 added `m` (`petTick(pet, 1)`, to hatch an egg and land on a birthday), and `[state]` fields `form=`, `sound=` (a melody playing), `bob_ms=`, and `loop_ms=`. M8 added `w` (a web Feed through the POST handler), and `[state]` fields `wifi=`, `ip=`, `sta=` (devices joined), `heap=`, and `heap_min=`. 9a added `s` (a screenshot, which `tools/shot.py` turns into a PNG), and `[state]` fields `scene=` and `fps=` (canvas pushes in the last second). 10a added `h` (a home setup through the setup handler), `wifi=off|local|online`, and `clock=ntp`.
 
 
 ### Plan for milestones 9 and 10
@@ -1021,14 +1024,38 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 #### 10a. Wi-Fi modes, home Wi-Fi setup, and the clock
 
-- [ ] Depends on: M8.
-- [ ] Edits: `include/settings.h` and `src/settings.cpp` (`WifiMode`), `src/screens/settings_screen.cpp`, `src/storage.cpp` (the `wifimode` key, its migration, and the setup keys), `src/net.cpp` (station mode, `POST /api/setup`), `src/web_api.cpp` (the setup body parser), `src/clock.cpp` (NTP), `data/index.html` and `data/app.js` (the setup form), `test/test_web/`, recipes `wifi-modes` and `ntp`.
-- [ ] Builds: Off, Local, and Online. Online joins home Wi-Fi and sets the clock, but has no broker yet.
-- [ ] You see: Settings' Wi-Fi item shows three choices. The local page has a setup form. In Online, Settings shows the home network and its address.
-- [ ] Unit: the setup parser rejects a missing field, a body over 256 bytes, and a Wi-Fi name over 32 bytes. A saved `wifi=1` loads as Local. Each mode change leaves one mode running.
-- [ ] Live: in Local, `web_check.py` posts the setup with the operator's home network. Online then gives `[state] wifi=online ip=<home address> clock=ntp`, and the epoch is within 2 s of the Mac's clock. Off stops the radio and returns the heap. Regress passes.
-- [ ] Perf: with Online joined, `heap_min` stays above 60 KB. Joining blocks no loop for more than 400 ms.
+- [x] Depends on: M8.
+- [x] Edits: `include/settings.h` and `src/settings.cpp` (`WifiMode`), `src/screens/settings_screen.cpp`, `src/storage.cpp` (the `wifimode` key, its migration, and the setup keys), `src/net.cpp` (station mode, `POST /api/setup`), `src/web_api.cpp` (the setup body parser), `src/clock.cpp` (NTP), `data/index.html` and `data/app.js` (the setup form), `test/test_web/`, recipes `wifi-modes` and `ntp`. As built, `src/settings.cpp` needed no change, and NTP sits in `src/net.cpp` and `src/main.cpp` (Notes from 10a).
+- [x] Builds: Off, Local, and Online. Online joins home Wi-Fi and sets the clock, but has no broker yet. The join and the clock are not yet seen on a real network (below).
+- [ ] You see: Settings' Wi-Fi item shows three choices. The local page has a setup form. In Online, Settings shows the home network and its address. Needs a person, and the Online rows need the operator's home Wi-Fi.
+- [x] Unit: the setup parser rejects a missing field, a body over 256 bytes, and a Wi-Fi name over 32 bytes. A saved `wifi=1` loads as Local. Each mode change leaves one mode running. Also the time zone math and the clock step.
+- [x] Live, with a made-up network: in Local, `web_check.py` posts the setup over real HTTP with `tama-test-nonexistent`. Online fails, retries after 15 s and then 30 s, and never crashes. Off stops the radio and returns the heap. Off and Local work after it. Regress passes (all 23 recipes at 56cd221, in 14 min 49 s).
+- [ ] Live, on a real network: Online gives `[state] wifi=online ip=<home address> clock=ntp`, and the epoch is within 2 s of the Mac's clock. Needs the operator's home Wi-Fi.
+- [x] Perf: joining blocks no loop for more than 400 ms (55 to 58 ms for the switch, 34 ms around each failed try). `heap_min` stays above 60 KB in Off, Local, and a failing Online (lowest 118,812 B).
+- [ ] Perf: with Online joined, `heap_min` stays above 60 KB. Needs the operator's home Wi-Fi.
 - [ ] Review: the operator runs setup from a phone.
+
+**Notes from 10a.**
+
+- Measured how: `regress.py` and `web_check.py --join` on the Stick, with the test build of this branch. The Stick never joined a real home Wi-Fi. Setup saved a made-up network, `tama-test-nonexistent`, so Online could only fail. Evidence (local): `.claude/verify-evidence/migration-proof-20261216-231348.log`, `.claude/verify-evidence/regress-20261216-233132.log`, and `.claude/verify-evidence/web-check-20261216-232920.log`.
+- **Not yet proven, because it needs the operator's home Wi-Fi:** a real join, NTP setting the clock (`clock=ntp`, within 2 s of the Mac), and the heap while joined. The `ntp` recipe already holds the live check. It runs by itself once a home Wi-Fi other than the test network is saved.
+- `WifiMode {Off, Local, Online}` lives in `settings.h`. The Settings item reads Net, because "Wi-Fi" runs into "Online" at text size 2. Each A starts the next mode. `wifiPlan()` in `net.h` says what to stop and what to start, and a native test runs every pair of modes through a fake radio: at most one runs, and asking for the running mode does nothing.
+- The migration. `loadSettings()` reads `wifimode` and M8's `wifi`. A saved `wifimode` wins, then `wifi` (1 is Local), then Off. When `wifi` exists, `moveM8WifiKey()` writes `wifimode`, removes `wifi`, and prints `Settings: wifi=1 moved to wifimode=local`. A load cut off halfway finds `wifimode` next time and removes `wifi` again, so it is safe to repeat. Proven on the operator's own NVS, which held M8's `wifi=1`: 10a printed the line and started Local at boot, the next boot printed nothing, and M8 put back read Wi-Fi as off.
+- `net` keeps one state for the radio: Off, Local, NoSetup, Joining, Joined, or Waiting. `netMode()` is derived from it, so the mode and the radio can't disagree. Online starts the station the way Local starts its access point: ESP-IDF calls, the config set before `esp_wifi_start()`. Its host name is the Stick's `Tamagotchi-XXXX`.
+- Joining never holds the loop. `esp_wifi_connect()` returns at once, and `netUpdate()` checks each pass for an access point and an address. ESP-IDF's event task hands a disconnect reason to the loop through an atomic. A try with no address after 20 s is "no answer". The waits are 15 s, then 30 s, doubling to 10 min. Settings shows the network, the status (`joining`, `joined`, `retry in N s`, `not set up`), then the address or the problem (not found, bad password, no answer).
+- Measured with the made-up network: the loop that switches Local to Online took 55 to 58 ms (bar 400). Starting Local still takes 252 to 321 ms, as in M8. Each try failed with "not found" 1.4 to 2.4 s after it began, and the loops around it stayed at 34 ms. The retries came 15.0 s and then 30 s later.
+- Heap with the made-up network: 124,128 to 124,176 B while Online fails, and the lowest since boot was 118,812 B, set by Local's start, not Online. Off after Online gave back all but 32 B of a warm Off (165,056 against 165,088). The first radio start since boot keeps about 20 KB for good (185,068 to 165,088 B), as M8 found. The first `wifi-modes` run failed on exactly that, so the recipe now warms the radio before it measures. It also measured the wrong `[state]` for the switch loop: `to_mode()` read and reset `loop_ms` first. It now presses into Online itself.
+- The M8 web checks still pass with 10a. With a laptop joined and `web_check.py`'s bad requests running, the lowest heap was 100,432 B (M8 saw 99,440). While a client polled twice a second, `bob_ms` stayed 506 to 509 and `loop_ms` 34 to 50. The first `web_check.py` run failed `web-poll-timing`: the new setup checks run first and took the screen past 30 s idle, so the check's first B only woke the screen. It now wakes the screen first, and the second run passed every check.
+- `POST /api/setup` takes a URL-encoded form body with `ssid`, `pass`, `host`, `user`, `key`, and `tz`, each exactly once, in any order. Limits count decoded bytes: the name 1 to 32, the password empty or 8 to 63, the broker host 63, user 32, password 64, and the zone 1 to 47. The zone must look like POSIX: a letter or `<` first, a digit somewhere, and only `A-Za-z0-9+-,.:/<>`. Bodies over 256 bytes get 413. Unknown or repeated keys, bad `%` escapes, and `%00` get 400 with the field and the error, as `{"error":"too long","field":"ssid"}`. A good form answers `{"saved":true}` and goes to NVS: `homessid`, `homepass`, `mqtthost`, `mqttuser`, `mqttpass`, and `tz`. Serial prints `Setup: saved <name>, tz <zone>` or `Setup: 400 ssid too long`, never a password, in either build. `web_check.py` posts with a made-up password and fails if it shows up anywhere in its transcript.
+- The page's form is folded under "Home Wi-Fi setup, for Online". It fills the zone from the browser's IANA zone through a table of 14 POSIX strings, and anyone else types the POSIX string. It checks the 256 bytes before it posts, and clears both passwords once the Stick saved them.
+- The clock. `ClockSource {Millis, Rtc, Ntp}` replaced `clockFromRtc()`, and `clockSet()` takes `ClockSetBy {Hand, Ntp}`. When the Stick has an address, `configTzTime()` sets the saved zone and starts SNTP with `pool.ntp.org`. On each sync (the first, then every 3 hours, `CONFIG_LWIP_SNTP_UPDATE_DELAY`), `net` turns `time()` into local time with `localEpoch()` in `calendar.h`. `main` calls `setClock()`, which moves the pet's last tick by the same step (`petClockMoved()` in `pet.cpp`, so a native test reaches it) and writes the RTC. It prints `Clock: ntp <date> <time>, step +N s`. Native tests check the zone math in PST8PDT on both sides of each 2026 change, Japan, India's half hour, Sydney, and UTC, and that a step of 3 days or -2 hours ages the pet by nothing.
+- Where the build differs from the plan's Edits line: `src/settings.cpp` needed no change. NTP lives in `net.cpp`, since it needs the network, and `main.cpp`, since `setClock()` is there. `clock.cpp` only learned where the time came from.
+- Sleep stops the station too: `main` calls `netSet(WifiMode::Off)` before deep sleep, and the `wifi-modes` recipe checks `Wi-Fi: off` before `Power: sleep`. A timer wake in Online starts a join that the next sleep stops. 10b's check-in will use that wake.
+- Test hook: `h` posts the made-up network's form through the setup handler. `[state]` gives `wifi=off|local|online` and `clock=ntp`. New recipes: `wifi-modes` and `ntp`. `web_check.py` adds `web-setup` (5 bad forms, GET 405, one good form), `online-fails-safely`, and `setup-password-not-on-serial`.
+- Native tests: 94, up from 82 (`test_web` 11 to 21, `test_pet` 45 to 46, `test_calendar` 3 to 4). Five planted bugs each failed a test: a missing field let through, no 413, a mode plan that leaves the old mode running (two ways), and a clock step the pet lives through.
+- Flash use grew 15,924 B (1,221,747 to 1,237,671 B, 63.0 % of the app slot), and static RAM 376 B (56,788 to 57,164 B).
+- The operator's pet. Before any flash, the NVS was copied once and kept read-only. Its sha1 is `11aebf17f2c6bf5b05b415e7cbcc262946dae78f`. Each time this work put it back, the last time with the normal build flashed, a read before any boot gave the same sha1. `regress.py` and `web_check.py` restore the copy they take at their own start, and each of their read-backs matched that copy.
+- Needs a person: setup from a phone, the Settings rows in each mode, and the real join, NTP, and joined heap on the operator's home Wi-Fi.
 
 #### 10b. The MQTT link
 

@@ -53,6 +53,16 @@ static void help(const char* line1, const char* line2) {
   canvas.drawCenterString(line2, canvas.width() / 2, canvas.height() - 14);
 }
 
+static void date(int y, const DateTime& now) {
+  if (clockSource() == ClockSource::Millis) {
+    row(y, "Date", "no RTC", TFT_YELLOW);
+    return;
+  }
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%04u-%02u-%02u", now.year, now.month, now.day);
+  row(y, "Date", buf, TFT_WHITE);
+}
+
 static void drawList() {
   char buf[32];
   titleBar("SETTINGS");
@@ -73,8 +83,8 @@ static void drawList() {
       canvas.drawString("Volume", 18, y);
       snprintf(buf, sizeof(buf), "%s", VOLUME_NAMES[settings.volumeLevel]);
     } else if (i == ITEM_WIFI) {
-      canvas.drawString("Wi-Fi", 18, y);
-      snprintf(buf, sizeof(buf), "%s", netOn() ? "On" : "Off");
+      canvas.drawString("Net", 18, y);
+      snprintf(buf, sizeof(buf), "%s", WIFI_MODE_LABELS[static_cast<uint8_t>(netMode())]);
     } else {
       canvas.drawString("Time", 18, y);
       snprintf(buf, sizeof(buf), "%02u:%02u", now.hour, now.minute);
@@ -87,7 +97,6 @@ static void drawList() {
   canvas.drawFastHLine(6, y, canvas.width() - 12, DIM);
   y += 8;
 
-  // Live info (smaller text). While Wi-Fi is on, how to join it takes the middle rows.
   canvas.setTextSize(1);
   const int step = 14;
 
@@ -96,22 +105,27 @@ static void drawList() {
   snprintf(buf, sizeof(buf), "%d%%  %.2fV", level, mv / 1000.0f);
   row(y, "Battery", buf, level < 20 ? TFT_RED : TFT_GREEN); y += step;
 
-  if (netOn()) {
+  if (netMode() == WifiMode::Local) {
     row(y, "Wi-Fi", netName(), TFT_GREEN); y += step;
     row(y, "Password", netPassword(), TFT_YELLOW); y += step;
     row(y, "Open", netIp(), TFT_WHITE); y += step;
     snprintf(buf, sizeof(buf), "%d", netStations());
     row(y, "Joined", buf, TFT_WHITE); y += step;
+  } else if (netMode() == WifiMode::Online) {
+    const bool joined = strcmp(netIp(), "none") != 0;
+    row(y, "Network", netHome()[0] ? netHome() : "none", TFT_WHITE); y += step;
+    row(y, "Status", netStatus(), joined ? TFT_GREEN : TFT_YELLOW); y += step;
+    if (joined || !netProblem()[0]) {
+      row(y, "Address", netIp(), TFT_WHITE); y += step;
+    } else {
+      row(y, "Problem", netProblem(), TFT_RED); y += step;
+    }
+    date(y, now); y += step;
   } else {
     bool chg = M5.Power.isCharging();
     row(y, "Charging", chg ? "Yes" : "No", chg ? TFT_YELLOW : TFT_WHITE); y += step;
 
-    if (clockFromRtc()) {
-      snprintf(buf, sizeof(buf), "%04u-%02u-%02u", now.year, now.month, now.day);
-      row(y, "Date", buf, TFT_WHITE); y += step;
-    } else {
-      row(y, "Date", "no RTC", TFT_YELLOW); y += step;
-    }
+    date(y, now); y += step;
 
     uint32_t s = millis() / 1000;
     snprintf(buf, sizeof(buf), "%02lu:%02lu:%02lu", (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60), (unsigned long)(s % 60));
@@ -159,7 +173,7 @@ static void drawEditor() {
   piece(x + 8 * unit, 100, buf, field == DAY);
 
   canvas.setTextSize(1);
-  if (!clockFromRtc()) {
+  if (clockSource() == ClockSource::Millis) {
     canvas.setTextColor(TFT_YELLOW);
     canvas.drawCenterString("no RTC: kept until power-off", canvas.width() / 2, 140);
   }
@@ -177,7 +191,7 @@ static void drawSettings() {
 
 static void printInfo() {
   char rtc[16] = "none";
-  if (clockFromRtc()) {
+  if (clockSource() != ClockSource::Millis) {
     DateTime t = fromEpoch(clockNow());
     snprintf(rtc, sizeof(rtc), "%02u:%02u:%02u", t.hour, t.minute, t.second);
   }
@@ -185,7 +199,7 @@ static void printInfo() {
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
                 (long)M5.Power.getBatteryLevel(), M5.Power.getBatteryVoltage(),
                 M5.Power.isCharging() ? "yes" : "no", rtc,
-                (unsigned long)(ESP.getFreeHeap() / 1024), netOn() ? "on" : "off");
+                (unsigned long)(ESP.getFreeHeap() / 1024), WIFI_MODE_NAMES[static_cast<uint8_t>(netMode())]);
 }
 
 const char* settingsSelName() {
@@ -225,7 +239,7 @@ static void closeEditor() {
     Serial.println("Clock: unchanged");
     return;
   }
-  setClock(clockNow() + delta);
+  setClock(clockNow() + delta, ClockSetBy::Hand);
   Serial.printf("Clock: set %+lld s\n", (long long)delta);
 }
 
@@ -274,7 +288,7 @@ static ScreenId settingsUpdate(const InputEvents& in, uint32_t now) {
     } else if (selected == ITEM_VOLUME) {
       settings.volumeLevel = (settings.volumeLevel + 1) % NUM_VOLUME;
     } else if (selected == ITEM_WIFI) {
-      settings.wifi = !netOn();  // applySettings() turns it on or off
+      settings.wifi = nextWifiMode(netMode());
     } else {
       openEditor();
     }

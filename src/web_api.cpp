@@ -1,5 +1,6 @@
 #include "web_api.h"
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -48,6 +49,65 @@ struct Writer {
   }
 };
 
+struct SetupField {
+  const char* key;
+  size_t offset;
+  size_t maxDecoded;
+  bool required;
+  size_t leastIfSet;
+};
+constexpr SetupField SETUP_FIELDS[] = {
+  {"ssid", offsetof(HomeSetup, ssid),       SSID_MAX,        true,  1},
+  {"pass", offsetof(HomeSetup, pass),       WIFI_PASS_MAX,   false, WIFI_PASS_MIN},
+  {"host", offsetof(HomeSetup, brokerHost), BROKER_HOST_MAX, false, 1},
+  {"user", offsetof(HomeSetup, brokerUser), BROKER_USER_MAX, false, 1},
+  {"key",  offsetof(HomeSetup, brokerPass), BROKER_PASS_MAX, false, 1},
+  {"tz",   offsetof(HomeSetup, tz),         TZ_MAX,          true,  1},
+};
+
+int hexDigit(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+const char* decode(const char* at, const char* end, char* out, size_t max, size_t& len) {
+  len = 0;
+  while (at < end) {
+    char c = *at++;
+    if (c == '+') {
+      c = ' ';
+    } else if (c == '%') {
+      const int hi = end - at >= 2 ? hexDigit(at[0]) : -1;
+      const int lo = hi >= 0 ? hexDigit(at[1]) : -1;
+      if (lo < 0) return "bad encoding";
+      c = static_cast<char>(hi * 16 + lo);
+      at += 2;
+    }
+    if (c == '\0') return "bad encoding";
+    if (len == max) return "too long";
+    out[len++] = c;
+  }
+  out[len] = '\0';
+  return nullptr;
+}
+
+bool isLetter(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+
+bool looksLikePosixTz(const char* tz) {
+  if (!isLetter(tz[0]) && tz[0] != '<') return false;
+  bool digit = false;
+  for (const char* c = tz; *c; c++) {
+    if (*c >= '0' && *c <= '9') {
+      digit = true;
+    } else if (!isLetter(*c) && !strchr("+-,.:/<>", *c)) {
+      return false;
+    }
+  }
+  return digit;
+}
+
 }  // namespace
 
 const char* actionKey(Action a) { return ACTION_KEYS[static_cast<uint8_t>(a)]; }
@@ -92,4 +152,39 @@ size_t petJson(const PetState& s, char* out, size_t cap) {
   }
   w.add("]}");
   return w.fits ? w.used : 0;
+}
+
+SetupPosted postSetup(const char* body, size_t size) {
+  SetupPosted p{200, "", nullptr, {}};
+  auto refuse = [&p](int status, const char* field, const char* error) {
+    p = SetupPosted{status, field, error, {}};
+    return p;
+  };
+  if (size > SETUP_BODY_MAX) return refuse(413, "", "too long");
+  const char* const end = body + size;
+  unsigned seen = 0;
+  for (const char* at = body; at < end;) {
+    const char* amp = static_cast<const char*>(memchr(at, '&', end - at));
+    if (!amp) amp = end;
+    const char* eq = static_cast<const char*>(memchr(at, '=', amp - at));
+    const SetupField* field = nullptr;
+    for (const SetupField& f : SETUP_FIELDS) {
+      if (eq && strlen(f.key) == size_t(eq - at) && memcmp(f.key, at, eq - at) == 0) field = &f;
+    }
+    if (!field) return refuse(400, "", "unknown");
+    const unsigned bit = 1u << (field - SETUP_FIELDS);
+    if (seen & bit) return refuse(400, field->key, "twice");
+    seen |= bit;
+    size_t len = 0;
+    char* out = reinterpret_cast<char*>(&p.setup) + field->offset;
+    if (const char* error = decode(eq + 1, amp, out, field->maxDecoded, len)) return refuse(400, field->key, error);
+    if (len == 0 && field->required) return refuse(400, field->key, "empty");
+    if (len > 0 && len < field->leastIfSet) return refuse(400, field->key, "too short");
+    at = amp == end ? end : amp + 1;
+  }
+  for (const SetupField& f : SETUP_FIELDS) {
+    if (!(seen & (1u << (&f - SETUP_FIELDS)))) return refuse(400, f.key, "missing");
+  }
+  if (!looksLikePosixTz(p.setup.tz)) return refuse(400, "tz", "not a time zone");
+  return p;
 }

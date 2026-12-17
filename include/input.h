@@ -15,6 +15,7 @@ struct InputEvents {
   bool fastPower; // test hook only: power's timers count seconds (powerFast())
   bool unplugged; // test hook only: power acts as if on battery (powerUnplugged())
   bool webFeed;   // test hook only: POST /api/action {"action":"feed"}, without the radio
+  bool webSetup;  // test hook only: POST /api/setup with a home Wi-Fi that doesn't exist
 };
 
 InputEvents readInput();  // call once per loop, after M5.update()

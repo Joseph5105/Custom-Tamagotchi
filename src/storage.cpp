@@ -8,22 +8,57 @@ static constexpr const char* NAMESPACE = "tama";
 static Preferences prefs;
 static SaveBlob onFlash{};  // the pet blob flash holds, as far as this boot knows
 
+static void moveM8WifiKey(bool m8Wifi, WifiMode mode) {
+  prefs.begin(NAMESPACE, false);
+  prefs.putUChar("wifimode", static_cast<uint8_t>(mode));
+  prefs.remove("wifi");
+  prefs.end();
+  Serial.printf("Settings: wifi=%d moved to wifimode=%s\n", m8Wifi, WIFI_MODE_NAMES[static_cast<uint8_t>(mode)]);
+}
+
 void loadSettings() {
   prefs.begin(NAMESPACE, true);  // read-only
   settings.brightnessLevel = prefs.getUChar("bright", settings.brightnessLevel);
   settings.volumeLevel     = prefs.getUChar("volume", settings.volumeLevel);
-  settings.wifi            = prefs.getBool("wifi", settings.wifi);
+  const std::optional<uint8_t> wifimodeKey = prefs.isKey("wifimode") ? std::optional(prefs.getUChar("wifimode")) : std::nullopt;
+  const std::optional<bool> m8WifiKey = prefs.isKey("wifi") ? std::optional(prefs.getBool("wifi")) : std::nullopt;
   prefs.end();
+  settings.wifi = savedWifiMode(wifimodeKey, m8WifiKey);
   // Guard against bad saved values
   if (settings.brightnessLevel >= NUM_BRIGHTNESS) settings.brightnessLevel = DEFAULT_SETTINGS.brightnessLevel;
   if (settings.volumeLevel >= NUM_VOLUME) settings.volumeLevel = DEFAULT_SETTINGS.volumeLevel;
+  if (m8WifiKey) moveM8WifiKey(*m8WifiKey, settings.wifi);
 }
 
 void saveSettings() {
   prefs.begin(NAMESPACE, false);
   prefs.putUChar("bright", settings.brightnessLevel);
   prefs.putUChar("volume", settings.volumeLevel);
-  prefs.putBool("wifi", settings.wifi);
+  prefs.putUChar("wifimode", static_cast<uint8_t>(settings.wifi));
+  prefs.end();
+}
+
+bool loadHomeSetup(HomeSetup& out) {
+  out = {};
+  prefs.begin(NAMESPACE, true);
+  prefs.getString("homessid", out.ssid, sizeof(out.ssid));
+  prefs.getString("homepass", out.pass, sizeof(out.pass));
+  prefs.getString("mqtthost", out.brokerHost, sizeof(out.brokerHost));
+  prefs.getString("mqttuser", out.brokerUser, sizeof(out.brokerUser));
+  prefs.getString("mqttpass", out.brokerPass, sizeof(out.brokerPass));
+  prefs.getString("tz", out.tz, sizeof(out.tz));
+  prefs.end();
+  return out.ssid[0] != '\0';
+}
+
+void saveHomeSetup(const HomeSetup& setup) {
+  prefs.begin(NAMESPACE, false);
+  prefs.putString("homessid", setup.ssid);
+  prefs.putString("homepass", setup.pass);
+  prefs.putString("mqtthost", setup.brokerHost);
+  prefs.putString("mqttuser", setup.brokerUser);
+  prefs.putString("mqttpass", setup.brokerPass);
+  prefs.putString("tz", setup.tz);
   prefs.end();
 }
 

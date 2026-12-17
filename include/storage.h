@@ -2,12 +2,19 @@
 #include <stdint.h>
 #include <optional>
 #include "pet.h"
+#include "web_api.h"
 
 // Everything kept in flash, in NVS namespace "tama" (ARCHITECTURE.md section 10).
 // storage reads and writes. main and the screens decide when.
 
-void loadSettings();  // brightness, volume and Wi-Fi, keys "bright", "volume" and "wifi" (defaults if not saved)
+// Brightness, volume and the Wi-Fi mode, keys "bright", "volume" and "wifimode" (defaults if not saved).
+void loadSettings();
 void saveSettings();
+
+// The home Wi-Fi and broker from the setup form, keys "homessid", "homepass", "mqtthost",
+// "mqttuser", "mqttpass" and "tz". loadHomeSetup() returns false when no home Wi-Fi is saved.
+bool loadHomeSetup(HomeSetup& out);
+void saveHomeSetup(const HomeSetup& setup);
 
 // The Wi-Fi password, key "wifipass", made once per Stick by net. Returns its length, 0 if none.
 size_t loadWifiPassword(char* out, size_t cap);

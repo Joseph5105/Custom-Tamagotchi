@@ -46,7 +46,7 @@ static void printState() {
   Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s stage=%s full=%u happy=%u"
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
-                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%d ip=%s sta=%d heap=%lu heap_min=%lu"
+                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu"
 #ifdef TAMA_TEST_HOOK
                 " scene=%s fps=%u"
 #endif
@@ -56,11 +56,11 @@ static void printState() {
                 settingsSelName(), petBarName(), stageName(pet.stage), pet.fullness,
                 pet.happiness, pet.hygiene, pet.energy, pet.poops, pet.asleep, pet.sick,
                 (unsigned long)pet.ageMinutes, pet.careMistakes, (unsigned long)clockNow(),
-                clockFromRtc() ? "rtc" : "millis", (unsigned long)pet.lastTickEpoch,
+                CLOCK_NAMES[static_cast<uint8_t>(clockSource())], (unsigned long)pet.lastTickEpoch,
                 (int)M5.getBoard(), POWER_NAMES[static_cast<uint8_t>(powerState())], powerOnUsb(),
                 (int)M5.Power.Axp192.getVBUSCurrent(), (long)M5.Power.getBatteryCurrent(),
                 formName(pet.form), soundPlaying(), (unsigned long)petBobGapMs(),
-                (unsigned long)loopGapMs, netOn(), netIp(), netStations(),
+                (unsigned long)loopGapMs, WIFI_MODE_NAMES[static_cast<uint8_t>(netMode())], netIp(), netStations(),
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap()
 #ifdef TAMA_TEST_HOOK
                 , scene ? scene->name : "none", displayFps()
@@ -85,9 +85,9 @@ static void grew(Stage was) {
   save("stage");
 }
 
-void setClock(uint32_t epoch) {
-  pet.lastTickEpoch += epoch - clockNow();
-  clockSet(epoch);
+void setClock(uint32_t epoch, ClockSetBy by) {
+  petClockMoved(pet, clockNow(), epoch);
+  clockSet(epoch, by);
 }
 
 void setup() {
@@ -105,7 +105,7 @@ void setup() {
   std::optional<PetState> saved = loadPet();
   clockBegin(saved ? saved->lastTickEpoch : 0);
   DateTime t = fromEpoch(clockNow());
-  Serial.printf("Clock: %s %04u-%02u-%02u %02u:%02u:%02u\n", clockFromRtc() ? "rtc" : "millis",
+  Serial.printf("Clock: %s %04u-%02u-%02u %02u:%02u:%02u\n", CLOCK_NAMES[static_cast<uint8_t>(clockSource())],
                 t.year, t.month, t.day, t.hour, t.minute, t.second);
   if (saved) {
     pet = *saved;
@@ -163,7 +163,7 @@ void loop() {
   if (power == PowerState::Sleep) {
     screen(current).exit();
     save("sleep");
-    netSet(false);
+    netSet(WifiMode::Off);
     powerSleep();
     return;
   }
@@ -179,6 +179,17 @@ void loop() {
   if (in.webFeed) {
     static const char FEED[] = "{\"action\":\"feed\"}";
     netPost(FEED, sizeof(FEED) - 1);
+  }
+  if (in.webSetup) {
+    static const char SETUP[] = "ssid=tama-test-nonexistent&pass=&host=&user=&key=&tz=UTC0";
+    netPostSetup(SETUP, sizeof(SETUP) - 1);
+  }
+  if (std::optional<uint32_t> ntp = netNtpTime()) {
+    const int64_t step = int64_t(*ntp) - clockNow();
+    setClock(*ntp, ClockSetBy::Ntp);
+    const DateTime t = fromEpoch(*ntp);
+    Serial.printf("Clock: ntp %04u-%02u-%02u %02u:%02u:%02u, step %+lld s\n", t.year, t.month, t.day,
+                  t.hour, t.minute, t.second, (long long)step);
   }
   // A web action is a button press: the same petApply(), jingle, and save as A on the bar.
   // It waits in the queue while a scene plays.

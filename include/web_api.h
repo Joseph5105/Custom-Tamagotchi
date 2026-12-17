@@ -51,3 +51,30 @@ Posted postAction(ActionQueue& queue, const char* body, size_t size);
 // the actions petApply() takes now. Returns the length written, or 0 if it didn't fit in `cap`.
 constexpr size_t PET_JSON_MAX = 320;  // fits every pet, with room to spare
 size_t petJson(const PetState& s, char* out, size_t cap);
+
+// What Online needs (ARCHITECTURE.md section 14), from the local page's setup form. Each field is
+// a C string, its limit counted in bytes.
+constexpr size_t SSID_MAX = 32, WIFI_PASS_MIN = 8, WIFI_PASS_MAX = 63;
+constexpr size_t BROKER_HOST_MAX = 63, BROKER_USER_MAX = 32, BROKER_PASS_MAX = 64, TZ_MAX = 47;
+struct HomeSetup {
+  char ssid[SSID_MAX + 1];       // never empty
+  char pass[WIFI_PASS_MAX + 1];  // empty for an open network, else 8 to 63 bytes
+  char brokerHost[BROKER_HOST_MAX + 1];
+  char brokerUser[BROKER_USER_MAX + 1];
+  char brokerPass[BROKER_PASS_MAX + 1];
+  char tz[TZ_MAX + 1];           // a POSIX time zone, such as PST8PDT,M3.2.0,M11.1.0. Never empty
+};
+
+// POST /api/setup takes the form a browser sends (application/x-www-form-urlencoded) with the
+// fields ssid, pass, host, user, key and tz, each exactly once, in any order.
+constexpr size_t SETUP_BODY_MAX = 256;  // a longer body is refused unread
+// `size` is the body's whole length. `body` holds its first min(size, SETUP_BODY_MAX) bytes.
+// 200: `setup` holds the fields, decoded. 400: `field` and `error` say what is wrong. 413: too long.
+struct SetupPosted {
+  int status;
+  const char* field;  // the field at fault, or "" when it is the whole body
+  const char* error;  // "missing", "twice", "unknown", "bad encoding", "empty", "too short",
+                      // "too long" or "not a time zone"
+  HomeSetup setup;
+};
+SetupPosted postSetup(const char* body, size_t size);

@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "clock.h"
 #include "pet.h"
 
 struct InputEvents;
@@ -31,8 +32,8 @@ void petAct(Action a, uint32_t nowMs);
 // The scene playing now, or nullptr. main leaves web actions queued while one plays.
 const Scene* petScene(uint32_t nowMs);
 
-// Set clock (main.cpp). The pet's last tick moves with the clock, so setting it passes no time.
-void setClock(uint32_t epoch);
+// The pet's last tick moves with the clock, so setting it passes no time.
+void setClock(uint32_t epoch, ClockSetBy by);
 
 // For the test hook's [state] line, which main.cpp prints
 const char* settingsSelName();       // "bright", "volume", "time" or "wifi"

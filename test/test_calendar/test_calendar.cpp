@@ -1,4 +1,4 @@
-// Native unit tests for calendar time <-> Unix seconds (the RTC and Set clock): pio test -e native
+#include <stdlib.h>
 #include <unity.h>
 #include "calendar.h"
 
@@ -62,10 +62,33 @@ static void test_every_day_follows_the_one_before() {
   }
 }
 
+struct Zoned { const char* label; const char* tz; DateTime utc; DateTime local; };
+static constexpr Zoned ZONED[] = {
+  {"Pacific winter", "PST8PDT,M3.2.0,M11.1.0", {2026, 1, 15, 20, 0, 0}, {2026, 1, 15, 12, 0, 0}},
+  {"Pacific summer", "PST8PDT,M3.2.0,M11.1.0", {2026, 7, 15, 19, 0, 0}, {2026, 7, 15, 12, 0, 0}},
+  {"the second before spring forward", "PST8PDT,M3.2.0,M11.1.0", {2026, 3, 8, 9, 59, 59}, {2026, 3, 8, 1, 59, 59}},
+  {"spring forward skips 2 am", "PST8PDT,M3.2.0,M11.1.0", {2026, 3, 8, 10, 0, 0}, {2026, 3, 8, 3, 0, 0}},
+  {"the second before fall back", "PST8PDT,M3.2.0,M11.1.0", {2026, 11, 1, 8, 59, 59}, {2026, 11, 1, 1, 59, 59}},
+  {"fall back repeats 1 am", "PST8PDT,M3.2.0,M11.1.0", {2026, 11, 1, 9, 0, 0}, {2026, 11, 1, 1, 0, 0}},
+  {"Japan, no daylight saving", "JST-9", {2026, 12, 16, 15, 0, 0}, {2026, 12, 17, 0, 0, 0}},
+  {"India, a half hour", "IST-5:30", {2026, 12, 16, 0, 0, 0}, {2026, 12, 16, 5, 30, 0}},
+  {"Sydney, summer in January", "AEST-10AEDT,M10.1.0,M4.1.0/3", {2026, 1, 15, 0, 0, 0}, {2026, 1, 15, 11, 0, 0}},
+  {"UTC", "UTC0", {2026, 12, 16, 12, 34, 56}, {2026, 12, 16, 12, 34, 56}},
+};
+
+static void test_ntp_time_becomes_local_time_in_the_saved_zone() {
+  for (const Zoned& z : ZONED) {
+    setenv("TZ", z.tz, 1);
+    tzset();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(toEpoch(z.local), localEpoch(toEpoch(z.utc)), z.label);
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_known_dates_give_their_unix_seconds_and_back);
   RUN_TEST(test_february_has_29_days_only_in_leap_years);
   RUN_TEST(test_every_day_follows_the_one_before);
+  RUN_TEST(test_ntp_time_becomes_local_time_in_the_saved_zone);
   return UNITY_END();
 }

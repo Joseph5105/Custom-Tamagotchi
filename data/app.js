@@ -65,6 +65,47 @@ async function act(key) {
   setTimeout(refresh, 300);  // the Stick applies the action on its next loop
 }
 
+const SETUP_BODY_MAX = 256;
+const POSIX_TZ_BY_IANA_ZONE = {
+  "America/Los_Angeles": "PST8PDT,M3.2.0,M11.1.0", "America/Denver": "MST7MDT,M3.2.0,M11.1.0",
+  "America/Phoenix": "MST7", "America/Chicago": "CST6CDT,M3.2.0,M11.1.0",
+  "America/New_York": "EST5EDT,M3.2.0,M11.1.0", "America/Anchorage": "AKST9AKDT,M3.2.0,M11.1.0",
+  "Pacific/Honolulu": "HST10", "Europe/London": "GMT0BST,M3.5.0/1,M10.5.0",
+  "Europe/Paris": "CET-1CEST,M3.5.0,M10.5.0/3", "Europe/Berlin": "CET-1CEST,M3.5.0,M10.5.0/3",
+  "Asia/Kolkata": "IST-5:30", "Asia/Tokyo": "JST-9", "Australia/Sydney": "AEST-10AEDT,M10.1.0,M4.1.0/3",
+  "UTC": "UTC0"};
+
+function setupForm() {
+  const form = $("setup");
+  for (const [zone, tz] of Object.entries(POSIX_TZ_BY_IANA_ZONE)) {
+    const option = document.createElement("option");
+    option.value = tz;
+    option.label = zone;
+    $("zones").append(option);
+  }
+  form.tz.value = POSIX_TZ_BY_IANA_ZONE[Intl.DateTimeFormat().resolvedOptions().timeZone] ?? "";
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const body = new URLSearchParams(new FormData(form)).toString();
+    if (body.length > SETUP_BODY_MAX) {
+      $("setupStatus").textContent = `Too long for the Stick by ${body.length - SETUP_BODY_MAX} bytes. Shorten a field.`;
+      return;
+    }
+    try {
+      const reply = await fetch("/api/setup", {method: "POST", body: new URLSearchParams(body)});
+      const answer = await reply.json();
+      if (reply.ok) {
+        form.pass.value = form.key.value = "";
+        $("setupStatus").textContent = "Saved. On the Stick, set Net to Online.";
+      } else {
+        $("setupStatus").textContent = `Not saved: ${[answer.field, answer.error].filter(Boolean).join(" ")}.`;
+      }
+    } catch {
+      $("setupStatus").textContent = "Can't reach the Stick.";
+    }
+  };
+}
+
 for (const [key, label] of ACTIONS) {
   const b = document.createElement("button");
   b.textContent = label;
@@ -73,5 +114,6 @@ for (const [key, label] of ACTIONS) {
   buttons[key] = b;
   $("actions").append(b);
 }
+setupForm();
 refresh();
 setInterval(refresh, POLL_MS);

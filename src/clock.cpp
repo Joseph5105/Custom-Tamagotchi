@@ -4,7 +4,7 @@
 
 static uint32_t baseEpoch = 0;  // the time at millis() == baseMs
 static uint32_t baseMs = 0;
-static bool fromRtc = false;
+static ClockSource source = ClockSource::Millis;
 
 // The RTC's time, if it has a valid one. A BM8563 that lost power, or was never set, raises
 // its voltage-low flag. This Stick's came that way, with month 0, which getDateTime() rejects.
@@ -23,7 +23,8 @@ static void startFrom(uint32_t epoch) {
 
 void clockBegin(uint32_t fallbackEpoch) {
   uint32_t rtc = 0;
-  fromRtc = readRtc(rtc);
+  const bool fromRtc = readRtc(rtc);
+  source = fromRtc ? ClockSource::Rtc : ClockSource::Millis;
   startFrom(fromRtc ? rtc : fallbackEpoch);
 }
 
@@ -34,12 +35,13 @@ uint32_t clockNow() {
   return baseEpoch;
 }
 
-bool clockFromRtc() { return fromRtc; }
+ClockSource clockSource() { return source; }
 
-void clockSet(uint32_t epoch) {
+void clockSet(uint32_t epoch, ClockSetBy by) {
   DateTime t = fromEpoch(epoch);
   m5::rtc_date_t date(t.year, t.month, t.day);  // the weekday is worked out from the date
   m5::rtc_time_t time(t.hour, t.minute, t.second);
-  fromRtc = M5.Rtc.isEnabled() && M5.Rtc.setDateTime(&date, &time);
+  const bool kept = M5.Rtc.isEnabled() && M5.Rtc.setDateTime(&date, &time);
+  source = by == ClockSetBy::Ntp ? ClockSource::Ntp : kept ? ClockSource::Rtc : ClockSource::Millis;
   startFrom(epoch);
 }
