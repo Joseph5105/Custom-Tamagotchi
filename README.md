@@ -22,7 +22,10 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 7. Egg, evolution, neglect sickness, jingles | ✅ Done (sound clips not built) |
 | 8. Wi-Fi companion web app (the Stick's own network, a page at 192.168.4.1) | ✅ Done |
 | 9. Action scenes: a fish for Feed, a ball for Play, bubbles for Clean, and more ([plan](ARCHITECTURE.md#13--action-animations-milestone-9-planned)) | ✅ Done (the motion on the Stick not yet watched by a person) |
-| 10. Online play: the page on GitHub Pages, the Stick through a free EMQX broker ([plan](ARCHITECTURE.md#14--online-play-milestone-10-planned)) | 🟡 Built (not yet tried on a home Wi-Fi) |
+| 10. Online play: the page on GitHub Pages, the Stick through a free EMQX broker ([plan](ARCHITECTURE.md#14--online-play-milestone-10-planned)) | ✅ Done (the operator played from a phone on 2026-12-17) |
+| 11. Security hardening: a patched MQTT library, setup confirmed on the Stick, WPA3, broker rules ([plan](ARCHITECTURE.md#15--security-hardening-milestone-11-planned)) | ⬜ Planned |
+| 12. Updates over the internet: signed firmware from GitHub Pages, Install from the page, automatic rollback ([plan](ARCHITECTURE.md#16--updates-over-the-internet-milestone-12-planned)) | ⬜ Planned |
+| 13. Voice messages: record on the page, the cat says it on the Stick ([plan](ARCHITECTURE.md#17--voice-messages-milestone-13-planned)) | ⬜ Planned |
 
 ---
 

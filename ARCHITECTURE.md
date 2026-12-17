@@ -8,7 +8,7 @@
 This document has three parts:
 
 - **Part A: How it works today.** The toolchain, the hardware, and the code as of milestone 8.
-- **Part B: Proposed design.** The structure and decisions that carry the project through milestones 3–10. Milestones 9 (action animations) and 10 (online play) are planned, not built.
+- **Part B: Proposed design.** The structure and decisions that carry the project through milestones 3–13. Milestones 11 (security hardening), 12 (updates over the internet), and 13 (voice messages) are planned, not built.
 - **Part C: Milestone plan.** What each milestone builds, in which module, and how to prove it works.
 
 **Color key used in every diagram**
@@ -291,7 +291,7 @@ Since M8 the Stick uses the `min_spiffs.csv` table that ships with the ESP32 Ard
 
 ---
 
-# Part B: Proposed Design (milestones 3–10)
+# Part B: Proposed Design (milestones 3–13)
 
 ## 6. 🎯 Goals and Constraints
 
@@ -783,9 +783,119 @@ In 10a, Online joins and sets the clock, with no broker yet. A join that fails w
 
 **The page has one UI and two transports.** `data/app.js` checks where it was loaded from. From `192.168.4.1` it uses HTTP, as today. From GitHub Pages it loads `mqtt.min.js` and talks to the broker. The firmware never holds `mqtt.min.js`, only the few lines that choose the transport. As built, `location.hostname === "192.168.4.1"` picks HTTP, and any other host picks MQTT. Both share `show()` and the buttons, and each returns its own `act(key)`. The MQTT side keeps what it knows in one `link` object (the phase, the online flag, the last state's `at`, and the last action's note), and the status line is drawn from it once a second: "Online. Updated 2 min ago." or "Offline, last seen 23 min ago." The state's age is the phone's local clock minus `at`, since the Stick counts local time as Unix seconds, so it assumes the phone is in the Stick's time zone. After a tap, on either transport, the buttons stay off until the next state has arrived and 1.5 s, the longest scene, have passed, or 4 s if no state comes. So taps can't fill the Stick's queue of 4 faster than its scenes drain it. `web/mqtt.min.js` is MQTT.js 5.18.0 from npm (`dist/mqtt.min.js`, MIT), and the workflow checks its sha256, `f5a911dd…72a71b`, before it publishes.
 
-**Measured before the plan.** A throwaway build linked `WiFiClientSecure`, `PubSubClient` 2.8, station Wi-Fi, and `configTzTime()` into the M8 firmware. Flash grew 129,864 B (1,221,747 to 1,351,611 B, 62.1 % to 68.7 % of the app slot), and static RAM grew 868 B. Still unmeasured: the heap that a live TLS connection takes, which needs a real network (§ 15).
+**Measured before the plan.** A throwaway build linked `WiFiClientSecure`, `PubSubClient` 2.8, station Wi-Fi, and `configTzTime()` into the M8 firmware. Flash grew 129,864 B (1,221,747 to 1,351,611 B, 62.1 % to 68.7 % of the app slot), and static RAM grew 868 B. Still unmeasured: the heap that a live TLS connection takes, which needs a real network (§ 18).
 
-## 15. ⚠️ Open Risks and Questions
+## 15. 🛡️ Security Hardening (milestone 11, planned)
+
+Milestone 11 fixes what the security scan of `main` (d4c15ba, 2026-12-17) found. It comes first, before the update system and the voice feature, because both of them add new ways in. The scan found nothing critical and no dependency with a known flaw that an attacker can reach in this build. These are the gaps, worst first.
+
+| # | Gap | Who can use it | The fix | Milestone |
+|---|---|---|---|---|
+| 1 | `PubSubClient` 2.8 trusts the topic length in a PUBLISH and copies that many bytes into its 512-byte buffer (`PubSubClient.cpp:397`). The library has had no release since 2020 | A broker that is not the user's. TLS pins the real one, so the way in is #2 | Vendor the library into `lib/PubSubClient/` with a length check, and drop it from `lib_deps` | 11a |
+| 2 | `POST /api/setup` needs nothing beyond the access point's password, and that password never changes | Anyone who has seen the Settings screen | The Stick asks "Save Wi-Fi setup? A yes, B no" and saves only on A. Settings gains **New Wi-Fi password** | 11b |
+| 3 | The web server checks no `Host`, `Origin`, or `Content-Type` | A web page open in a phone joined to the Stick's network can send a blind POST. DNS rebinding can read `GET /api/pet` | Refuse a `Host` other than `192.168.4.1`. Refuse a POST whose `Origin` is present and is not `http://192.168.4.1`. `/api/action` needs `Content-Type: application/json`, and `/api/setup` needs `X-Tama: 1`. Either one makes a browser ask the Stick first, and the Stick never says yes | 11b |
+| 4 | The body loop has no overall deadline, and a negative `Content-Length` reads as huge | Anyone on the Stick's network can freeze the loop | Close the socket once a body passes its limit, and give a whole request 2 s | 11b |
+| 5 | The access point is WPA2-PSK without protected management frames | Anyone in range can knock the phone off. Anyone who knows the password and captures the phone's join can decrypt the setup POST, which carries the home Wi-Fi and broker passwords | WPA2/WPA3 transition mode with PMF capable. WPA3 gives every client its own keys | 11c |
+| 6 | The page sets no Content Security Policy and can be framed. The login fields auto-capitalize, which turned `stick` into `Stick` on a phone (2026-12-17) | Another site can frame the page. A phone keyboard breaks logins | A CSP `<meta>`, `referrer` no-referrer, a frame-buster, and `autocapitalize="off" spellcheck="false"` on every login field | 11c |
+| 7 | The broker has no topic rules. `phone` can publish a fake `state`, and `stick` can send actions | Anyone holding a leaked login | EMQX authorization rules (the user sets them in the console, steps below). `online_check.py` checks them | 11c |
+| 8 | The workflows pin actions by tag, not commit | A moved tag could deploy a defaced page | Pin each action to a commit SHA, and let Dependabot bump them | 11c |
+
+**Accepted, not fixed.** The NVS keeps the home Wi-Fi password and the `stick` login in plain text, and the build has no flash encryption or secure boot. Anyone holding the Stick and a USB cable can read them with `esptool`. Flash encryption and secure boot burn eFuses for good, need a custom ESP-IDF build because the Arduino libraries come precompiled, and rev v1.1 silicon can still be glitched around them (CVE-2019-15894, CVE-2019-17391). The cheaper defense: put the Stick on a guest Wi-Fi network, and change the `stick` password if the Stick is lost. Also accepted: plain NTP and DNS (TLS rejects a spoofed broker, and a spoofed clock can't age the pet), and certificate dates going unchecked (`CONFIG_MBEDTLS_HAVE_TIME_DATE` is off in the framework).
+
+**The broker rules (the operator sets these in the EMQX console, Access Control → Authorization).**
+
+| User | Allow publish | Allow subscribe | Everything else |
+|---|---|---|---|
+| `stick` | `tama/+/state`, `tama/+/online` | `tama/+/action`, `tama/+/voice` (M13) | Deny |
+| `phone` | `tama/+/action`, `tama/+/voice` (M13) | `tama/+/state`, `tama/+/online` | Deny |
+
+**The setup confirmation.** A POST that parses returns `202 {"ok":true,"confirm":"on the Stick"}` and opens a prompt on the Stick for 60 s, over whatever screen is up. A saves, B or the timeout throws it away. Only one setup can wait at a time: a second POST while one waits gets `409`. The page says "Press A on the Stick to save". The parsed setup waits in RAM only and is cleared after either answer.
+
+## 16. 📦 Updates Over the Internet (milestone 12, planned)
+
+Milestone 12 lets a new firmware reach the Stick without a USB cable. GitHub builds and signs it, GitHub Pages hosts it next to the page, and the Stick downloads it when you tap **Install** on the page. USB flashing still works and stays the way back from anything.
+
+```mermaid
+flowchart LR
+    TAG["🏷️ You push a tag<br/>v1.3.0"] --> CI["GitHub Actions<br/>build + sign"]
+    CI --> PAGES["GitHub Pages<br/>/fw/manifest.json<br/>/fw/tama-10300.bin"]
+    PAGE["📱 The page"] -- "1. sees fw=10200, fwnew=10300<br/>2. you tap Install" --> BROKER["EMQX"]
+    BROKER -- "{cmd: install}" --> STICK["🟧 Stick"]
+    STICK -- "HTTPS download<br/>into the other app slot" --> PAGES
+    STICK -- "checks signature + sha256,<br/>reboots into it" --> STICK
+
+    classDef svc fill:#1e3a8a,stroke:#60a5fa,color:#fff
+    classDef brain fill:#c2410c,stroke:#fdba74,color:#fff
+    classDef out fill:#6b21a8,stroke:#c084fc,color:#fff
+    class CI,PAGES,BROKER svc
+    class STICK brain
+    class TAG,PAGE out
+```
+
+**What makes it safe.** The signature is the security boundary, not TLS. An update installs only if all of these hold:
+
+1. The manifest's ECDSA P-256 signature checks out against the public key built into the firmware (`include/update_key.h`). The private key lives only in the repo secret `FW_SIGNING_KEY` and in the operator's offline backup. Without it, nobody can make an update the Stick accepts, whoever controls the network, the broker, or the page.
+2. The downloaded image's SHA-256, hashed while it streams in, equals the manifest's.
+3. Its version is higher than the running one and than the highest version this Stick has ever run, kept in NVS as `fwfloor`. An attacker can't replay an old signed firmware that has a known bug.
+4. The battery is at least 50 %, or USB power is on. A download that dies at 10 % would leave nothing broken, since the old slot still boots, but the user would be confused.
+
+There is no route that takes an unsigned image, no HTTP upload on the Stick's own network, and no "skip the check" flag in the normal build.
+
+**The data.** `manifest.json` on Pages:
+
+```json
+{"version": 10300, "name": "1.3.0", "size": 1371328,
+ "sha256": "<64 hex>", "sig": "<base64 DER ECDSA over the line below>"}
+```
+
+The signed bytes are one line, `tama-fw <version> <size> <sha256>\n`, so the Stick checks exactly what it parsed and never has to put JSON back together. `version` is `major * 10000 + minor * 100 + patch`. A new file, `version.txt`, holds the current version name. Local builds read it through an `extra_scripts` hook into `-DFW_VERSION`, and the release workflow refuses a tag that doesn't match it.
+
+**The Stick's side.** A new module, `update`, is a state machine: Idle → Checking → Available(version) → Downloading(bytes) → Verifying → Rebooting, plus Failed(reason), which returns to Idle.
+- **Checking** happens at most once a day during an Online check-in, and whenever the page sends `{"cmd":"check"}`. It is one HTTPS GET of `manifest.json` from `joseph5105.github.io`. The chain ends at ISRG Root X1 (checked 2026-12-17: leaf, then Let's Encrypt, then Root YR, then cross-signed by ISRG Root X1). `include/pages_ca.h` holds X1 and Root YR, so the Stick keeps working when Let's Encrypt drops the cross-signature.
+- **Available** adds `"fwnew":10300` to the state JSON, so the page can offer it.
+- **Downloading** starts on `{"cmd":"install","version":10300}` from the action topic. The Stick drops MQTT first (one TLS session at a time keeps the heap above the 60 KB floor), shows an "Updating 47 %" screen with the pet asleep, and streams into the inactive slot with `Update.h`. The pet saves before the download and again before the reboot.
+- **After the reboot** the bootloader runs the new image in "pending verify" (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`, read from the framework's sdkconfig). The firmware calls `esp_ota_mark_app_valid_cancel_rollback()` only once it is healthy: the pet loaded, the screen drew, and, in Online, MQTT came up or 90 s passed without a crash. A crash or reset before that makes the bootloader go back to the old slot. The old firmware then reports `"fwfail":10300`, and the page says "1.3.0 didn't start, back on 1.2.0".
+- `[state]` gains `fw=` and `upd=idle|check|avail|down|verify|fail`.
+
+**The page's side.** A Firmware row: "1.2.0. Update 1.3.0 available [Install]", then a progress line from the state. Install asks "The Stick will restart. Install?" first.
+
+**The release workflow** (`.github/workflows/release.yml`) runs on a pushed `v*` tag:
+1. Check that the tag matches `version.txt`, build `m5stick-c`, and run `check-firmware.sh`.
+2. Hash the image and sign the line with `openssl dgst -sha256 -sign` from `FW_SIGNING_KEY`.
+3. Attach `firmware.bin` and `manifest.json` to a GitHub Release.
+
+`pages.yml` also runs when a release is published. It copies the newest release's two files into `_site/fw/`, so the page and the firmware publish together from one site. Pages allows 1 GB, and each image is about 1.4 MB.
+
+**Space.** The two 1.875 MB app slots that M8's `min_spiffs` table made are exactly OTA's slots, so nothing moves. The firmware is 1.35 MB (68 %). The update code adds an estimated 25 KB (a guess: HTTPClient, `Update`, and the PSA ECDSA verify).
+
+## 17. 🎙️ Voice Messages (milestone 13, planned)
+
+Milestone 13 lets you record a short message on the page, or pick an audio file, and have the cat say it on the Stick.
+
+**The risk to settle first.** The Stick has no real speaker. M5Unified drives the StickC Plus's passive buzzer on GPIO 2 in buzzer mode (`spk_cfg.buzzer = true`, read from `M5Unified.inl`), which plays sampled audio as fast on/off pulses. Tones and jingles sound fine. Speech may come out rough or hard to understand. So 13a is a spike: play two clips of speech on the Stick and have the operator listen. If speech is not good enough, the choices are:
+- **(a)** M5Stack's SPK2 Hat, a small I²S speaker that plugs into the top of the Stick. M5Unified already supports it on the StickC Plus.
+- **(b)** A "cat voice": the clip's loudness drives meows and chirps instead of the raw audio.
+
+13b and 13c wait for that decision.
+
+**The clip.** 8,000 samples a second, 8-bit, mono, at most 10 s (80,000 B). The browser converts any recording into that, so the Stick never decodes an audio format.
+
+**Where it lives.** The 128 KB `spiffs` partition from M8's table sits unused. M13 writes one clip into it directly with `esp_partition_write`, with no file system: a 32-byte header (`magic`, `id`, `length`, `rate`, `crc32`, a 20 Hz loudness envelope's offset), then the samples. A new clip replaces the old one. The header goes in last, so a clip cut off halfway never looks complete.
+
+**How it travels.** Over MQTT, because the page already talks to the Stick that way, and the broker holds messages for a sleeping Stick.
+- Topic `tama/<id>/voice`, QoS 1, not retained. Each message is an 8-byte header (`id` u32, `index` u16, `count` u16) plus up to 1,024 B of samples, so a 10 s clip is 79 messages.
+- The Stick writes each one at `index * 1024` and keeps a bitmap. When every chunk is in and the CRC matches, it writes the header, and the pet shows a 📩 above its head.
+- `PubSubClient`'s buffer grows from 512 B to 1,100 B (the vendored copy from 11a).
+- A check-in stays awake while chunks arrive, up to 20 s instead of 7.
+- A Stick on its own network (Local) doesn't take clips in M13.
+
+**Playing it.** A new action, **Listen**, appears on the bar while a clip is waiting. It plays a Talk scene: the mouth opens with the clip's loudness, and a speech bubble shows. `M5.Speaker.playRaw()` plays the clip at the user's volume. The page also has "Play on the Stick now" (`{"cmd":"say"}`). A clip stays until a new one replaces it, so it can be heard again.
+
+**The page.** It records with `MediaRecorder` (the Pages site is HTTPS, so the browser allows the microphone) or takes a file. It decodes with `decodeAudioData`, resamples to 8 kHz in an `OfflineAudioContext`, normalizes the loudness, and plays back the 8 kHz version so you hear about what the Stick will play. Then it sends the chunks and shows "Sent, the Stick will get it at its next check-in" or "Delivered".
+
+**Space and cost.** About 6 KB of firmware (a guess), 600 B more heap for the bigger buffer, and 80 KB of the partition. A clip is about 82 KB of broker traffic, which barely touches EMQX's free tier.
+
+## 18. ⚠️ Open Risks and Questions
 
 | # | Risk / question | How to settle it |
 |---|---|---|
@@ -797,6 +907,11 @@ In 10a, Online joins and sets the clock, with no broker yet. A join that fails w
 | 6 | How long does EMQX's free tier keep the session of a Stick that sleeps for an hour? | 10b's spike sends an action during an hour of sleep. The fallback is a retained inbox with sequence numbers (§ 14 plan, 10b). |
 | 7 | Does TLS need the clock set before it accepts the broker's certificate? | 10b's spike connects with the RTC unset. If that fails, the Stick sets the clock over NTP first, which 10a already builds. |
 | 8 | Can a scene hold 20 frames a second while a jingle plays? | 9b measures `fps` during Feed. If the full-canvas push is the limit, push only the rows that the scene changed. |
+| 9 | Can the buzzer play speech well enough? | 13a's spike, with the operator listening. The fallbacks are the SPK2 Hat or a "cat voice" (§ 17) |
+| 10 | Does EMQX Serverless hold 79 queued QoS 1 messages of 1 KB for a sleeping Stick, and how big can one message be? | 13b's spike sends a full clip to a persistent session that stays away for an hour |
+| 11 | Does the heap hold an HTTPS download while the rest of the firmware runs? | 12b measures `heap_min` with MQTT dropped first. If it's tight, the download happens right after a reboot, before the pet's screens start |
+| 12 | Does the ESP32's access point run WPA2/WPA3 transition mode with the operator's phone? | 11c tries it. If a phone fails, WPA2 with PMF capable stays |
+| 13 | Who keeps the signing key? Losing it means no more OTA until a USB flash brings a new public key. Leaking it means anyone can sign an update | The operator makes it once (`openssl ecparam -genkey -name prime256v1`), puts it in the repo secret, and keeps an offline copy |
 
 ---
 
@@ -816,9 +931,18 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 | **9a** ✅ | Screenshot hook. No visible change | `input`, `display`, `tools/shot.py` | Device: a shot of a new pet decodes to a PNG with the eye and background colors where they belong. Regress passes |
 | **9b** ✅ | Scene engine and the Feed scene | new `anim`, `pet_screen`, `sprites.h`, `test/test_anim/` | Native: the fish reaches the mouth at 550 ms. Device: shots during Feed match `sceneAt()`, and `fps` ≥ 20 |
 | **9c** ✅ | The other scenes | `anim` rows, `sprites.h` | Native: each scene's key moment. Device: two matched shots per scene. The operator watches every scene. *Built and checked from screenshots. Watching the motion and hearing the jingles need a person (Notes from 9c)* |
-| **10a** 🟡 | Wi-Fi Off / Local / Online, home Wi-Fi setup, NTP | `settings`, `net`, `web_api`, `storage`, `clock`, `data/` | Device: Online gives `ip=<home address>` and `clock=ntp` within 2 s of the Mac's clock. `heap_min` > 60 KB. *Built and checked without a home Wi-Fi: modes, setup form, migration, and NTP falling back offline. The live join and NTP need the user's Wi-Fi saved (Notes from 10a)* |
-| **10b** 🟡 | MQTT link: state, actions, online, the hourly check-in | `net`, `main`, `web_api` | Device: a broker client reads the stats in `[state]`, and its Feed plays on the Stick, across a sleep too. `heap_min` > 60 KB, a check-in ≤ 8 s. *Built and checked against the real broker from the Mac (`online_check.py`). The Stick on the broker needs a home Wi-Fi (Notes from 10b)* |
-| **10c** 🟡 | The page on GitHub Pages | `data/app.js`, `web/`, `.github/workflows/pages.yml` | Live: from the Pages URL in a browser, Feed reaches the Stick in ≤ 3 s while it is awake, and the page shows "last seen" while it sleeps. *Built and checked in headless Chrome on the Pages origin against the real broker with a fake Stick. The real Stick and GitHub's hosting need a home Wi-Fi and Pages turned on (Notes from 10c)* |
+| **10a** ✅ | Wi-Fi Off / Local / Online, home Wi-Fi setup, NTP | `settings`, `net`, `web_api`, `storage`, `clock`, `data/` | Device: Online gives `ip=<home address>` and `clock=ntp` within 2 s of the Mac's clock. `heap_min` > 60 KB. *Built and checked without a home Wi-Fi: modes, setup form, migration, and NTP falling back offline. The live join and NTP need the user's Wi-Fi saved (Notes from 10a)* |
+| **10b** ✅ | MQTT link: state, actions, online, the hourly check-in | `net`, `main`, `web_api` | Device: a broker client reads the stats in `[state]`, and its Feed plays on the Stick, across a sleep too. `heap_min` > 60 KB, a check-in ≤ 8 s. *Built and checked against the real broker from the Mac (`online_check.py`). The Stick on the broker needs a home Wi-Fi (Notes from 10b)* |
+| **10c** ✅ | The page on GitHub Pages | `data/app.js`, `web/`, `.github/workflows/pages.yml` | Live: from the Pages URL in a browser, Feed reaches the Stick in ≤ 3 s while it is awake, and the page shows "last seen" while it sleeps. *Built and checked in headless Chrome on the Pages origin against the real broker with a fake Stick. The real Stick and GitHub's hosting need a home Wi-Fi and Pages turned on (Notes from 10c)* |
+| **11a** | A patched MQTT library | new `lib/PubSubClient/`, `platformio.ini`, `test/test_mqtt_frame/` | Native, under AddressSanitizer: malformed PUBLISH frames (topic length past the packet, QoS 1 with no room for the id) are dropped with no read or write outside the buffer. The unpatched library fails the same test. Device: regress and `online_check.py --stick` pass |
+| **11b** | Setup confirmed on the Stick, New Wi-Fi password, request checks | `net`, `web_api`, `screens/settings_screen`, `data/app.js` | Native: the request checks refuse a wrong `Host`, a foreign `Origin`, and a missing header. Device: a setup POST saves only after A, B throws it away, and so does 60 s. A blind cross-origin POST changes nothing. A slow 1 MB body is cut off within 2 s while the pet keeps drawing |
+| **11c** | WPA3 on the access point, the page's CSP, broker rules, pinned actions | `net`, `data/index.html`, `.github/workflows/*`, `online_check.py` | Device: a phone joins with WPA3 and a WPA2-only laptop still joins. Live: the page works on both origins under its CSP, and `online_check.py` shows `phone` can't publish `state` and `stick` can't publish `action` |
+| **12a** | Versions and signed manifests | new `update` (parsing + verify only), `version.txt`, `include/update_key.h`, new `release.yml` | Native: a good manifest passes. A flipped byte in any field, a wrong key, a version at or below `fwfloor`, and a malformed line each fail. CI: a test tag on a fork-free dry run builds, signs, and the Stick-side verifier accepts the output |
+| **12b** | Download, install, and roll back | `update`, `main`, `net`, `screens/update_screen` | Device, with a local HTTPS rig and a test key in the test build only: a newer signed image installs and boots with the new `fw=`. A bad signature, a wrong hash, an older version, and a download cut off halfway are refused, and the old firmware keeps running. An image that crashes on boot rolls back by itself. `heap_min` > 60 KB during the download |
+| **12c** | Install from the page, firmware on Pages | `data/app.js`, `pages.yml` | Live: after the operator pushes a tag, the page offers the update, Install brings the Stick up on the new version with the pet intact, and the operator's USB cable stays unplugged |
+| **13a** | Spike: can the buzzer speak? | throwaway build only | The operator listens to two speech clips on the Stick and picks: the buzzer, the SPK2 Hat, or the "cat voice" |
+| **13b** | The clip's trip and its storage | `net`, new `voice`, `web_api` | Native: chunk reassembly in any order, duplicates, a missing chunk, a bad CRC. Device: a 10 s clip sent by `voice_check.py` while the Stick sleeps arrives at the next check-in, survives a reset, and a clip cut off halfway never shows as complete |
+| **13c** | Record on the page, the Talk scene | `data/app.js`, `anim`, `pet_screen`, `sound` | Live: recording on the Pages URL plays on the Stick. Device: the mouth follows the loudness in matched shots. The operator listens |
 
 **Notes from 3a.** Where the code differs from the design above, and why:
 
@@ -867,7 +991,7 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 
 **Notes from 5.**
 
-- Risk 1 came first and needed no build change (§ 15). The RTC had never been set. Set clock writes it, and `clock` counts a failed read or the BM8563's voltage-low flag as "no RTC time".
+- Risk 1 came first and needed no build change (§ 18). The RTC had never been set. Set clock writes it, and `clock` counts a failed read or the BM8563's voltage-low flag as "no RTC time".
 - `clock` reads the RTC once at boot and once on Set clock. In between it counts `millis()` from that reading, folding whole seconds into its base each call, so `millis()` wrapping after 49 days does no harm. It never steps backwards while the Stick runs, and it doesn't read I²C 100 times a second. Without an RTC time, it counts from the save's `lastTickEpoch`, because the § 10 blob has no separate "saved at" time. On that path the pet loses the time the Stick was off, plus up to the minute before its last save.
 - The Stick has no time zone. The clock keeps local time and counts it as Unix seconds, as if local time were UTC. Catch-up only needs differences, so this is enough until M8's NTP, which will need a time-zone setting.
 - `petCatchUp(pet, now)` in `pet` holds the § 10 guards, so they are unit-tested. If the clock went backwards, the pet keeps its stats and its `lastTickEpoch` becomes `now`. Leaving the old time in place would freeze the pet until the clock passed it again. Past the 7-day cap, the extra time is skipped by moving `lastTickEpoch` forward, so the next catch-up doesn't count it again.
@@ -1120,7 +1244,77 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 ---
 
-## 16. 📁 Project Files: Current and Planned
+#### 11a. A patched MQTT library
+
+- [ ] Depends on: main (M10).
+- [ ] Edits: new `lib/PubSubClient/` (2.8, plus a length check in `loop()`), `platformio.ini` (drop it from `lib_deps`), new `test/test_mqtt_frame/` with a stub `Client`, and an AddressSanitizer flag on the native env.
+- [ ] Builds: a PUBLISH whose topic length or message id runs past the packet is dropped before any copy.
+- [ ] Unit: the frame tests pass on the patched copy and fail on the original under AddressSanitizer.
+- [ ] Device: regress passes. `online_check.py --stick` passes, now that the Stick is on the home Wi-Fi.
+- [ ] Perf: flash within 1 KB of main.
+
+#### 11b. Setup confirmed on the Stick
+
+- [ ] Depends on: 11a.
+- [ ] Edits: `net` (the prompt, the request checks, the body deadline), `web_api` (the checks as pure functions), `screens/settings_screen` (New Wi-Fi password), `data/app.js` ("Press A on the Stick to save", and the `X-Tama` header).
+- [ ] You see: after saving the form on your phone, the Stick asks "Save Wi-Fi setup?". A saves it.
+- [ ] Unit: `Host`, `Origin`, and header checks. The 202, 409, and 413 replies.
+- [ ] Device: `web_check.py` gains blind-POST, slow-body, and confirm-timeout checks. The test hook gets `y` and `n` for A and B at the prompt.
+- [ ] Review: the operator confirms a real setup on the Stick.
+
+#### 11c. WPA3, the page's CSP, broker rules
+
+- [ ] Depends on: 11b.
+- [ ] Edits: `net` (WPA2/WPA3 transition, PMF capable), `data/index.html` (CSP, referrer, frame-buster, `autocapitalize="off"`), `.github/workflows/*.yml` (actions pinned to SHAs), `.github/dependabot.yml`, `online_check.py` (the rule checks).
+- [ ] You do: set the broker rules in the EMQX console (§ 15).
+- [ ] Live: `page_check.py` and `web_check.py` pass under the CSP. `online_check.py` shows each login can do only what its row allows.
+- [ ] Review: the operator's phone joins the Stick's network after the change.
+
+#### 12a. Versions and signed manifests
+
+- [ ] Depends on: 11c.
+- [ ] Edits: new `src/update.cpp` and `include/update.h` (the manifest parser and the signature check, pure, so they build native), new `version.txt`, an `extra_scripts` hook, new `include/update_key.h`, new `.github/workflows/release.yml`.
+- [ ] You do: make the signing key and put it in the `FW_SIGNING_KEY` secret (§ 18, risk 13).
+- [ ] Unit: the manifest tests in the Done-when row, against a test key.
+- [ ] CI: a dry run of the release workflow signs a build, and the native verifier accepts it.
+
+#### 12b. Download, install, and roll back
+
+- [ ] Depends on: 12a.
+- [ ] Edits: `update` (the state machine and the download), `main` (the health mark after boot), `net` (drop MQTT for the download), new `screens/update_screen`, `include/pages_ca.h`. Test build only: a test CA and a test public key, and a `u` hook that points the check at the Mac's rig.
+- [ ] Device: new `ota_check.py` serves manifests and images over HTTPS from the Mac and runs each case in the Done-when row. It backs up and restores the pet like `regress.py`.
+- [ ] Perf: the download takes under 60 s on the home Wi-Fi. `heap_min` > 60 KB. Flash under 75 % of the slot.
+
+#### 12c. Install from the page
+
+- [ ] Depends on: 12b.
+- [ ] Edits: `data/app.js` (the Firmware row), `pages.yml` (copy the newest release into `_site/fw/`).
+- [ ] You do: push the first tag (`v1.3.0`). That publishes a release, which is a deploy, so it's yours to start.
+- [ ] Live: the Done-when row, with no USB cable.
+
+#### 13a. Spike: can the buzzer speak?
+
+- [ ] Depends on: main.
+- [ ] Builds: a throwaway build that plays two embedded 8 kHz speech clips at the user's volume. This one is not silent: the operator listens.
+- [ ] Review: the operator picks the buzzer, the SPK2 Hat, or the "cat voice". 13b and 13c follow that pick.
+
+#### 13b. The clip's trip and its storage
+
+- [ ] Depends on: 11a and 13a.
+- [ ] Edits: new `src/voice.cpp` (reassembly and the partition), `net` (the voice topic, the bigger buffer, the longer check-in), `web_api` (the chunk header parser).
+- [ ] Unit: the reassembly cases in the Done-when row.
+- [ ] Device: new `voice_check.py` sends a clip as the page would, with the `phone` login.
+
+#### 13c. Record on the page, the Talk scene
+
+- [ ] Depends on: 13b.
+- [ ] Edits: `data/app.js` (record, convert, preview, send), `data/index.html`, `anim` (the Talk row), `pet_screen` (📩 and the Listen action), `sound` (`playRaw`).
+- [ ] Live: `page_check.py` sends a generated clip and the fake Stick gets every chunk. On the real Stick it plays.
+- [ ] Review: the operator records a message and hears it.
+
+---
+
+## 19. 📁 Project Files: Current and Planned
 
 ```mermaid
 flowchart TD
@@ -1157,7 +1351,7 @@ flowchart TD
 
 ---
 
-## 17. 🚀 Where This Is Going
+## 20. 🚀 Where This Is Going
 
 ```mermaid
 flowchart LR
@@ -1172,20 +1366,26 @@ flowchart LR
     M8["✅ 8. 📡 Wi-Fi app"]
     M9["9. 🎬 Action scenes<br/>fish, ball, bubbles"]
     M10["10. 🌍 Online play<br/>GitHub Pages + EMQX"]
+    M11["11. 🛡️ Security<br/>hardening"]
+    M12["12. 📦 Updates over<br/>the internet"]
+    M13["13. 🎙️ Voice<br/>messages"]
     M0 --> M1 --> M2 --> M3 --> M4 --> M5 --> M6 --> M7 --> M8
     M8 --> M9
     M8 --> M10
+    M9 --> M11
+    M10 --> M11 --> M12
+    M11 --> M13
 
     classDef done fill:#166534,stroke:#4ade80,color:#fff
     classDef next fill:#c2410c,stroke:#fdba74,color:#fff
     classDef later fill:#1e3a8a,stroke:#60a5fa,color:#fff
-    class M0,M1,M2,M3,M4,M5,M6,M7,M8 done
-    class M9,M10 next
+    class M0,M1,M2,M3,M4,M5,M6,M7,M8,M9,M10 done
+    class M11,M12,M13 next
 ```
 
 ---
 
-## 18. 🧰 Command Cheat Sheet
+## 21. 🧰 Command Cheat Sheet
 
 | Do this | Command (in VS Code terminal) |
 |---|---|
