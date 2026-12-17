@@ -22,7 +22,7 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 7. Egg, evolution, neglect sickness, jingles | ✅ Done (sound clips not built) |
 | 8. Wi-Fi companion web app (the Stick's own network, a page at 192.168.4.1) | ✅ Done |
 | 9. Action scenes: a fish for Feed, a ball for Play, bubbles for Clean, and more ([plan](ARCHITECTURE.md#13--action-animations-milestone-9-planned)) | ✅ Done (the motion on the Stick not yet watched by a person) |
-| 10. Online play: the page on GitHub Pages, the Stick through a free HiveMQ broker ([plan](ARCHITECTURE.md#14--online-play-milestone-10-planned)) | ⬜ Planned |
+| 10. Online play: the page on GitHub Pages, the Stick through a free EMQX broker ([plan](ARCHITECTURE.md#14--online-play-milestone-10-planned)) | 🟡 Built (not yet tried on a home Wi-Fi) |
 
 ---
 
@@ -100,6 +100,16 @@ The network is WPA2, never open. Each Stick makes its own password the first tim
 The Settings screen also shows live **battery %/voltage, charging state, date, uptime, free RAM and chip model**. While Wi-Fi is on, the network's name, password, address, and joined count take the place of charging, date, uptime, and chip.
 The same info prints once a second to `pio device monitor` while Settings is open.
 Brightness and volume are saved to flash and come back after a power-off.
+
+### Playing from anywhere
+
+The same page also runs on GitHub Pages and reaches the Stick through a free EMQX broker, so you can look after the pet away from home. The Stick needs your home Wi-Fi and the broker saved through the local page's **Home Wi-Fi setup, for Online** form, and Net set to **Online** in Settings ([how it works](ARCHITECTURE.md#14--online-play-milestone-10-planned)).
+
+1. Turn on Pages once: on GitHub, open the repo's **Settings → Pages**, and under **Build and deployment** set **Source** to **GitHub Actions**. The **Pages** workflow publishes the page on the next push to `main` that changes `data/` or `web/`. To publish at once, run it from the **Actions** tab (**Pages → Run workflow**).
+2. Open **https://joseph5105.github.io/Custom-Tamagotchi/** on your phone.
+3. In **Broker login**, enter the broker host from the EMQX console, the user `phone`, and its password. Leave **Stick id** empty: the page finds your Stick on the broker and fills it in. Tap **Connect**.
+
+The login stays in this browser only, never in the repo or on GitHub. **Forget this login** clears it. The page says **Online** while the Stick is connected, or **Offline, last seen** with how long ago. On battery the Stick checks in once an hour, so the page can be up to an hour old, and an action you send waits for that check-in. On USB it is live.
 
 ---
 
@@ -203,7 +213,8 @@ Custom-Tamagotchi/
 │   ├── input.h        # InputEvents
 │   ├── screen.h       # ScreenId + Screen {enter, update, exit}
 │   └── settings.h     # Settings values + apply
-├── data/              # The web page (index.html, app.js), built into the firmware
+├── data/              # The web page (index.html, app.js), built into the firmware and published to GitHub Pages
+├── web/               # mqtt.min.js (MQTT.js 5.18.0), for the page on GitHub Pages only
 ├── test/              # Unit tests run on your Mac (pio test -e native): the pet, the save, the calendar, the idle rules, the web app
 ├── .claude/skills/    # verify-tamagotchi: drives the real Stick over serial to prove changes
 ├── assets/            # Preview images
