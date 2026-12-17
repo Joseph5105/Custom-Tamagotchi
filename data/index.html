@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tamagotchi</title>
+<style>
+  body { margin: 0 auto; max-width: 420px; padding: 16px; background: #1e233c; color: #eee;
+         font: 16px system-ui, sans-serif; }
+  #look { font-size: 72px; text-align: center; margin-top: 8px; }
+  #stage { text-align: center; color: #ff8c00; font-weight: bold; }
+  #age, #notes, #status { text-align: center; color: #9ca3af; font-size: 14px; margin: 4px 0; }
+  .stat { display: grid; grid-template-columns: 84px 1fr 32px; gap: 8px; align-items: center; margin: 10px 0; }
+  .bar { height: 12px; background: #374151; border-radius: 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: #4ade80; }
+  .bar i.low { background: #f87171; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  #actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 16px 0; }
+  button { font: inherit; padding: 12px; border: 0; border-radius: 8px; background: #ff8c00; color: #111; }
+  button:disabled { background: #374151; color: #6b7280; }
+</style>
+</head>
+<body>
+<div id="look">🥚</div>
+<div id="stage">Connecting…</div>
+<div id="age"></div>
+<div id="stats"></div>
+<div id="notes"></div>
+<div id="actions"></div>
+<div id="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

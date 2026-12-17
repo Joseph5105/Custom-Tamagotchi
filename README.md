@@ -20,7 +20,9 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 5. Save data + RTC catch-up, Set clock | ✅ Done |
 | 6. Dim, screen off, deep sleep, hourly care check | ✅ Done (a night's battery drain not measured yet) |
 | 7. Egg, evolution, neglect sickness, jingles | ✅ Done (sound clips not built) |
-| 8. Wi-Fi companion web app | ⏭️ Next |
+| 8. Wi-Fi companion web app (the Stick's own network, a page at 192.168.4.1) | ✅ Done |
+| 9. Action scenes: a fish for Feed, a ball for Play, bubbles for Clean, and more ([plan](ARCHITECTURE.md#13--action-animations-milestone-9-planned)) | ⬜ Planned |
+| 10. Online play: the page on GitHub Pages, the Stick through a free HiveMQ broker ([plan](ARCHITECTURE.md#14--online-play-milestone-10-planned)) | ⬜ Planned |
 
 ---
 
@@ -36,8 +38,8 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 🐱 Pet, bar shown | **A** | Do the selected action and hide the bar. On Stats, open 📊 Stats |
 | 🐱 Pet, bar shown | **PWR** | Hide the bar |
 | 📊 Stats | **A**, **hold A**, or **PWR** | Return to the kitten |
-| ⚙️ Settings | **B** | Move to the next item: Bright, Volume, Time |
-| ⚙️ Settings | **A** | Change the selected item (brightness 20–100%, volume Off/Low/Med/High). On Time, open 🕐 Set clock |
+| ⚙️ Settings | **B** | Move to the next item: Bright, Volume, Time, Wi-Fi |
+| ⚙️ Settings | **A** | Change the selected item (brightness 20–100%, volume Off/Low/Med/High, 📡 Wi-Fi On/Off). On Time, open 🕐 Set clock |
 | ⚙️ Settings | **Hold A** or click **PWR** | Save and return to the kitten |
 | 🕐 Set clock | **B** | Move to the next field: hour, minute, year, month, day |
 | 🕐 Set clock | **A** | Add 1 to the field (it wraps) |
@@ -51,7 +53,7 @@ The kitten blinks on its own every 3 to 7 seconds.
 
 ### Saving power
 
-With no button pressed, the screen dims after 30 s and goes dark after 60 s. On battery, after 5 minutes the Stick saves the pet and deep sleeps. Press A to wake it. It boots again, and the pet has lived the time it slept. Once an hour the Stick wakes by itself to check on the pet. If the pet needs care (a stat under 25, sick, or 3 poops), it beeps and lights the screen. Otherwise it goes back to sleep without lighting it. On USB power the screen still dims and goes dark, but the Stick never deep sleeps, so any button brings it back at once.
+With no button pressed, the screen dims after 30 s and goes dark after 60 s. On battery, after 5 minutes the Stick saves the pet and deep sleeps. Press A to wake it. It boots again, and the pet has lived the time it slept. Once an hour the Stick wakes by itself to check on the pet. If the pet needs care (a stat under 25, sick, or 3 poops), it beeps and lights the screen. Otherwise it goes back to sleep without lighting it. On USB power the screen still dims and goes dark, but the Stick never deep sleeps, so any button brings it back at once. A phone joined to the Stick's Wi-Fi keeps it awake the same way.
 
 ### Caring for the pet
 
@@ -83,7 +85,19 @@ A new pet is an egg. It hatches 5 minutes later and grows by age: Baby, Child at
 
 An egg takes no care: it refuses every action, and nothing decays. Hatching and growing up each play a jingle. An Elder stays an Elder. The Stats screen shows the stage and, for an adult, its form.
 
-The Settings screen also shows live **battery %/voltage, charging state, date, uptime, free RAM and chip model**.
+### Wi-Fi companion app
+
+The Stick can run its own Wi-Fi network, so a phone can look after the pet:
+
+1. Hold A for Settings, press B three times to reach **Wi-Fi**, and press A. It reads **On**.
+2. Settings now shows the network's name (`Tamagotchi-XXXX`), its **password**, the address to open, and how many devices joined.
+3. On your phone, join that network with that password, then open **http://192.168.4.1**.
+
+The page shows the pet's stats, stage, and age, and refreshes every 3 seconds. Its buttons (Feed, Snack, Play, Clean, Sleep, Wake, Medicine) act as if you pressed them on the Stick, with the same jingle. Buttons the pet can't take right now are grey. Snack is only on the page: +10 fullness and +10 happiness.
+
+The network is WPA2, never open. Each Stick makes its own password the first time Wi-Fi turns on and keeps it. Wi-Fi is off until you turn it on, and the setting is saved. The radio drains the battery: while a phone is joined, the Stick stays awake, and a full battery lasts roughly an hour. With no phone joined, it sleeps after 5 idle minutes as usual and turns Wi-Fi back on when it wakes. Only Settings shows that Wi-Fi is on. Turn it off there when you're done.
+
+The Settings screen also shows live **battery %/voltage, charging state, date, uptime, free RAM and chip model**. While Wi-Fi is on, the network's name, password, address, and joined count take the place of charging, date, uptime, and chip.
 The same info prints once a second to `pio device monitor` while Settings is open.
 Brightness and volume are saved to flash and come back after a power-off.
 
@@ -139,6 +153,7 @@ Expected result: on a first upload an egg appears and bobs, and 5 minutes later 
 | Upload, then watch the monitor | `pio run -t upload && pio device monitor` | |
 | Clean build files | `pio run -t clean` | 🗑️ in Project Tasks |
 | Upload the test build (serial chars act as buttons) | `pio run -e m5stick-c-test -t upload` | |
+| Check the web app over Wi-Fi (test build, takes the Mac off its network for a minute) | `~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/web_check.py --join` | |
 | Run the unit tests on your Mac | `pio test -e native` | |
 | Chip / flash info | `pio pkg exec -p tool-esptoolpy -- esptool.py flash_id` | |
 
@@ -166,6 +181,8 @@ Custom-Tamagotchi/
 │   ├── power.cpp      # Dim, screen off, deep sleep, and the wake (button A or the hourly timer)
 │   ├── sound.cpp      # The non-blocking melody player and the jingles. The only code that uses the speaker
 │   ├── pet.cpp        # The pet's rules: decay rates, catch-up, the action table, and the growth table (no M5 code)
+│   ├── net.cpp        # Wi-Fi: the Stick's own WPA2 network and the web server (GET /api/pet, POST /api/action)
+│   ├── web_api.cpp    # The web app's rules: the action parser, the action queue, the pet as JSON (no M5 code)
 │   └── screens/
 │       ├── pet_screen.cpp       # The pet in its form (bob, blink, hop, squeak), its condition, and the action bar
 │       ├── stats_screen.cpp     # The Stats screen
@@ -179,12 +196,15 @@ Custom-Tamagotchi/
 │   ├── power.h        # powerBoot/powerBegin/powerUpdate/powerSleep
 │   ├── sound.h        # soundPlay/soundTone/soundUpdate, Note {hz, ms}, the jingles
 │   ├── idle.h         # When to dim, turn off, and sleep (no M5 code)
+│   ├── net.h          # netSet/netUpdate/netNextAction, the network's name and password
+│   ├── web_api.h      # parseAction, postAction, petJson, ActionQueue
 │   ├── sprites.h      # Kitten, egg, and action-bar icon pixel art + a color palette per form
 │   ├── display.h      # The shared canvas
 │   ├── input.h        # InputEvents
 │   ├── screen.h       # ScreenId + Screen {enter, update, exit}
 │   └── settings.h     # Settings values + apply
-├── test/              # Unit tests run on your Mac (pio test -e native): the pet, the save, the calendar, the idle rules
+├── data/              # The web page (index.html, app.js), built into the firmware
+├── test/              # Unit tests run on your Mac (pio test -e native): the pet, the save, the calendar, the idle rules, the web app
 ├── .claude/skills/    # verify-tamagotchi: drives the real Stick over serial to prove changes
 ├── assets/            # Preview images
 ├── lib/               # Your own modules/libraries (optional)
@@ -206,6 +226,8 @@ framework = arduino
 upload_speed = 1500000     # Lower this to 115200 if uploads fail
 monitor_speed = 115200     # Must match Serial.begin() in code
 lib_deps = m5stack/M5Unified   # Pulls in M5GFX as well
+board_build.partitions = min_spiffs.csv   # two 1.875 MB app slots: Wi-Fi made the firmware 1.2 MB
+board_build.embed_files = data/index.html data/app.js   # the web page, inside firmware.bin
 
 [env:m5stick-c-test]           # Test build: serial chars act as buttons (src/input.cpp)
 extends = env:m5stick-c
@@ -215,7 +237,7 @@ build_flags = -DTAMA_TEST_HOOK
 platform = native
 test_framework = unity
 test_build_src = yes
-build_src_filter = -<*> +<pet.cpp> +<save_format.cpp>   # the rest of src/ needs M5Unified
+build_src_filter = -<*> +<pet.cpp> +<save_format.cpp> +<web_api.cpp>   # the rest of src/ needs M5Unified
 build_flags = -std=c++20
 ```
 
@@ -237,6 +259,7 @@ To add a library, append it to `lib_deps`. PlatformIO downloads it on the next b
 | Save data | `loadPet()` / `savePet()` (`include/storage.h`), over `Preferences` |
 | Sleep | `powerSleep()` (`include/power.h`): button A (`ext0` on GPIO 37) and a timer wake, over `M5.Power.deepSleep(us, false)` |
 | USB present | `M5.Power.Axp192.isVBUS()` |
+| Wi-Fi | `netSet(on)` (`include/net.h`), over ESP-IDF's `esp_wifi_*` and Arduino's `WebServer`. `netUpdate()` answers a request each loop |
 
 ⚠️ Always call `M5.update()` once per `loop()`, or button presses won't register.
 
@@ -254,7 +277,7 @@ Full specs and pinout are in [ARCHITECTURE.md § Hardware](ARCHITECTURE.md#4--ha
 - **Keep `main.cpp` thin** as the project grows. The planned modules and who owns what are in [ARCHITECTURE.md § 7](ARCHITECTURE.md#7--module-map).
 - **Sprites:** draw small (the kitten is 32×40) and scale up when drawing (×2 for a Baby, ×3 for a Child, ×4 grown). Make them with Piskel → image2cpp. Store them as `const` arrays so they live in flash, not RAM.
 - **Save sparingly.** Flash wears out with heavy writing, so save pet state every few minutes or on sleep, not every loop.
-- **Watch the budget.** `pio run` prints RAM and flash use. Current usage is 9% RAM and 43% of the program slot.
+- **Watch the budget.** `pio run` prints RAM and flash use. Current usage is 17% RAM and 62% of the program slot.
 - **Commit after each milestone.** Before committing a firmware change, run the device regression (`.claude/skills/verify-tamagotchi/scripts/regress.py`, test build flashed).
 - **Keep the pet rules in `pet.cpp`, free of M5 code,** so `pio test -e native` can test them on your Mac. Run it after any change to `pet.h`, `pet.cpp`, or the save format.
 - **Changing `PetState`'s fields changes the save.** Bump `PET_VERSION`, update the pinned bytes in `test/test_save/`, and teach `eachField()` in `save_format.cpp` the old layout, so an old save still loads (M7 does this for version 1). A version it doesn't know reads as "no save" and the Stick starts a new pet.
@@ -275,6 +298,8 @@ Full specs and pinout are in [ARCHITECTURE.md § Hardware](ARCHITECTURE.md#4--ha
 | Stick won't turn off | Hold the power button for about 6 seconds |
 | Screen stays dark when you press B or PWR | It is in deep sleep (on battery, 5 minutes without a press). Press A (front). PWR and B don't wake it |
 | Serial is silent after plugging in | The Stick fell asleep on battery before you plugged it in. Plugging in doesn't wake it: press A |
+| Phone can't find `Tamagotchi-XXXX` | Turn Wi-Fi on in Settings. On battery, a Stick with no phone joined sleeps after 5 minutes and its network goes away: press A to wake it |
+| The page at 192.168.4.1 won't load | Join the Stick's network first. Phones may warn that it has no internet: stay on it anyway |
 
 ---
 

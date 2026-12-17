@@ -62,20 +62,26 @@ constexpr bool looksFit() {
 }
 static_assert(looksFit(), "every form fits in the grown kitten's place");
 
+// What each pet action plays when the pet does it, from the bar or the web app
+static const Note* const ACTION_JINGLES[] = {  // in Action order
+  jingle::Eat, jingle::Eat, jingle::Play, jingle::Clean, jingle::Sleep, jingle::Sleep,
+  jingle::Medicine};
+static_assert(sizeof(ACTION_JINGLES) / sizeof(ACTION_JINGLES[0]) == static_cast<int>(Action::Medicine) + 1,
+              "one jingle per Action");
+
 // A bar item does a pet action, or opens the Stats screen when it has none.
 struct BarItem {
   const uint8_t (*icon)[ICON_SIZE];
-  const Note* jingle;                     // plays when A does the pet action
   std::optional<Action> action;
 };
 
 static const BarItem BAR[] = {
-  {ICON_FEED,     jingle::Eat,      Action::Feed},
-  {ICON_PLAY,     jingle::Play,     Action::Play},
-  {ICON_CLEAN,    jingle::Clean,    Action::Clean},
-  {ICON_SLEEP,    jingle::Sleep,    Action::Sleep},     // a toggle: Wake while the pet sleeps
-  {ICON_MEDICINE, jingle::Medicine, Action::Medicine},  // shown only while the pet is sick
-  {ICON_STATS,    nullptr,          std::nullopt},
+  {ICON_FEED,     Action::Feed},
+  {ICON_PLAY,     Action::Play},
+  {ICON_CLEAN,    Action::Clean},
+  {ICON_SLEEP,    Action::Sleep},     // a toggle: Wake while the pet sleeps
+  {ICON_MEDICINE, Action::Medicine},  // shown only while the pet is sick
+  {ICON_STATS,    std::nullopt},
 };
 constexpr int NUM_BAR = sizeof(BAR) / sizeof(BAR[0]);
 
@@ -196,6 +202,17 @@ static void hideBar(const char* why) {
   Serial.printf("Bar: hide (%s)\n", why);
 }
 
+void petAct(Action a, uint32_t nowMs) {
+  if (!petApply(pet, a)) {
+    soundTone(300, 150);                  // low buzz: the pet won't do that now
+    Serial.printf("Action: %s (refused)\n", actionName(a));
+    return;
+  }
+  soundPlay(ACTION_JINGLES[static_cast<uint8_t>(a)]);
+  hopUntil = nowMs + 200;
+  Serial.printf("Action: %s\n", actionName(a));
+}
+
 const char* petBarName() {
   return barShown ? itemName(selected) : "hidden";
 }
@@ -240,17 +257,9 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
       Serial.printf("Bar: %s\n", itemName(selected));
       dirty = true;
     } else if (in.aClick) {               // A: do the selected item
-      const char* name = itemName(selected);  // before the action turns Sleep into Wake
       std::optional<Action> action = itemAction(selected);
       if (!action) return ScreenId::Stats;  // exit() hides the bar
-      if (petApply(pet, *action)) {
-        soundPlay(BAR[selected].jingle);
-        hopUntil = now + 200;
-        Serial.printf("Action: %s\n", name);
-      } else {
-        soundTone(300, 150);              // low buzz: the pet won't do that now
-        Serial.printf("Action: %s (refused)\n", name);
-      }
+      petAct(*action, now);
       hideBar("action");
       dirty = true;
     } else if (in.pwrClick) {
@@ -278,9 +287,9 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
     Serial.println("BtnPWR: squeak");
   }
 
-  // Redraw when a hop or blink ends
+  // Redraw when a hop or blink starts or ends. A web action's hop starts outside update().
   bool animating = now < hopUntil || now < blinkUntil;
-  if (wasAnimating && !animating) dirty = true;
+  if (animating != wasAnimating) dirty = true;
   wasAnimating = animating;
 
   if (dirty) redraw(now);

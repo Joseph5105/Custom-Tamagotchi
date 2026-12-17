@@ -12,10 +12,11 @@ static constexpr int NUM_VOLUME     = sizeof(VOLUME_VALUES) / sizeof(VOLUME_VALU
 struct Settings {
   uint8_t brightnessLevel;  // index into BRIGHTNESS_PCT
   uint8_t volumeLevel;      // index into VOLUME_VALUES and VOLUME_NAMES
+  bool wifi;                // the companion web app's access point (net)
 };
 
-static constexpr Settings DEFAULT_SETTINGS = {3, 2};  // 80% brightness, Med volume
+static constexpr Settings DEFAULT_SETTINGS = {3, 2, false};  // 80% brightness, Med volume, Wi-Fi off
 
 extern Settings settings;
 
-void applySettings();    // push brightness/volume to the hardware
+void applySettings();    // push brightness, volume and Wi-Fi to the hardware
