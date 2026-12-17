@@ -73,9 +73,9 @@ static void grew(Stage was) {
   save("stage");
 }
 
-void setClock(uint32_t epoch, ClockSource source) {
+void setClock(uint32_t epoch, ClockSetBy by) {
   petClockMoved(pet, clockNow(), epoch);
-  clockSet(epoch, source);
+  clockSet(epoch, by);
 }
 
 void setup() {
@@ -172,10 +172,9 @@ void loop() {
     static const char SETUP[] = "ssid=tama-test-nonexistent&pass=&host=&user=&key=&tz=UTC0";
     netPostSetup(SETUP, sizeof(SETUP) - 1);
   }
-  // Online set the clock: the pet's last tick moves with it, and the save keeps the two together
   if (std::optional<uint32_t> ntp = netNtpTime()) {
     const int64_t step = int64_t(*ntp) - clockNow();
-    setClock(*ntp, ClockSource::Ntp);
+    setClock(*ntp, ClockSetBy::Ntp);
     const DateTime t = fromEpoch(*ntp);
     Serial.printf("Clock: ntp %04u-%02u-%02u %02u:%02u:%02u, step %+lld s\n", t.year, t.month, t.day,
                   t.hour, t.minute, t.second, (long long)step);

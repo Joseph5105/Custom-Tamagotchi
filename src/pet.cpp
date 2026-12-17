@@ -178,7 +178,7 @@ void petCatchUp(PetState& s, uint32_t nowEpoch) {
 }
 
 void petClockMoved(PetState& s, uint32_t was, uint32_t now) {
-  s.lastTickEpoch += now - was;  // unsigned: a step back wraps around and lands right
+  s.lastTickEpoch += now - was;
 }
 
 bool petApply(PetState& s, Action a) {

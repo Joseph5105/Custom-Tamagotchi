@@ -65,9 +65,8 @@ async function act(key) {
   setTimeout(refresh, 300);  // the Stick applies the action on its next loop
 }
 
-// The setup form (section 14). The Stick takes 256 bytes at most, counted after form encoding.
-const SETUP_MAX = 256;
-const ZONES = {  // POSIX time zones for the zones a browser names most
+const SETUP_BODY_MAX = 256;
+const POSIX_TZ_BY_IANA_ZONE = {
   "America/Los_Angeles": "PST8PDT,M3.2.0,M11.1.0", "America/Denver": "MST7MDT,M3.2.0,M11.1.0",
   "America/Phoenix": "MST7", "America/Chicago": "CST6CDT,M3.2.0,M11.1.0",
   "America/New_York": "EST5EDT,M3.2.0,M11.1.0", "America/Anchorage": "AKST9AKDT,M3.2.0,M11.1.0",
@@ -78,18 +77,18 @@ const ZONES = {  // POSIX time zones for the zones a browser names most
 
 function setupForm() {
   const form = $("setup");
-  for (const [zone, tz] of Object.entries(ZONES)) {
+  for (const [zone, tz] of Object.entries(POSIX_TZ_BY_IANA_ZONE)) {
     const option = document.createElement("option");
     option.value = tz;
     option.label = zone;
     $("zones").append(option);
   }
-  form.tz.value = ZONES[Intl.DateTimeFormat().resolvedOptions().timeZone] ?? "";
+  form.tz.value = POSIX_TZ_BY_IANA_ZONE[Intl.DateTimeFormat().resolvedOptions().timeZone] ?? "";
   form.onsubmit = async (event) => {
     event.preventDefault();
     const body = new URLSearchParams(new FormData(form)).toString();
-    if (body.length > SETUP_MAX) {
-      $("setupStatus").textContent = `Too long for the Stick by ${body.length - SETUP_MAX} bytes. Shorten a field.`;
+    if (body.length > SETUP_BODY_MAX) {
+      $("setupStatus").textContent = `Too long for the Stick by ${body.length - SETUP_BODY_MAX} bytes. Shorten a field.`;
       return;
     }
     try {

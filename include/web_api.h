@@ -55,13 +55,13 @@ size_t petJson(const PetState& s, char* out, size_t cap);
 // What Online needs (ARCHITECTURE.md section 14), from the local page's setup form. Each field is
 // a C string, its limit counted in bytes.
 constexpr size_t SSID_MAX = 32, WIFI_PASS_MIN = 8, WIFI_PASS_MAX = 63;
-constexpr size_t HOST_MAX = 63, USER_MAX = 32, KEY_MAX = 64, TZ_MAX = 47;
+constexpr size_t BROKER_HOST_MAX = 63, BROKER_USER_MAX = 32, BROKER_PASS_MAX = 64, TZ_MAX = 47;
 struct HomeSetup {
-  char ssid[SSID_MAX + 1];       // the home Wi-Fi's name, never empty
-  char pass[WIFI_PASS_MAX + 1];  // its password: empty for an open network, else 8 to 63 bytes
-  char host[HOST_MAX + 1];       // the MQTT broker's host name, for 10b. May be empty until then
-  char user[USER_MAX + 1];       // the broker's stick credential
-  char key[KEY_MAX + 1];         // and its password
+  char ssid[SSID_MAX + 1];       // never empty
+  char pass[WIFI_PASS_MAX + 1];  // empty for an open network, else 8 to 63 bytes
+  char brokerHost[BROKER_HOST_MAX + 1];
+  char brokerUser[BROKER_USER_MAX + 1];
+  char brokerPass[BROKER_PASS_MAX + 1];
   char tz[TZ_MAX + 1];           // a POSIX time zone, such as PST8PDT,M3.2.0,M11.1.0. Never empty
 };
 

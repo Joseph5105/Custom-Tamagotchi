@@ -321,20 +321,20 @@ static void test_a_clock_that_went_backwards_keeps_the_stats_and_counts_from_now
   TEST_ASSERT_EQUAL(HATCH_MINUTES + 91, s.ageMinutes);
 }
 
-// Set clock and NTP move the clock by a step. The pet's last tick moves with it (section 14).
 static void test_setting_the_clock_moves_the_last_tick_so_the_pet_lives_no_step() {
-  const int32_t STEPS[] = {3 * 24 * 3600, -2 * 3600};  // a clock found 3 days slow, then 2 hours fast
+  const int32_t STEPS[] = {3 * 24 * 3600, -2 * 3600};
+  const uint32_t INTO_THE_MINUTE = 40, TO_THE_NEXT = 20;
   for (int32_t step : STEPS) {
     PetState s = fresh();
-    const uint32_t was = s.lastTickEpoch + 40;  // 40 s into a minute
+    const uint32_t was = s.lastTickEpoch + INTO_THE_MINUTE;
     petCatchUp(s, was);
     const uint32_t age = s.ageMinutes;
     const uint32_t now = was + step;
     petClockMoved(s, was, now);
-    TEST_ASSERT_EQUAL_UINT32(now - 40, s.lastTickEpoch);
+    TEST_ASSERT_EQUAL_UINT32(now - INTO_THE_MINUTE, s.lastTickEpoch);
     petCatchUp(s, now);
-    TEST_ASSERT_EQUAL_UINT32(age, s.ageMinutes);  // no jump of days, and no clock gone backwards
-    petCatchUp(s, now + 20);                      // the 40 s before the step and 20 after it
+    TEST_ASSERT_EQUAL_UINT32(age, s.ageMinutes);
+    petCatchUp(s, now + TO_THE_NEXT);
     TEST_ASSERT_EQUAL_UINT32(age + 1, s.ageMinutes);
   }
 }

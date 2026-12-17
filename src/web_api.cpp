@@ -49,21 +49,20 @@ struct Writer {
   }
 };
 
-// The setup form's fields, and where each one goes in HomeSetup
 struct SetupField {
   const char* key;
   size_t offset;
-  size_t max;     // bytes, once decoded
-  bool required;  // an empty value is refused
-  size_t least;   // a shorter value that isn't empty is refused
+  size_t maxDecoded;
+  bool required;
+  size_t leastIfSet;
 };
 constexpr SetupField SETUP_FIELDS[] = {
-  {"ssid", offsetof(HomeSetup, ssid), SSID_MAX,      true,  1},
-  {"pass", offsetof(HomeSetup, pass), WIFI_PASS_MAX, false, WIFI_PASS_MIN},  // WPA2's shortest
-  {"host", offsetof(HomeSetup, host), HOST_MAX,      false, 1},
-  {"user", offsetof(HomeSetup, user), USER_MAX,      false, 1},
-  {"key",  offsetof(HomeSetup, key),  KEY_MAX,       false, 1},
-  {"tz",   offsetof(HomeSetup, tz),   TZ_MAX,        true,  1},
+  {"ssid", offsetof(HomeSetup, ssid),       SSID_MAX,        true,  1},
+  {"pass", offsetof(HomeSetup, pass),       WIFI_PASS_MAX,   false, WIFI_PASS_MIN},
+  {"host", offsetof(HomeSetup, brokerHost), BROKER_HOST_MAX, false, 1},
+  {"user", offsetof(HomeSetup, brokerUser), BROKER_USER_MAX, false, 1},
+  {"key",  offsetof(HomeSetup, brokerPass), BROKER_PASS_MAX, false, 1},
+  {"tz",   offsetof(HomeSetup, tz),         TZ_MAX,          true,  1},
 };
 
 int hexDigit(char c) {
@@ -73,8 +72,6 @@ int hexDigit(char c) {
   return -1;
 }
 
-// Decodes one form value, where + is a space and %XX a byte, into `out`, which holds `max` bytes
-// and a NUL. Sets `len` and returns nullptr, or returns what is wrong. A NUL can't be stored.
 const char* decode(const char* at, const char* end, char* out, size_t max, size_t& len) {
   len = 0;
   while (at < end) {
@@ -98,9 +95,7 @@ const char* decode(const char* at, const char* end, char* out, size_t max, size_
 
 bool isLetter(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
 
-// A POSIX TZ string, checked loosely: a zone name first (letters, or <+0530> in angle brackets),
-// at least one digit for its offset, and only the characters those strings use.
-bool isTimeZone(const char* tz) {
+bool looksLikePosixTz(const char* tz) {
   if (!isLetter(tz[0]) && tz[0] != '<') return false;
   bool digit = false;
   for (const char* c = tz; *c; c++) {
@@ -162,12 +157,12 @@ size_t petJson(const PetState& s, char* out, size_t cap) {
 SetupPosted postSetup(const char* body, size_t size) {
   SetupPosted p{200, "", nullptr, {}};
   auto refuse = [&p](int status, const char* field, const char* error) {
-    p = SetupPosted{status, field, error, {}};  // keeps no part of a refused password
+    p = SetupPosted{status, field, error, {}};
     return p;
   };
   if (size > SETUP_BODY_MAX) return refuse(413, "", "too long");
   const char* const end = body + size;
-  unsigned seen = 0;  // a bit per SETUP_FIELDS row
+  unsigned seen = 0;
   for (const char* at = body; at < end;) {
     const char* amp = static_cast<const char*>(memchr(at, '&', end - at));
     if (!amp) amp = end;
@@ -182,14 +177,14 @@ SetupPosted postSetup(const char* body, size_t size) {
     seen |= bit;
     size_t len = 0;
     char* out = reinterpret_cast<char*>(&p.setup) + field->offset;
-    if (const char* error = decode(eq + 1, amp, out, field->max, len)) return refuse(400, field->key, error);
+    if (const char* error = decode(eq + 1, amp, out, field->maxDecoded, len)) return refuse(400, field->key, error);
     if (len == 0 && field->required) return refuse(400, field->key, "empty");
-    if (len > 0 && len < field->least) return refuse(400, field->key, "too short");
+    if (len > 0 && len < field->leastIfSet) return refuse(400, field->key, "too short");
     at = amp == end ? end : amp + 1;
   }
   for (const SetupField& f : SETUP_FIELDS) {
     if (!(seen & (1u << (&f - SETUP_FIELDS)))) return refuse(400, f.key, "missing");
   }
-  if (!isTimeZone(p.setup.tz)) return refuse(400, "tz", "not a time zone");
+  if (!looksLikePosixTz(p.setup.tz)) return refuse(400, "tz", "not a time zone");
   return p;
 }

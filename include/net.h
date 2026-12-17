@@ -34,8 +34,8 @@ int netPostSetup(const char* body, size_t size);
 
 // What a mode change does: stop what runs, then start the mode wanted, so two never run at once.
 struct RadioPlan {
-  bool stop;       // stop the radio and the mode it runs
-  WifiMode start;  // then start this one. Off starts nothing
+  bool stop;
+  WifiMode start;
 };
 constexpr RadioPlan wifiPlan(WifiMode running, WifiMode wanted) {
   if (running == wanted) return {false, WifiMode::Off};

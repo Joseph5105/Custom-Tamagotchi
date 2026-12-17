@@ -25,23 +25,22 @@ constexpr char PASSWORD_CHARS[] = "abcdefghijkmnpqrstuvwxyz23456789";  // no l, 
 static_assert(sizeof(PASSWORD_CHARS) - 1 == 32, "32 characters: 5 random bits each, no bias");
 
 constexpr char NTP_SERVER[] = "pool.ntp.org";
-constexpr uint32_t JOIN_TIMEOUT_MS = 20000;  // a try with no address by then has failed
-constexpr uint32_t RETRY_FIRST_MS = 15000;   // the wait after a failed try, doubled after each
-constexpr uint32_t RETRY_MAX_MS = 600000;    // failure in a row, up to 10 minutes
+constexpr uint32_t JOIN_TIMEOUT_MS = 20000;
+constexpr uint32_t RETRY_FIRST_MS = 15000;
+constexpr uint32_t RETRY_MAX_MS = 600000;
 
-// What the radio does. Off and Local are M8's. The other four are the steps of Online.
 enum class Radio : uint8_t {
-  Off,      // the radio is off
-  Local,    // the access point and the web server
-  NoSetup,  // Online with no home Wi-Fi saved: the radio stays off
-  Joining,  // Online: the driver is finding the home Wi-Fi and asking for an address
-  Joined,   // Online: the home Wi-Fi gave the Stick an address
-  Waiting,  // Online: the last try failed. The next one starts at retryAtMs
+  Off,
+  Local,
+  NoSetup,
+  Joining,
+  Joined,
+  Waiting,
 };
 
 static WebServer server(80);
 static Radio radio = Radio::Off;
-static esp_netif_t* netif = nullptr;  // the access point's or the station's interface, while on
+static esp_netif_t* netif = nullptr;
 static ActionQueue queue;
 static char name[20] = "";
 static char password[PASSWORD_LEN + 1] = "";
@@ -49,14 +48,13 @@ static char ip[16] = "none";
 
 static char home[SSID_MAX + 1] = "";
 static char tz[TZ_MAX + 1] = "";
-static uint8_t failures = 0;       // failed tries in a row
-static uint32_t triedAtMs = 0;     // when the try now running started
+static uint8_t failures = 0;
+static uint32_t triedAtMs = 0;
 static uint32_t retryAtMs = 0;
 static const char* problem = "";
-static std::atomic<uint8_t> dropped{0};  // the reason the station last lost the network, 0 for none
+static std::atomic<uint8_t> disconnectReason{0};
 static std::optional<uint32_t> ntpTime;
 
-// The POST body being read: its first SETUP_BODY_MAX bytes and its whole size
 static char body[SETUP_BODY_MAX];
 static size_t bodySize = 0;
 static_assert(SETUP_BODY_MAX >= ACTION_BODY_MAX, "the buffer holds the longest body either route takes");
@@ -67,7 +65,6 @@ static Posted post(const char* b, size_t size) {
   return p;
 }
 
-// Never prints a password, not even in the test build.
 static SetupPosted setup(const char* b, size_t size) {
   const SetupPosted p = postSetup(b, size);
   if (p.status == 200) {
@@ -173,7 +170,7 @@ class Api : public RequestHandler {
 
 // Runs in ESP-IDF's event task, so it only hands the reason over. The loop reads it.
 static void onDisconnect(void*, esp_event_base_t, int32_t, void* data) {
-  dropped = static_cast<wifi_event_sta_disconnected_t*>(data)->reason;
+  disconnectReason = static_cast<wifi_event_sta_disconnected_t*>(data)->reason;
 }
 
 static const char* problemName(uint8_t reason) {
@@ -208,7 +205,7 @@ static esp_err_t makePassword() {
 
 static void radioOff() {
   if (radio == Radio::Local) server.stop();
-  if (radio == Radio::Joined) esp_sntp_stop();  // only Joined runs it
+  if (radio == Radio::Joined) esp_sntp_stop();
   esp_wifi_stop();
   if (netif) esp_netif_destroy_default_wifi(netif);
   netif = nullptr;
@@ -217,8 +214,7 @@ static void radioOff() {
   radio = Radio::Off;
 }
 
-// Starts the driver with an access point's interface, or a station's. It keeps nothing in flash.
-static esp_err_t driverOn(bool accessPoint) {
+static esp_err_t driverOn(wifi_mode_t mode) {
   static bool once = false;
   if (!Network.begin()) return ESP_FAIL;
   if (!once) {
@@ -227,10 +223,11 @@ static esp_err_t driverOn(bool accessPoint) {
     esp_event_handler_instance_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, onDisconnect, nullptr, nullptr);
     once = true;
   }
-  netif = accessPoint ? esp_netif_create_default_wifi_ap() : esp_netif_create_default_wifi_sta();
+  netif = mode == WIFI_MODE_AP ? esp_netif_create_default_wifi_ap() : esp_netif_create_default_wifi_sta();
   wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
   esp_err_t err = netif ? esp_wifi_init(&init) : ESP_FAIL;
   if (!err) err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
+  if (!err) err = esp_wifi_set_mode(mode);
   return err;
 }
 
@@ -243,7 +240,7 @@ static bool failedToStart(esp_err_t err) {
 
 // The access point is configured before the radio starts, so it never beacons as an open network.
 static void startLocal() {
-  esp_err_t err = driverOn(true);
+  esp_err_t err = driverOn(WIFI_MODE_AP);
   if (!err && loadWifiPassword(password, sizeof(password)) != PASSWORD_LEN) err = makePassword();
 
   wifi_config_t conf = {};
@@ -255,7 +252,6 @@ static void startLocal() {
   conf.ap.channel = 1;
   conf.ap.max_connection = 4;
   conf.ap.beacon_interval = 100;
-  if (!err) err = esp_wifi_set_mode(WIFI_MODE_AP);
   if (!err) err = esp_wifi_set_config(WIFI_IF_AP, &conf);
   if (!err) err = esp_wifi_start();
   esp_netif_ip_info_t info;
@@ -280,9 +276,9 @@ static void retryLater(const char* why, const char* what) {
   Serial.printf("Wi-Fi: %s %s: %s, retry in %lu s\n", what, home, why, (unsigned long)(wait / 1000));
 }
 
-// One try. esp_wifi_connect() returns at once: the driver scans and joins in its own task.
+// esp_wifi_connect() returns at once: the driver scans and joins in its own task.
 static void tryJoin() {
-  dropped = 0;
+  disconnectReason = 0;
   triedAtMs = millis();
   radio = Radio::Joining;
   if (esp_wifi_connect() != ESP_OK) retryLater("failed", "can't join");
@@ -301,9 +297,8 @@ static void startOnline() {
   wifi_config_t conf = {};
   memcpy(conf.sta.ssid, saved.ssid, strlen(saved.ssid));
   memcpy(conf.sta.password, saved.pass, strlen(saved.pass));
-  esp_err_t err = driverOn(false);
-  if (!err) err = esp_netif_set_hostname(netif, netName());  // the name the router lists
-  if (!err) err = esp_wifi_set_mode(WIFI_MODE_STA);
+  esp_err_t err = driverOn(WIFI_MODE_STA);
+  if (!err) err = esp_netif_set_hostname(netif, netName());
   if (!err) err = esp_wifi_set_config(WIFI_IF_STA, &conf);
   if (!err) err = esp_wifi_start();
   if (failedToStart(err)) return;
@@ -323,7 +318,7 @@ static void joining() {
     problem = "";
     Serial.printf("Wi-Fi: joined %s as %s in %lu ms\n", home, ip, (unsigned long)(millis() - triedAtMs));
     configTzTime(tz, NTP_SERVER);  // sets TZ, so localtime_r() gives the home's local time
-  } else if (const uint8_t reason = dropped.exchange(0)) {
+  } else if (const uint8_t reason = disconnectReason.exchange(0)) {
     retryLater(problemName(reason), "can't join");
   } else if (millis() - triedAtMs >= JOIN_TIMEOUT_MS) {
     esp_wifi_disconnect();
@@ -332,7 +327,7 @@ static void joining() {
 }
 
 static void joined() {
-  if (const uint8_t reason = dropped.exchange(0)) {
+  if (const uint8_t reason = disconnectReason.exchange(0)) {
     esp_sntp_stop();
     strcpy(ip, "none");
     failures = 0;

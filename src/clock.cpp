@@ -37,11 +37,11 @@ uint32_t clockNow() {
 
 ClockSource clockSource() { return source; }
 
-void clockSet(uint32_t epoch, ClockSource from) {
+void clockSet(uint32_t epoch, ClockSetBy by) {
   DateTime t = fromEpoch(epoch);
   m5::rtc_date_t date(t.year, t.month, t.day);  // the weekday is worked out from the date
   m5::rtc_time_t time(t.hour, t.minute, t.second);
   const bool kept = M5.Rtc.isEnabled() && M5.Rtc.setDateTime(&date, &time);
-  source = from == ClockSource::Ntp ? ClockSource::Ntp : kept ? ClockSource::Rtc : ClockSource::Millis;
+  source = by == ClockSetBy::Ntp ? ClockSource::Ntp : kept ? ClockSource::Rtc : ClockSource::Millis;
   startFrom(epoch);
 }

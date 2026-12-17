@@ -27,9 +27,8 @@ extern PetState pet;
 // hop, or buzzes when petApply() refuses it. Prints "Action: <name>" or "Action: <name> (refused)".
 void petAct(Action a, uint32_t nowMs);
 
-// Sets the clock (main.cpp), for Set clock and NTP. The pet's last tick moves with it, so setting
-// it passes no time.
-void setClock(uint32_t epoch, ClockSource source);
+// The pet's last tick moves with the clock, so setting it passes no time.
+void setClock(uint32_t epoch, ClockSetBy by);
 
 // For the test hook's [state] line, which main.cpp prints
 const char* settingsSelName();       // "bright", "volume", "time" or "wifi"

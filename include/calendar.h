@@ -2,7 +2,6 @@
 #include <stdint.h>
 #include <time.h>
 
-// Calendar time <-> Unix seconds, for the RTC, Set clock and NTP. Plain C++, tested on the Mac.
 // The Stick keeps local time and counts it as if it were UTC.
 struct DateTime {
   uint16_t year;   // 1970..2105

@@ -7,8 +7,7 @@
 // Everything kept in flash, in NVS namespace "tama" (ARCHITECTURE.md section 10).
 // storage reads and writes. main and the screens decide when.
 
-// Brightness, volume and the Wi-Fi mode, keys "bright", "volume" and "wifimode" (defaults if not
-// saved). M8 kept Wi-Fi as a bool under "wifi": the first load moves it to "wifimode" and removes it.
+// Brightness, volume and the Wi-Fi mode, keys "bright", "volume" and "wifimode" (defaults if not saved).
 void loadSettings();
 void saveSettings();
 

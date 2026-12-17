@@ -83,7 +83,7 @@ static void drawList() {
       canvas.drawString("Volume", 18, y);
       snprintf(buf, sizeof(buf), "%s", VOLUME_NAMES[settings.volumeLevel]);
     } else if (i == ITEM_WIFI) {
-      canvas.drawString("Net", 18, y);  // "Wi-Fi" would run into "Online" at this size
+      canvas.drawString("Net", 18, y);
       snprintf(buf, sizeof(buf), "%s", WIFI_MODE_LABELS[static_cast<uint8_t>(netMode())]);
     } else {
       canvas.drawString("Time", 18, y);
@@ -97,8 +97,6 @@ static void drawList() {
   canvas.drawFastHLine(6, y, canvas.width() - 12, DIM);
   y += 8;
 
-  // Live info (smaller text). In Local, how to join the Stick's network takes the middle rows.
-  // In Online, the home network and how joining it goes.
   canvas.setTextSize(1);
   const int step = 14;
 
@@ -241,7 +239,7 @@ static void closeEditor() {
     Serial.println("Clock: unchanged");
     return;
   }
-  setClock(clockNow() + delta, ClockSource::Rtc);
+  setClock(clockNow() + delta, ClockSetBy::Hand);
   Serial.printf("Clock: set %+lld s\n", (long long)delta);
 }
 
@@ -290,7 +288,7 @@ static ScreenId settingsUpdate(const InputEvents& in, uint32_t now) {
     } else if (selected == ITEM_VOLUME) {
       settings.volumeLevel = (settings.volumeLevel + 1) % NUM_VOLUME;
     } else if (selected == ITEM_WIFI) {
-      settings.wifi = nextWifiMode(netMode());  // applySettings() starts it and stops the one before
+      settings.wifi = nextWifiMode(netMode());
     } else {
       openEditor();
     }
