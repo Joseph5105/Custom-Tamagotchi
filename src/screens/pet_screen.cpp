@@ -207,6 +207,24 @@ static void drawCondition() {
   for (int i = 0; i < pet.poops; i++) drawIcon(ICON_POOP, 4 + i * (ICON_PX + 4), POOP_TOP);
 }
 
+#ifdef TAMA_TEST_HOOK
+static const char* const PROP_NAMES[] = {"fish", "bitten", "bones", "heart"};  // in Prop order
+static_assert(sizeof(PROP_NAMES) / sizeof(PROP_NAMES[0]) == static_cast<int>(Prop::Heart) + 1,
+              "one name per Prop");
+
+// The shot header's fields for the scene frame about to be pushed: at=<ms> props=<name>:<x>,<y>/...
+static void noteShot(uint32_t at, const Pose& pose) {
+  static char fields[128];
+  int n = snprintf(fields, sizeof(fields), " at=%lu props=%s", (unsigned long)at, pose.nProps ? "" : "-");
+  for (int i = 0; i < pose.nProps; i++) {
+    const PropAt& p = pose.props[i];
+    n += snprintf(fields + n, sizeof(fields) - n, "%s%s:%d,%d", i ? "/" : "",
+                  PROP_NAMES[static_cast<uint8_t>(p.prop)], p.x, p.y);
+  }
+  displayNoteScene(scene->name, fields);
+}
+#endif
+
 const Scene* petScene(uint32_t nowMs) {
   return scene && nowMs - sceneStart < scene->ms ? scene : nullptr;
 }
@@ -216,9 +234,13 @@ static void redraw(uint32_t now) {
   drawCondition();
   if (petScene(now)) {
     const Look& look = LOOKS[static_cast<uint8_t>(pet.form)];
-    const Pose pose = sceneAt(*scene, now - sceneStart, kittenAnchors(look.scale));
+    const uint32_t at = now - sceneStart;
+    const Pose pose = sceneAt(*scene, at, kittenAnchors(look.scale));
     drawPet(PET_BOTTOM + pose.dy, false, pose.face);  // the face owns the eyes: no blink
     for (int i = 0; i < pose.nProps; i++) drawProp(pose.props[i]);
+#ifdef TAMA_TEST_HOOK
+    noteShot(at, pose);
+#endif
   } else {
     int y = bobUp ? BOB_PX : 0;
     if (now < hopUntil) y = -HOP_PX;

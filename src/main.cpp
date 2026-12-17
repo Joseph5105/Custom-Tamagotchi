@@ -1,5 +1,6 @@
 #include <M5Unified.h>
 #include <algorithm>
+#include "anim.h"
 #include "calendar.h"
 #include "clock.h"
 #include "display.h"
@@ -39,12 +40,15 @@ static const Screen& screen(ScreenId id) { return *entry(id).screen; }
 // Test hook: one [state] line. Add new fields at the end so older recipes still match.
 // bob_ms and loop_ms are the longest gaps since the last [state], which this line resets.
 static void printState() {
+#ifdef TAMA_TEST_HOOK
+  const Scene* scene = petScene(millis());
+#endif
   Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s stage=%s full=%u happy=%u"
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
                 " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%d ip=%s sta=%d heap=%lu heap_min=%lu"
 #ifdef TAMA_TEST_HOOK
-                " scene=none fps=%u"
+                " scene=%s fps=%u"
 #endif
                 "\n",
                 entry(current).mode,
@@ -59,7 +63,7 @@ static void printState() {
                 (unsigned long)loopGapMs, netOn(), netIp(), netStations(),
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap()
 #ifdef TAMA_TEST_HOOK
-                , displayFps()
+                , scene ? scene->name : "none", displayFps()
 #endif
                 );
   loopGapMs = 0;

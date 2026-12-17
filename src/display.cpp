@@ -15,9 +15,18 @@ static uint32_t pushAt[MAX_FPS];
 static uint8_t pushes = 0;
 static_assert(256 % MAX_FPS == 0, "the uint8_t push count wraps onto the ring");
 
+struct Frame { const char* scene; const char* fields; };  // what a push showed, for the shot's header
+constexpr Frame NO_SCENE = {"none", ""};
+static Frame noted = NO_SCENE;
+static Frame pushed = NO_SCENE;
+
+void displayNoteScene(const char* scene, const char* fields) { noted = {scene, fields}; }
+
 void displayPush() {
   canvas.pushSprite(0, 0);
   pushAt[pushes++ % MAX_FPS] = millis();
+  pushed = noted;
+  noted = NO_SCENE;
 }
 
 unsigned displayFps() {
@@ -35,8 +44,8 @@ void displayShot() {
   static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   const uint16_t* px = static_cast<const uint16_t*>(canvas.getBuffer());  // RGB565, bytes swapped
   const int n = canvas.width() * canvas.height();
-  Serial.printf("[shot begin] w=%d h=%d scene=none t=%lu\n", (int)canvas.width(), (int)canvas.height(),
-                (unsigned long)pushAt[uint8_t(pushes - 1) % MAX_FPS]);
+  Serial.printf("[shot begin] w=%d h=%d scene=%s t=%lu%s\n", (int)canvas.width(), (int)canvas.height(),
+                pushed.scene, (unsigned long)pushAt[uint8_t(pushes - 1) % MAX_FPS], pushed.fields);
   char line[LINE_RUNS * 4 + 1];
   int len = 0;
   for (int i = 0; i < n;) {
