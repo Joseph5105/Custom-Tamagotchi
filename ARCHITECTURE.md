@@ -806,8 +806,34 @@ Milestone 11 fixes what the security scan of `main` (d4c15ba, 2026-12-17) found.
 
 | User | Allow publish | Allow subscribe | Everything else |
 |---|---|---|---|
-| `stick` | `tama/+/state`, `tama/+/online` | `tama/+/action`, `tama/+/voice` (M13) | Deny |
-| `phone` | `tama/+/action`, `tama/+/voice` (M13) | `tama/+/state`, `tama/+/online` | Deny |
+| `stick` | `tama/+/state`, `tama/+/online` | `tama/+/action`, `tama/+/msg` (M13) | Deny |
+| `phone` | `tama/+/action`, `tama/+/msg` (M13) | `tama/+/state`, `tama/+/online` | Deny |
+| `her` (M14) | Same as `phone` | Same as `phone` | Deny |
+
+The rules use `+`, not the Stick's id, for three reasons. The page finds the Stick by subscribing to `tama/+/online`, so `phone` and `her` need the wildcard. `online_check.py` and `page_check.py` run on throwaway ids, which rules naming the real id would refuse. And one broker serves one Stick, so `+` lets no login reach anything more.
+
+**Setting them, step by step.** EMQX Serverless can't switch to deny-by-default with one click, so the last step adds a rule that denies everything the others don't allow. The console checks a user's own rules before the All Users rules.
+
+1. Sign in to the EMQX Cloud console and open the Serverless deployment.
+2. In the left menu, open **Access Control → Authorization**.
+3. Open the **Username** tab. For each of the 8 rows below, click **+ Add**, type the Username and Topic, pick the Action, set Permission to **Allow**, and click **Confirm**.
+
+   | Username | Topic | Action |
+   |---|---|---|
+   | `stick` | `tama/+/state` | Publish |
+   | `stick` | `tama/+/online` | Publish |
+   | `stick` | `tama/+/action` | Subscribe |
+   | `stick` | `tama/+/msg` | Subscribe |
+   | `phone` | `tama/+/action` | Publish |
+   | `phone` | `tama/+/msg` | Publish |
+   | `phone` | `tama/+/state` | Subscribe |
+   | `phone` | `tama/+/online` | Subscribe |
+
+4. Open the **All Users** tab, click **+ Add**, type `#` as the Topic, pick **Publish & Subscribe**, set Permission to **Deny**, and click **Confirm**. Do this step last: from then on, a login without its own rules can do nothing.
+5. Run `online_check.py` from the Mac (verify-tamagotchi's `features/mqtt.md`). Every `rule-*` line should read PASS where it read NOT SET. Open the page on the phone and tap Feed to see the Stick still answers.
+6. In M14, when you add the user `her` under **Access Control → Authentication**, give it the same 4 rows as `phone` in the Username tab.
+
+If the page or the Stick stops working after step 4, delete the All Users rule. Everything is allowed again, and `online_check.py` names the row that is missing.
 
 **The setup confirmation.** A POST that parses returns `202 {"ok":true,"confirm":"on the Stick"}` and opens a prompt on the Stick for 60 s, over whatever screen is up. A saves, B or the timeout throws it away. Only one setup can wait at a time: a second POST while one waits gets `409`. The page says "Press A on the Stick to save". The parsed setup waits in RAM only and is cleared after either answer.
 

@@ -23,6 +23,8 @@ after hatching, fullness 65). Then curl, against http://192.168.4.1, checks that
   - a body that trickles in is cut 2 s after its connection opened, while the loop and the bob
     keep their pace, and a huge or negative Content-Length is refused at once (11b)
   - B (and the hook's n) throws a posted setup away, and so do 60 s with no answer (11b)
+  - with --join, this Mac joined with WPA3, as macOS reports it (11c: the access point runs
+    WPA2/WPA3 transition mode)
 Then, with this Mac back on its own network, the Stick goes Online with that saved home Wi-Fi:
 it fails, retries with a longer wait, keeps its heap, and Off and Local still work after it.
 At the end the Stick's settings, Wi-Fi setting and pet go back as they were (an esptool copy of
@@ -494,6 +496,18 @@ def join(s, dev, name, password):
     raise Fail(f"no 192.168.4.x address from {name} within 30 s: {out}")
 
 
+def security(dev):
+    """How macOS says this Mac is joined now, such as spairport_security_mode_wpa3_transition."""
+    try:
+        data = json.loads(sh(["system_profiler", "SPAirPortDataType", "-json"], timeout=30))
+        for itf in data["SPAirPortDataType"][0]["spairport_airport_interfaces"]:
+            if itf.get("_name") == dev:
+                return itf.get("spairport_current_network_information", {}).get("spairport_security_mode", "none")
+    except (ValueError, KeyError, IndexError):
+        pass
+    return "unknown"
+
+
 def back_online(s, secs, before_gateway):
     """Wait up to `secs` for the internet through the gateway the Mac had before. Waiting changes
     no network. Returns (verdict, why), or None if it isn't back yet."""
@@ -561,6 +575,10 @@ def main():
                 dev, before_gateway = wifi_device(), gateway()
                 s.note("--", f"Mac Wi-Fi {dev}, gateway {before_gateway} (macOS hides the network's name)")
                 join(s, dev, name, password)
+                mode = security(dev)
+                s.note("--", f"macOS joined with {mode}")
+                results.append(("ap-wpa3", "PASS" if "wpa3" in mode else "FAIL",
+                                f"this Mac joined the Stick's network with {mode} (11c: WPA2/WPA3 transition)"))
             elif curl(s, "-m", "3", URL + "/api/pet")[0] != 200:
                 raise Fail(f"this Mac can't reach {URL}: join {name} (password in Settings), or use --join")
             checks(s, results)
