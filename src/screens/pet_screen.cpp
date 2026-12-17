@@ -1,6 +1,7 @@
 #include <M5Unified.h>
 #include <algorithm>
 #include <optional>
+#include "anim.h"
 #include "display.h"
 #include "input.h"
 #include "pet.h"
@@ -11,8 +12,7 @@
 constexpr int SCALE = 4;                  // the grown kitten: each sprite pixel = 4x4 screen pixels
 constexpr int SPR_W = CAT_W * SCALE;      // 128
 constexpr int SPR_H = CAT_H * SCALE;      // 160
-constexpr int CAT_TOP = 36;               // the grown kitten's top edge at rest
-constexpr int PET_BOTTOM = CAT_TOP + SPR_H;  // every form stands here, centered
+constexpr int CAT_TOP = PET_BOTTOM - SPR_H;  // 36, the grown kitten's top edge at rest
 constexpr int BOB_PX = 3;                 // idle bob moves it down this far
 constexpr int HOP_PX = 12;                // a hop lifts it this far
 constexpr uint16_t BG = lgfx::color565(30, 35, 60);         // soft night blue
@@ -122,7 +122,7 @@ static int nextShown(int i) {
 // The pet in its form, standing on `bottom`
 static void drawPet(int bottom, bool eyesClosed) {
   const Look& look = LOOKS[static_cast<uint8_t>(pet.form)];
-  const int left = (canvas.width() - look.w * look.scale) / 2;
+  const int left = (SCREEN_W - look.w * look.scale) / 2;
   const int top = bottom - look.h * look.scale;
   for (int y = 0; y < look.h; y++) {
     for (int x = 0; x < look.w; x++) {
