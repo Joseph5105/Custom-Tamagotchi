@@ -792,7 +792,7 @@ In 10a, Online joins and sets the clock, with no broker yet. A join that fails w
 | 3 | Controls change in M3 (B shows the action bar, and blink moves to idle). | Built in 3b as § 9 proposes. The autonomous build run chose it, and the operator has not confirmed it yet. To change it, edit `src/screens/pet_screen.cpp`. |
 | 4 | Catch-up cap (7 days), the decay rates, and M7's growth: the adult cut-offs (24 and 72 mistakes), and sickness after 12 h of neglect | Game design. Tune them by playing. The time-warp commands make this fast. |
 | 5 | Does a live TLS connection fit the heap? M8's lowest was 99 KB with a laptop joined, and TLS takes an estimated 40 to 50 KB. | 10b's spike measures `heap_min` during the connect, against the 60 KB floor. Online replaces the access point, which frees part of what M8 used. |
-| 6 | How long does HiveMQ's free tier keep the session of a Stick that sleeps for an hour? | 10b's spike sends an action during an hour of sleep. The fallback is a retained inbox with sequence numbers (§ 14 plan, 10b). |
+| 6 | How long does EMQX's free tier keep the session of a Stick that sleeps for an hour? | 10b's spike sends an action during an hour of sleep. The fallback is a retained inbox with sequence numbers (§ 14 plan, 10b). |
 | 7 | Does TLS need the clock set before it accepts the broker's certificate? | 10b's spike connects with the RTC unset. If that fails, the Stick sets the clock over NTP first, which 10a already builds. |
 | 8 | Can a scene hold 20 frames a second while a jingle plays? | 9b measures `fps` during Feed. If the full-canvas push is the limit, push only the rows that the scene changed. |
 
@@ -951,7 +951,7 @@ flowchart LR
 
 The two chains branch from M8 and touch different files, except for small edits to `main.cpp` and `[state]`. Either chain can go first. Once PRs #8 and #9 merge, both chains branch from `main`.
 
-**Before 10b, you set up the broker.** Create a free HiveMQ Cloud Serverless cluster and the `stick` and `phone` credentials. Put the `phone` credential in `.claude/online.env` (git-ignored), so the check scripts can publish and subscribe. You type your home Wi-Fi password into the Stick's setup page yourself. It never goes into a file or a chat.
+**Before 10b, you set up the broker.** Create a free EMQX Cloud Serverless deployment and the `stick` and `phone` credentials. Put the `phone` credential in `.claude/online.env` (git-ignored), so the check scripts can publish and subscribe. You type your home Wi-Fi password into the Stick's setup page yourself. It never goes into a file or a chat.
 
 #### 9a. Screenshot hook (no visible change)
 
@@ -1062,7 +1062,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 - [ ] Perf: the Pages site loads under 150 KB gzipped. Tap to `Action:` takes at most 3 s while awake.
 - [ ] Review: the operator uses the page from a phone on mobile data.
 
-**Still unproven before any code:** the heap during a live TLS connect, how long HiveMQ's free tier keeps a sleeping Stick's session, whether the Stick's clock must be set before TLS accepts the certificate, and whether scenes hold 20 frames a second. Each has a check above that settles it.
+**Still unproven before any code:** the heap during a live TLS connect, how long EMQX's free tier keeps a sleeping Stick's session, whether the Stick's clock must be set before TLS accepts the certificate (the framework skips certificate dates, so likely not), and whether scenes hold 20 frames a second. Each has a check above that settles it.
 
 ---
 
@@ -1117,7 +1117,7 @@ flowchart LR
     M7["✅ 7. Evolution<br/>+ sound"]
     M8["✅ 8. 📡 Wi-Fi app"]
     M9["9. 🎬 Action scenes<br/>fish, ball, bubbles"]
-    M10["10. 🌍 Online play<br/>GitHub Pages + HiveMQ"]
+    M10["10. 🌍 Online play<br/>GitHub Pages + EMQX"]
     M0 --> M1 --> M2 --> M3 --> M4 --> M5 --> M6 --> M7 --> M8
     M8 --> M9
     M8 --> M10
