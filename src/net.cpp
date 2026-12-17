@@ -384,8 +384,14 @@ static void startLocal() {
   memcpy(conf.ap.ssid, netName(), strlen(netName()));
   conf.ap.ssid_len = strlen(netName());
   memcpy(conf.ap.password, password, PASSWORD_LEN);
-  conf.ap.authmode = WIFI_AUTH_WPA2_PSK;
+  // WPA2/WPA3 transition (ARCHITECTURE.md section 15, row 5): a phone that speaks WPA3 joins with SAE,
+  // which gives it keys nobody else can derive from the password, and protected management frames,
+  // which stop a forged deauth. A WPA2-only device still joins with the same password.
+  conf.ap.authmode = WIFI_AUTH_WPA2_WPA3_PSK;
   conf.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
+  conf.ap.pmf_cfg.capable = true;
+  conf.ap.pmf_cfg.required = false;
+  conf.ap.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
   conf.ap.channel = 1;
   conf.ap.max_connection = 4;
   conf.ap.beacon_interval = 100;
