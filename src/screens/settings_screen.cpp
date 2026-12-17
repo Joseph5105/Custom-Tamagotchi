@@ -172,7 +172,7 @@ static void drawSettings() {
   } else {
     drawList();
   }
-  canvas.pushSprite(0, 0);
+  displayPush();
 }
 
 static void printInfo() {

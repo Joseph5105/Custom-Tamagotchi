@@ -31,7 +31,7 @@ VOLUME = ["Off", "Low", "Med", "High"]
 ICONS = ["Feed", "Play", "Clean", "Sleep", "Stats"]  # action bar, left to right, healthy pet
 PET_NUMBERS = ("full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age", "mistakes",
                "epoch", "last", "board", "usb", "usb_ma", "bat_ma", "sound", "bob_ms", "loop_ms",
-               "wifi", "sta", "heap", "heap_min")
+               "wifi", "sta", "heap", "heap_min", "fps")
 PET_FIELDS = ("stage", "form", "full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age",
               "mistakes", "last")
 STATE = re.compile(r"\[state\] (.*)")
@@ -47,6 +47,15 @@ HEAP_FLOOR = 60 * 1024      # Part C row 8: free heap stays above 60 KB with Wi-
 AP_IP = "192.168.4.1"
 WIFI_ON = re.compile(r"Wi-Fi: on (Tamagotchi-[0-9A-F]{4}) 192\.168\.4\.1(?: pass ([a-z0-9]+))?")
 PASSWORD = re.compile(r"[a-km-np-z2-9]{10}")  # 10 chars, no l, o, 0 or 1
+SHOT_S = 3                  # Part C 9a: a shot takes under 3 s over serial
+SHOT_LOOP_MS = 60
+BG = 0x1907                 # BG in src/screens/pet_screen.cpp, color565(30, 35, 60)
+EYE = 0x1882                # CAT_PALETTE[7] in include/sprites.h
+LID = 0x5162                # CAT_PALETTE[1]: a blink draws the eyes' middle row as outline
+CAT_W, CAT_H = 32, 40       # CAT_PIXELS
+BABY_PX = 2
+EYES = ((8, 13), (23, 13))  # each eye's center in CAT_PIXELS, (column, row)
+SHOT_TRIES = 2              # a blink lasts 300 ms, and the next comes 3 s or more later
 
 
 class Fail(Exception):
@@ -192,6 +201,50 @@ def pet_actions(s):
     st = state(s)
     if (st["mode"], st.get("bar")) != ("pet", "hidden"):
         raise Fail(f"want mode=pet bar=hidden, got {st}")
+
+
+def take_shot(s, name):
+    got = s.shot(time.strftime(f".claude/verify-evidence/{name}-%Y%m%d-%H%M%S.png"))
+    if not got:
+        raise Fail("no good shot: see the log")
+    return got
+
+
+def box(shot, bg):
+    off = [i for i, c in enumerate(shot.pixels) if c != bg]
+    check(off, "the shot is all background")
+    xs, ys = [i % shot.w for i in off], [i // shot.w for i in off]
+    return min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+
+
+def shot_pet(s):
+    """9a: the hook's s prints the canvas, and tools/shot.py makes it a 135 x 240 PNG. A fresh Baby
+    is the only thing on BG: every other pixel fits in one 64 x 80 box (x2), and each eye's center
+    has the eye color. The shot takes under 3 s, and the loops after it are back under 60 ms.
+    [state] reads scene=none, and fps= counts the idle pet screen's redraws: the bob's 2 a second,
+    plus a blink."""
+    boot(s)
+    calm = is_state(s, mode="pet", bar="hidden", scene="none")
+    for attempt in range(1, SHOT_TRIES + 1):
+        before = state(s)
+        shot, secs = take_shot(s, f"shot-pet-{attempt}")
+        during = state(s)
+        check((shot.w, shot.h, shot.scene) == (135, 240, "none"), f"the shot is {shot}")
+        left, top, w, h = box(shot, BG)
+        check((w, h) == (CAT_W * BABY_PX, CAT_H * BABY_PX), f"non-BG pixels fill {w}x{h} at ({left}, {top})")
+        eyes = [shot.at(left + x * BABY_PX + BABY_PX // 2, top + y * BABY_PX + BABY_PX // 2) for x, y in EYES]
+        if eyes != [LID, LID]:
+            break
+        s.note("--", "the shot caught a blink, so one more")
+    check(eyes == [EYE, EYE], f"eye centers {[hex(c) for c in eyes]}, want {hex(EYE)}")
+    s.wait(1.0)
+    after = state(s)
+    s.note("--", f"shot: {secs:.2f} s from s to [shot end], the kitten at ({left}, {top}); loop_ms before"
+                 f" {before['loop_ms']}, across the shot {during['loop_ms']}, a second after {after['loop_ms']};"
+                 f" fps={calm['fps']} idle")
+    check(secs < SHOT_S, f"the shot took {secs:.2f} s")
+    check(after["loop_ms"] < SHOT_LOOP_MS, f"a loop after the shot took {after['loop_ms']} ms")
+    check(1 <= calm["fps"] <= 4, f"the idle pet screen pushed {calm['fps']} frames in a second")
 
 
 def action_bar(s):
@@ -820,6 +873,7 @@ def main():
             set_wifi(s, False)
         results = []
         for name, fn in (("pet-actions", lambda: pet_actions(s)),
+                         ("shot-pet", lambda: shot_pet(s)),
                          ("action-bar", lambda: action_bar(s)),
                          ("action-bar-timeout", lambda: action_bar_timeout(s)),
                          ("pet-stats", lambda: pet_stats(s)),

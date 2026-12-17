@@ -11,7 +11,7 @@ This directory is the maintained source for verifying the pet's user-facing beha
 ## Driving conventions
 
 - Start every recipe with `--reset`, so it begins on the pet screen right after `Booted: kitty!`.
-- Buttons are serial chars: `a` A click, `A` A hold, `b` B press, `p` PWR click, `?` print state. `t` makes an hour pass for the pet, `m` a minute, and `n` starts a new pet. `f` shortens power's timers to seconds and `u` makes power act unplugged, both until the next reset. `w` posts a web Feed, as `POST /api/action` would.
+- Buttons are serial chars: `a` A click, `A` A hold, `b` B press, `p` PWR click, `?` print state. `t` makes an hour pass for the pet, `m` a minute, and `n` starts a new pet. `f` shortens power's timers to seconds and `u` makes power act unplugged, both until the next reset. `w` posts a web Feed, as `POST /api/action` would. `s` prints the screen, which drive.py's `shot:<path.png>` step saves as a PNG.
 - Read state with `?` and assert on the `[state]` line, not on timing.
 - Recipes that change brightness or volume put them back before they end.
 - The pet is saved (milestone 5), so `--reset` brings back the last pet. A recipe that needs a known pet sends `n` right after its `--reset`. That replaces the user's pet: `regress.py` copies the NVS first and writes it back at the end. By hand, do the same (SKILL.md, Cleanup).
@@ -23,7 +23,7 @@ This directory is the maintained source for verifying the pet's user-facing beha
 - Log every run with `--log .claude/verify-evidence/<feature-id>-<timestamp>.log`.
 - A proof shows the input (`>>`), the firmware's response (`<<`), and a `[state]` line after it.
 - A flash-saved value needs a `[state]` line read after `--reset`.
-- Serial output can't show the display. Report visual behavior as "needs a human look", not as verified.
+- Serial text can't show the display. A screenshot can (see [Screenshots](./screenshot.md)): check its pixels, or read the PNG yourself. Report anything else visual, such as motion or color on the real panel, as "needs a human look", not as verified.
 - If the doctor fails, report its output and the unmet precondition. Don't fall back to a compile-only check and call it verified.
 
 ## Feature entry contract
@@ -43,3 +43,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Power](./power.md): the screen dims and turns off when idle, and on battery the Stick saves the pet and deep sleeps. A press only wakes the screen. The hourly timer wake beeps when the pet needs care and otherwise sleeps again. On USB the Stick stays awake.
 - [Evolution and sound](./evolution.md): a new pet is an egg that hatches at 5 minutes, grows by age into a Child, Teen, and an Adult whose form its care mistakes pick, and then an Elder. It never dies: 12 hours of neglect make it sick, and one visit of care brings it back. Each step plays a jingle that never stalls the loop.
 - [Wi-Fi and the web app](./wifi.md): Settings turns the Stick's own WPA2 network on and off. A phone that joins it opens a page at 192.168.4.1 that reads the pet and sends care actions, which the Stick applies as button presses. A joined phone keeps the Stick awake.
+- [Screenshots](./screenshot.md): the test build's `s` prints the canvas, and `tools/shot.py` turns it into a PNG. A fresh kitten's shot has the eye color at each eye's center on the night-blue background. `[state]` gains `scene=` and `fps=`.

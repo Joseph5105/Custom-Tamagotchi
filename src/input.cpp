@@ -1,4 +1,5 @@
 #include <M5Unified.h>
+#include "display.h"
 #include "input.h"
 
 InputEvents readInput() {
@@ -14,7 +15,8 @@ InputEvents readInput() {
   //   a = A click, A = A hold, b = B press, p = PWR click, ? = print state,
   //   t = time warp (the pet lives an hour), m = the pet lives a minute, n = new pet,
   //   f = power's timers in seconds, u = power acts as if unplugged (both last until a reset),
-  //   w = the web app posts {"action":"feed"}, through the same code as a POST over Wi-Fi
+  //   w = the web app posts {"action":"feed"}, through the same code as a POST over Wi-Fi,
+  //   s = print the canvas as the last loop drew it (tools/shot.py makes it a PNG)
   // One event per loop, so a burst like "bbb" acts as three separate presses.
   if (Serial.available()) {
     char c = Serial.read();
@@ -30,9 +32,11 @@ InputEvents readInput() {
       case 'f': in.fastPower = true; break;
       case 'u': in.unplugged = true; break;
       case 'w': in.webFeed = true;  break;
+      case 's': break;
       default: return in;  // ignore newlines and anything else
     }
     Serial.printf("[hook] %c\n", c);
+    if (c == 's') displayShot();
   }
 #endif
 
