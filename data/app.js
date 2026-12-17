@@ -121,11 +121,15 @@ function setupForm() {
       return;
     }
     try {
-      const reply = await fetch("/api/setup", {method: "POST", body: new URLSearchParams(body)});
+      // X-Tama tells the Stick this came from its own page: another site's page can't send it.
+      const reply = await fetch("/api/setup", {
+        method: "POST", headers: {"X-Tama": "1"}, body: new URLSearchParams(body)});
       const answer = await reply.json();
       if (reply.ok) {
         form.pass.value = form.key.value = "";
-        $("setupStatus").textContent = "Saved. On the Stick, set Net to Online.";
+        $("setupStatus").textContent = "Press A on the Stick to save. Then, on the Stick, set Net to Online.";
+      } else if (reply.status === 409) {
+        $("setupStatus").textContent = "The Stick is still asking about the last setup. Answer it on the Stick first.";
       } else {
         $("setupStatus").textContent = `Not saved: ${[answer.field, answer.error].filter(Boolean).join(" ")}.`;
       }

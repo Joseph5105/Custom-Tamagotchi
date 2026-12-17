@@ -13,7 +13,9 @@ InputEvents readInput() {
 #ifdef TAMA_TEST_HOOK
   // Test build only: one serial character = one button event.
   //   a = A click, A = A hold, b = B press, p = PWR click, ? = print state,
-  //   t = time warp (the pet lives an hour), m = the pet lives a minute, n = new pet,
+  //   t = time warp (the pet lives an hour), m = the pet lives a minute,
+  //   n = new pet, or B while the setup question shows (it takes every event, so no new pet),
+  //   y = A at the setup question, and nothing elsewhere,
   //   f = power's timers in seconds, u = power acts as if unplugged (both last until a reset),
   //   w = the web app posts {"action":"feed"}, through the same code as a POST over Wi-Fi
   //   h = the setup form posts the home Wi-Fi tama-test-nonexistent, as w does for an action
@@ -30,7 +32,8 @@ InputEvents readInput() {
       case '?': in.query = true;    break;
       case 't': in.timeWarp = true; break;
       case 'm': in.minuteWarp = true; break;
-      case 'n': in.newPet = true;   break;
+      case 'n': in.newPet = in.no = true; break;
+      case 'y': in.yes = true;      break;
       case 'f': in.fastPower = true; break;
       case 'u': in.unplugged = true; break;
       case 'w': in.webFeed = true;  break;
