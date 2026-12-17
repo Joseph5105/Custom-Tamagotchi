@@ -73,7 +73,7 @@ static void drawStats() {
 
   canvas.setTextColor(DIM);
   canvas.drawCenterString("A / PWR: back", canvas.width() / 2, canvas.height() - 14);
-  canvas.pushSprite(0, 0);
+  displayPush();
 }
 
 static void statsEnter() {

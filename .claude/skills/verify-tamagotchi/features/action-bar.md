@@ -1,6 +1,6 @@
 # Action bar
 
-On the pet screen, B shows the action bar along the bottom: Feed, Play, Clean, Sleep, and Stats, with the selected icon highlighted and its name above the row. While the bar is shown, B moves to the next icon and wraps from Stats to Feed. A on a pet action applies it to the pet: a tone plays, the kitten hops, and the bar hides. A refused action (Feed on a sleeping pet, for example) buzzes low instead. A on Stats opens the Stats screen. PWR hides the bar, and so do 5 seconds without a B press. The bar opens on the icon it last had selected, which is Feed after a boot. While the pet sleeps, the Sleep icon reads Wake. While it is sick, a Medicine icon appears between Sleep and Stats (see [pet-stats.md](./pet-stats.md)).
+On the pet screen, B shows the action bar along the bottom: Feed, Play, Clean, Sleep, and Stats, with the selected icon highlighted and its name above the row. While the bar is shown, B moves to the next icon and wraps from Stats to Feed. A on a pet action applies it to the pet: its jingle plays with its scene (see [scenes.md](./scenes.md)), and the bar hides. A refused action (Feed on a sleeping pet, for example) buzzes low and plays the Refused scene instead. A on Stats opens the Stats screen. PWR hides the bar, and so do 5 seconds without a B press. The bar opens on the icon it last had selected, which is Feed after a boot. While the pet sleeps, the Sleep icon reads Wake. While it is sick, a Medicine icon appears between Sleep and Stats (see [pet-stats.md](./pet-stats.md)).
 
 ## Sub-features
 

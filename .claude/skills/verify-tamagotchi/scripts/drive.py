@@ -8,12 +8,16 @@ Steps, run in order:
   send:<chars>   send each char as one button event (a, A, b, p, ?, t, n), 0.4 s apart
   expect:<text>  wait until a received line contains <text>; fail after --timeout
   wait:<secs>    just listen
+  shot:<path>    send the hook's s, check the canvas dump, and save it as a PNG (tools/shot.py)
 
-Exit codes: 0 every expect matched, 1 an expect timed out, 2 no port or port busy.
+Exit codes: 0 every expect matched, 1 an expect timed out or a shot was bad, 2 no port or port busy.
 """
-import argparse, glob, re, sys, time
+import argparse, glob, os, re, sys, time
 
 import serial
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../tools"))
+import shot as shotlib  # noqa: E402
 
 PORT_GLOBS = ["/dev/cu.usbserial-*", "/dev/cu.wchusbserial*", "/dev/cu.usbmodem*"]
 SECRET = re.compile(r"(pass )[^\s'\"]+")
@@ -45,10 +49,12 @@ class Session:
         self.ser.rts = False
         self.ser.open()
         self.t0 = time.time()
+        self.mute_received = False
 
     def note(self, kind, text):
         line = f"{time.time() - self.t0:7.2f} {kind} {mask(text)}"
-        print(line, flush=True)
+        if not (self.mute_received and kind == "<<"):
+            print(line, flush=True)
         self.log.write(line + "\n")
         self.log.flush()
 
@@ -88,6 +94,40 @@ class Session:
                 return True
         self.note("!!", f"timed out after {timeout}s waiting for {needle!r}")
         return False
+
+    def shot(self, path, timeout=10):
+        """Send the hook's s, read the canvas dump, and save it as a PNG. Returns the Shot and the
+        seconds from the s to `[shot end]`, or None if no good dump came."""
+        self.pending.clear()
+        self.note(">>", "s")
+        start = time.time()
+        self.ser.write(b"s")
+        lines, secs = [], None
+        for text in self.read_lines(start + timeout):
+            lines.append(text)
+            self.mute_received = self.mute_received or "[shot begin]" in text
+            if "[shot end]" in text:
+                secs = time.time() - start
+                break
+        self.mute_received = False
+        self.pending.clear()
+        if secs is None:
+            self.note("!!", f"timed out after {timeout}s waiting for '[shot end]'")
+            return None
+        try:
+            shots = shotlib.decode(lines)
+        except shotlib.ShotError as e:
+            self.note("!!", f"bad shot: {e}")
+            return None
+        if not shots:
+            self.note("!!", "no '[shot begin]' before '[shot end]'")
+            return None
+        got = shots[-1]
+        shotlib.save(got, path)
+        at = "" if got.scene_ms is None else f" at={got.scene_ms}"
+        self.note("--", f"shot {path}: {got.w}x{got.h} scene={got.scene} t={got.t}{at}, crc ok,"
+                        f" {len(lines)} lines in {secs:.2f} s")
+        return got, secs
 
     def send(self, chars):
         for c in chars:
@@ -136,6 +176,9 @@ def main():
                 return 1
         elif kind == "wait":
             s.wait(float(arg))
+        elif kind == "shot":
+            if not s.shot(arg):
+                return 1
         else:
             print(f"unknown step {step!r}", file=sys.stderr)
             return 2
