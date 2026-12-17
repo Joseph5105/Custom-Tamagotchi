@@ -167,7 +167,7 @@ class Client:
 
     def _on_message(self, c, userdata, msg):
         with self.lock:
-            self.got.append((msg.topic, msg.payload.decode("utf-8", "replace"), msg.retain, time.time()))
+            self.got.append((msg.topic, msg.payload.decode("utf-8", "replace"), msg.retain, time.time(), msg.qos))
             self.lock.notify_all()
         self.log.note("<m", f"{self.cid} {msg.topic} retain={int(msg.retain)} {msg.payload[:200]!r}")
 

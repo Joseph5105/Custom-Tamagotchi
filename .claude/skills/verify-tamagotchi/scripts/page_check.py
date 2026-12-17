@@ -25,6 +25,13 @@ checkout, so the page runs from the real origin and its WebSocket goes to the re
     "Offline, last seen"
   - page-action-while-offline: Feed while offline says it waits for the check-in, and the fake Stick
     gets it when it connects again
+  - every action the fake Stick takes must arrive at QoS 1, since a sleeping Stick's session keeps
+    only QoS 1
+  - page-relogin-race: with a second Stick's online flag planted, a login with no id starts a search,
+    and a login with the id sent before the search ends stays "Online." after the search's 2 s
+  - page-buttons-follow-link: on a second page whose WebSocket runs through Playwright, Play is
+    tapped and the socket cut mid-hold; once the hold has ended every button is still off, and Feed
+    comes back when the page reconnects
   - page-bad-login: a wrong password shows "refused"
   - page-local-http: from http://192.168.4.1 (served by Playwright with a fake /api/pet), the page
     uses HTTP: it shows the pet, posts Feed to /api/action, shows the setup form, and never loads
@@ -48,6 +55,8 @@ WORKFLOW = ".github/workflows/pages.yml"
 SITE_GZIP_MAX = 150 * 1024
 TAP_MAX_S = 3
 SCENE_S = 1.5
+GIVE_UP_S = 4    # app.js's GIVE_UP_MS: the longest a tap holds the buttons
+FIND_S = 2       # app.js's FIND_MS: how long the page looks for its Stick
 ID_CHARS = "abcdefghijkmnpqrstuvwxyz23456789"  # net.cpp's PASSWORD_CHARS
 PET = {"stage": "Child", "form": "Child", "full": 42, "happy": 70, "hyg": 88, "energy": 61, "poops": 1,
        "asleep": False, "sick": False, "age": 1500, "mistakes": 2, "last": 0,
@@ -79,14 +88,17 @@ class FakeStick:
         self.pet["last"] = stick_clock()
         self.c.pub(f"{self.base}/state", json.dumps({**self.pet, "at": at or stick_clock()}), retain=True)
 
-    def take(self, timeout):
-        """Waits for an action, applies Feed as petApply does (+25 fullness), publishes the new state."""
+    def take(self, timeout, answer=True):
+        """Waits for an action, checks it came at QoS 1, applies Feed as petApply does (+25 fullness),
+        and publishes the new state unless answer is False."""
         m = self.c.wait_for(lambda m: m[0] == f"{self.base}/action", timeout)
         if m:
             self.c.got.remove(m)
-            if json.loads(m[1]) == {"action": "feed"}:
-                self.pet["full"] = min(100, self.pet["full"] + 25)
-            self.publish()
+            check(m[4] == 1, f"{m[1]} came at QoS {m[4]}: a sleeping Stick's session keeps only QoS 1")
+            if answer:
+                if json.loads(m[1]) == {"action": "feed"}:
+                    self.pet["full"] = min(100, self.pet["full"] + 25)
+                self.publish()
         return m
 
     def clear(self):
@@ -162,13 +174,13 @@ def main():
         page.on("pageerror", lambda e: errors.append(str(e)))
         status = page.locator("#status")
 
-        def status_has(text, timeout_s):
+        def status_has(text, timeout_s, where=status):
             end = time.time() + timeout_s
             while time.time() < end:
-                if text in status.text_content():
+                if text in where.text_content():
                     return time.time()
                 time.sleep(0.05)
-            raise Fail(f"status never read {text!r}: {status.text_content()!r}")
+            raise Fail(f"status never read {text!r}: {where.text_content()!r}")
 
         def stats():
             return {row.evaluate("r => r.firstChild.textContent"): int(row.locator(".num").text_content())
@@ -322,6 +334,70 @@ def main():
                 check("/mqtt.min.js" not in loaded and not sockets, f"loaded {loaded}, sockets {sockets}")
                 return f"HTTP only: {sorted(set(loaded))}, POST {posts[0]}, no WebSocket"
 
+            # A second page whose broker socket passes through Playwright, so a check can cut it.
+            cut = {"sockets": [], "blocked": False}
+            ctx2 = browser.new_context()
+            ctx2.route(PAGES_URL + "**", serve_site)
+            p2 = ctx2.new_page()
+            p2_status = p2.locator("#status")
+
+            def through(ws):
+                if cut["blocked"]:
+                    return ws.close()
+                cut["sockets"].append((ws, ws.connect_to_server()))
+
+            p2.route_web_socket(re.compile(r"^wss://.*/mqtt$"), through)
+
+            def log_in(stick_id):
+                form = p2.locator("#login")
+                if not form.locator("[name=host]").is_visible():
+                    p2.locator("#loginBox summary").click()
+                form.locator("[name=host]").fill(env["BROKER_HOST"])
+                form.locator("[name=user]").fill(env["PHONE_USER"])
+                form.locator("[name=pass]").fill(env["PHONE_PASS"])
+                form.locator("[name=stick]").fill(stick_id)
+                form.locator("button:not([type])").click()
+
+            def relogin_race():
+                other = "".join(random.choice(ID_CHARS) for _ in range(8))
+                stick.c.pub(f"tama/{other}/online", "1", retain=True)  # so a search finds two Sticks
+                try:
+                    p2.goto(PAGES_URL)
+                    log_in("")
+                    looked = status_has("Looking for your Stick", 10, p2_status)
+                    log_in(sid)
+                    online_s = status_has("Online.", 10, p2_status) - looked
+                    check(online_s < FIND_S, f"the second login took {online_s:.2f} s, past the first search's end")
+                    time.sleep(max(0, looked + FIND_S + 1 - time.time()))
+                    text = p2_status.text_content()
+                    check(text.startswith("Online."), f"the first login's search overrode the second: {text!r}")
+                    check(p2.locator("button", has_text="Feed").is_enabled(), "Feed is off on the second login")
+                finally:
+                    stick.c.pub(f"tama/{other}/online", b"", retain=True)
+                return f"online {online_s * 1000:.0f} ms after the re-login, still {text!r} {FIND_S + 1} s after the first search began"
+
+            def buttons_follow_link():
+                tapped = time.time()
+                p2.locator("button", has_text="Play").click()
+                m = stick.take(TAP_MAX_S + 2, answer=False)  # no new state, so the hold lasts GIVE_UP_S
+                check(m and m[1] == '{"action":"play"}', f"the fake Stick got {m}")
+                time.sleep(0.3)  # the PUBACK reaches the page
+                cut["blocked"] = True
+                for ws, server in cut["sockets"]:
+                    ws.close()
+                    server.close()
+                status_has("Lost the broker", 5, p2_status)
+                time.sleep(max(0, tapped + GIVE_UP_S + 1 - time.time()))
+                live = [b.text_content() for b in p2.locator("#actions button").all() if b.is_enabled()]
+                check(not live, f"{live} look tappable {GIVE_UP_S + 1} s after the tap, with the broker gone")
+                cut["blocked"] = False
+                back = status_has("Online.", 15, p2_status)
+                check(p2.locator("button", has_text="Feed").is_enabled(), "Feed stayed off after the broker came back")
+                return f"all buttons off {GIVE_UP_S + 1} s after the tap while cut, Feed back {back - tapped:.1f} s after the tap"
+
+            run("page-relogin-race", relogin_race)
+            run("page-buttons-follow-link", buttons_follow_link)
+            ctx2.close()
             run("page-bad-login", bad_login)
             run("page-local-http", local_http)
         finally:

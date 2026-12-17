@@ -17,6 +17,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const buttons = {};
 let can = [];           // the actions the pet takes now, from its last state
 let holding = false;    // a tap's scene is still playing
+let canSend = () => true;  // the transport can deliver a tap now
 let stateShown = () => {};
 
 function age(minutes) {
@@ -24,19 +25,19 @@ function age(minutes) {
   return days ? `${days} d ${hours} h old` : hours ? `${hours} h ${minutes % 60} min old` : `${minutes} min old`;
 }
 
-function enableButtons(on) {
-  for (const [key] of ACTIONS) buttons[key].disabled = !on || holding || !can.includes(key);
+function updateButtons() {
+  for (const [key] of ACTIONS) buttons[key].disabled = holding || !canSend() || !can.includes(key);
 }
 
 // After a tap, wait for the Stick's next state and a scene's length, so taps never pile up in its
 // queue faster than its scenes drain it.
 async function holdButtons() {
   holding = true;
-  enableButtons(false);
+  updateButtons();
   const nextState = new Promise((resolve) => { stateShown = resolve; });
   await Promise.race([Promise.all([nextState, sleep(SCENE_MS)]), sleep(GIVE_UP_MS)]);
   holding = false;
-  enableButtons(true);
+  updateButtons();
 }
 
 function show(pet) {
@@ -65,7 +66,7 @@ function show(pet) {
   $("notes").textContent = notes.join(" ");
   can = pet.can;
   stateShown();
-  enableButtons(true);
+  updateButtons();
 }
 
 // ---- On the Stick's own Wi-Fi: HTTP ----
@@ -187,7 +188,10 @@ function status() {
   return link.note ? `${line} ${link.note}` : line;
 }
 
-function paint() { $("status").textContent = status(); }
+function paint() {
+  $("status").textContent = status();
+  updateButtons();
+}
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -223,6 +227,7 @@ function loginForm(onLogin) {
 
 function startMqtt() {
   let client = null, topics = null;
+  canSend = () => link.phase === "up";
 
   function follow(id) {
     topics = {state: `tama/${id}/state`, action: `tama/${id}/action`, online: `tama/${id}/online`};
@@ -232,17 +237,18 @@ function startMqtt() {
 
   // With no id saved, the Stick's own retained online flag on tama/<id>/online names it.
   function find(login) {
-    const seen = new Set();
+    const finder = client, seen = new Set();
     link.phase = "finding";
-    client.subscribe("tama/+/online", {qos: 1});
+    finder.subscribe("tama/+/online", {qos: 1});
     const onFlag = (topic) => {
       const id = topic.split("/")[1];
       if (topic.endsWith("/online") && STICK_ID.test(id)) seen.add(id);
     };
-    client.on("message", onFlag);
+    finder.on("message", onFlag);
     setTimeout(() => {
-      client.removeListener("message", onFlag);
-      client.unsubscribe("tama/+/online");
+      finder.removeListener("message", onFlag);
+      if (finder !== client) return;  // a newer login replaced this connection
+      finder.unsubscribe("tama/+/online");
       if (seen.size === 1) {
         login.stick = [...seen][0];
         $("login").stick.value = login.stick;
@@ -297,7 +303,6 @@ function startMqtt() {
     client.on("offline", () => {
       if (link.phase !== "refused") link.phase = "lost";
       link.problem ||= "no connection";
-      enableButtons(false);
       paint();
     });
   }
