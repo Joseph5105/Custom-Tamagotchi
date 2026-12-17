@@ -176,8 +176,11 @@ void loop() {
     static const char FEED[] = "{\"action\":\"feed\"}";
     netPost(FEED, sizeof(FEED) - 1);
   }
-  // A web action is a button press: the same petApply(), jingle, and save as A on the bar
-  if (std::optional<Action> action = netNextAction()) petAct(*action, now);
+  // A web action is a button press: the same petApply(), jingle, and save as A on the bar.
+  // It waits in the queue while a scene plays.
+  if (!petScene(now)) {
+    if (std::optional<Action> action = netNextAction()) petAct(*action, now);
+  }
 
   // The only place the screen changes. Nothing draws while the screen is off.
   ScreenId next = power == PowerState::Off ? current : screen(current).update(in, now);
