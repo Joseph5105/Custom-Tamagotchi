@@ -2,6 +2,16 @@
 // Served by the Stick at 192.168.4.1, it polls the Stick over HTTP. Served anywhere else, as from
 // GitHub Pages, it reaches the Stick through the MQTT broker, with a login kept in this browser.
 
+// Another site may not frame the page to trick a tap (ARCHITECTURE.md section 15, row 6). A CSP in a
+// <meta> can't say frame-ancestors, so a framed page empties itself, asks to be the top page, and stops.
+if (window.top !== window.self) {
+  document.body.replaceChildren();
+  try {
+    window.top.location = location.href;
+  } catch {}
+  throw new Error("framed by another page");
+}
+
 const STICK_HOST = "192.168.4.1";
 const POLL_MS = 3000;
 const NEED_BELOW = 25;  // a stat under this needs care, as on the Stick's screen
