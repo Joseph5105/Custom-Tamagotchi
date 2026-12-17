@@ -53,14 +53,14 @@ HEAP_FLOOR = 60 * 1024      # Part C row 8: free heap stays above 60 KB with Wi-
 AP_IP = "192.168.4.1"
 LOCAL_ON = re.compile(r"Wi-Fi: local (Tamagotchi-[0-9A-F]{4}) 192\.168\.4\.1(?: pass ([a-z0-9]+))?")
 PASSWORD = re.compile(r"[a-km-np-z2-9]{10}")  # 10 chars, no l, o, 0 or 1
-MODES = ("off", "local", "online")  # the order Settings' Net item steps through
+MODES = ("off", "local", "online")
 MODE_LINE = {"off": "Wi-Fi: off", "local": "Wi-Fi: local", "online": "Wi-Fi: online"}
-TEST_SSID = "tama-test-nonexistent"  # the home Wi-Fi the hook's h saves. No such network exists
+TEST_SSID = "tama-test-nonexistent"
 JOINING = re.compile(r"Wi-Fi: online, joining (.+)$")
-JOIN_STALL_MS = 400         # 10a: starting or retrying a join holds no loop longer than this
-JOIN_FAIL_S = 25            # a try gives up within 20 s (JOIN_TIMEOUT_MS), plus margin
-RETRY_FIRST_S = 15          # the wait after the first failed try, doubled after each one
-NTP_S = 30                  # from joining the home Wi-Fi to the clock set over NTP
+JOIN_STALL_MS = 400
+JOIN_FAIL_S = 25
+RETRY_FIRST_S = 15
+NTP_S = 30
 
 
 class Fail(Exception):
@@ -645,7 +645,6 @@ def neglect_recovers(s):
 
 
 def open_wifi_item(s):
-    """Open Settings and move to its Net item (Bright, Volume, Time, Net). Returns [state]."""
     press(s, "A", "Open settings")
     for _ in range(3):
         press(s, "b")
@@ -653,18 +652,16 @@ def open_wifi_item(s):
 
 
 def wake(s):
-    """A dim or dark screen takes the first press only to wake. Spend it on B, which then does
-    nothing else, so the next press acts."""
     if state(s)["power"] != "awake":
         press(s, "b", "Power: awake")
 
 
 def to_mode(s, want):
-    """On the Net item in Settings, press A until `want` runs. Each press starts the next mode in
-    MODES and stops the one before. Returns the lines the presses printed."""
     lines = []
     for _ in range(len(MODES)):
-        mode = state(s)["wifi"]
+        st = state(s)
+        check(st["sel"] == "wifi", f"A acts on the Net item only: {st}")
+        mode = st["wifi"]
         if mode == want:
             return lines
         lines += press(s, "a", MODE_LINE[MODES[(MODES.index(mode) + 1) % len(MODES)]])
@@ -672,8 +669,6 @@ def to_mode(s, want):
 
 
 def set_wifi(s, mode):
-    """Set the Wi-Fi mode from Settings and close Settings, which saves it. Returns the lines the
-    change printed (none if it already ran)."""
     open_wifi_item(s)
     lines = to_mode(s, mode)
     press(s, "p", "Close settings")
@@ -693,10 +688,6 @@ def access_point(lines):
 
 
 def wifi_toggle(s):
-    """Section 12: Settings' Net item starts Local, a WPA2 access point named from the MAC, at
-    192.168.4.1, with more than 60 KB of heap free. Off stops it (two presses, through Online),
-    and each off returns the heap to the same level, so Local and Off leak nothing. The password
-    is made once per Stick. The mode survives a reset in both directions."""
     boot(s, new_pet=False)
     is_state(s, wifi="off", ip="none", sta=0)
     open_wifi_item(s)
@@ -787,12 +778,11 @@ def web_action(s):
 
 
 def online_fails(s, ssid):
-    """Section 14 with a home Wi-Fi that isn't there, from the Net item in Settings. Online starts
-    within JOIN_STALL_MS, fails, and retries after 15 s, then after 30 s, with no stalled loop and
-    heap_min above 60 KB. Off stops it and gives the heap back, and Local works after it."""
+    to_mode(s, "local")  # the first radio start since boot keeps about 20 KB for good (Notes from 8)
     to_mode(s, "off")
     off = state(s)
-    lines = to_mode(s, "online")
+    to_mode(s, "local")
+    lines = press(s, "a", MODE_LINE["online"])  # to_mode's own [state] would swallow this loop's gap
     started = time.time()
     check(any(f"Wi-Fi: online, joining {ssid}" in line for line in lines), f"Online didn't join {ssid}: {lines}")
     switch = is_state(s, wifi="online", ip="none", sta=0)
@@ -822,9 +812,6 @@ def online_fails(s, ssid):
 
 
 def wifi_modes(s):
-    """Section 14: Net steps Off, Local, Online. With a home Wi-Fi that isn't there, Online fails
-    safely and retries (online_fails). The mode survives a reset, and on battery the Stick stops
-    the station before deep sleep, as it does the access point."""
     boot(s, new_pet=False)
     is_state(s, wifi="off", ip="none")
     press(s, "h", f"Setup: saved {TEST_SSID}")
@@ -847,23 +834,23 @@ def wifi_modes(s):
 
 
 def bump_hour(s):
-    """Set clock from the Time item: one more hour. Returns the step in seconds."""
     press(s, "b")
     press(s, "b")
     is_state(s, mode="settings", sel="time")
     edit = next(line for line in press(s, "a", "Clock: edit ") if "Clock: edit " in line)
     hour = int(edit.split()[-1].split(":")[0])
-    delta = ((hour + 1) % 24 - hour) * 3600  # the hour field wraps 23 -> 0 without changing the day
+    delta = ((hour + 1) % 24 - hour) * 3600
     press(s, "a", "Clock: ")
     press(s, "p", f"Clock: set {delta:+d} s")
-    press(s, "b")  # back to the Net item
+    press(s, "b")
     return delta
 
 
 def unbump_hour(s, delta):
-    """From the Net item, undo bump_hour(): 23 more hours wrap the hour back."""
-    for _ in range(3):  # Bright, Volume, Time
+    is_state(s, mode="settings", sel="wifi")
+    for _ in range(3):
         press(s, "b")
+    is_state(s, sel="time")
     press(s, "a", "Clock: edit ")
     s.send("a" * 23)
     press(s, "p", f"Clock: set {-delta:+d} s")
@@ -871,11 +858,6 @@ def unbump_hour(s, delta):
 
 
 def ntp(s):
-    """Section 14: Online sets the clock over NTP, in the time zone from setup, and the pet's last
-    tick moves by the same step. The live half needs the user's own home Wi-Fi saved: with it,
-    Set clock first moves the clock an hour, then Online must put it back within 2 s of this Mac,
-    and the pet must live no hour. Without it, only the offline half runs: a join that fails never
-    touches the clock."""
     boot(s)
     open_wifi_item(s)
     lines = to_mode(s, "online")
@@ -899,9 +881,8 @@ def ntp(s):
 
 
 def ntp_live(s, home):
-    """The live half of ntp: on the Net item, Online already joining `home`."""
     to_mode(s, "off")
-    press(s, "b")  # Bright, then two more to Time
+    press(s, "b")
     delta = bump_hour(s)
     before = state(s)
     to_mode(s, "online")
@@ -911,14 +892,14 @@ def ntp_live(s, home):
     except Fail:
         wake(s)
         to_mode(s, "off")
-        unbump_hour(s, delta)  # leave the user's clock as it was
+        unbump_hour(s, delta)
         raise
     after = state(s)
-    mac = calendar.timegm(time.localtime())  # this Mac's local time, counted as the Stick counts it
+    mac_local_epoch = calendar.timegm(time.localtime())
     step = int(stepped.rsplit("step ", 1)[1].split()[0])
-    s.note("--", f"{joined}; {stepped}; Mac {mac}, Stick {after['epoch']}")
+    s.note("--", f"{joined}; {stepped}; Mac {mac_local_epoch}, Stick {after['epoch']}")
     check(after["clock"] == "ntp", f"clock={after['clock']}")
-    check(abs(after["epoch"] - mac) <= 2, f"the Stick is {after['epoch'] - mac} s off this Mac")
+    check(abs(after["epoch"] - mac_local_epoch) <= 2, f"the Stick is {after['epoch'] - mac_local_epoch} s off this Mac")
     check(after["age"] - before["age"] <= 1, f"the pet lived the step: {before} -> {after}")
     check(after["last"] <= after["epoch"] < after["last"] + 60, f"not caught up to now: {after}")
     check(after["heap_min"] > HEAP_FLOOR, f"heap_min {after['heap_min']} joined")
@@ -926,7 +907,7 @@ def ntp_live(s, home):
     to_mode(s, "off")
     press(s, "p", "Close settings")
     return (f"{joined.split('Wi-Fi: ', 1)[1]}; NTP step {step:+d} s after Set clock {delta:+d} s; Stick"
-            f" {after['epoch'] - mac:+d} s from this Mac; heap_min {after['heap_min']}")
+            f" {after['epoch'] - mac_local_epoch:+d} s from this Mac; heap_min {after['heap_min']}")
 
 
 def esptool(port, *args):
@@ -943,9 +924,6 @@ def sha1(path):
 
 
 def restore_pet(port, log, backup, start_lines, start):
-    """Write the NVS copy back and read it again before any boot: the two must be the same bytes.
-    Then check the first boot finds the user's pet (or, if they had none, starts a new one again)
-    and their settings."""
     out = esptool(port, "write-flash", NVS[0], backup)
     check("Hash of data verified" in out, f"esptool did not verify the write: {out[-300:]}")
     readback = backup.replace("-nvs.bin", "-nvs-readback.bin")
@@ -1003,32 +981,35 @@ def main():
         start_lines = first_boot(s)
         start = state(s)
         s.note("--", f"start {start}")
-        if start["wifi"] != "off":  # Local keeps the Stick awake: the power recipes need it off
+        if start["wifi"] != "off":
             set_wifi(s, "off")
         results = []
-        for name, fn in (("pet-actions", lambda: pet_actions(s)),
-                         ("action-bar", lambda: action_bar(s)),
-                         ("action-bar-timeout", lambda: action_bar_timeout(s)),
-                         ("pet-stats", lambda: pet_stats(s)),
-                         ("pet-sick", lambda: pet_sick(s)),
-                         ("stats-screen", lambda: stats_screen(s)),
-                         ("save-catchup", lambda: save_catchup(s)),
-                         ("save-triggers", lambda: save_triggers(s)),
-                         ("set-clock", lambda: set_clock(s)),
-                         ("power-idle", lambda: power_idle(s)),
-                         ("power-sleep", lambda: power_sleep(s)),
-                         ("power-care", lambda: power_care(s)),
-                         ("egg", lambda: egg(s)),
-                         ("grow-and-neglect", lambda: grow_and_neglect(s)),
-                         ("neglect-recovers", lambda: neglect_recovers(s)),
-                         ("wifi-toggle", lambda: wifi_toggle(s)),
-                         ("wifi-sleep", lambda: wifi_sleep(s)),
-                         ("web-action", lambda: web_action(s)),
-                         ("ntp", lambda: ntp(s)),  # before wifi-modes, whose h replaces the home Wi-Fi
-                         ("wifi-modes", lambda: wifi_modes(s)),
-                         ("settings", lambda: settings_cycle(s, start)),
-                         ("settings-persistence", lambda: persistence(s, start)),
-                         ("settings-hold-a-closes", lambda: hold_a_closes(s))):
+        recipes = (("pet-actions", lambda: pet_actions(s)),
+                   ("action-bar", lambda: action_bar(s)),
+                   ("action-bar-timeout", lambda: action_bar_timeout(s)),
+                   ("pet-stats", lambda: pet_stats(s)),
+                   ("pet-sick", lambda: pet_sick(s)),
+                   ("stats-screen", lambda: stats_screen(s)),
+                   ("save-catchup", lambda: save_catchup(s)),
+                   ("save-triggers", lambda: save_triggers(s)),
+                   ("set-clock", lambda: set_clock(s)),
+                   ("power-idle", lambda: power_idle(s)),
+                   ("power-sleep", lambda: power_sleep(s)),
+                   ("power-care", lambda: power_care(s)),
+                   ("egg", lambda: egg(s)),
+                   ("grow-and-neglect", lambda: grow_and_neglect(s)),
+                   ("neglect-recovers", lambda: neglect_recovers(s)),
+                   ("wifi-toggle", lambda: wifi_toggle(s)),
+                   ("wifi-sleep", lambda: wifi_sleep(s)),
+                   ("web-action", lambda: web_action(s)),
+                   ("ntp", lambda: ntp(s)),
+                   ("wifi-modes", lambda: wifi_modes(s)),
+                   ("settings", lambda: settings_cycle(s, start)),
+                   ("settings-persistence", lambda: persistence(s, start)),
+                   ("settings-hold-a-closes", lambda: hold_a_closes(s)))
+        names = [name for name, _ in recipes]
+        assert names.index("ntp") < names.index("wifi-modes"), "wifi-modes' h replaces the home Wi-Fi ntp needs"
+        for name, fn in recipes:
             if only and name not in only:
                 continue
             try:

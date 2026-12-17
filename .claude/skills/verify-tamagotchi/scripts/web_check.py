@@ -46,7 +46,7 @@ FIELDS = ("stage", "form", "full", "happy", "hyg", "energy", "poops", "asleep", 
 ONLINE_URL = "http://captive.apple.com/hotspot-detect.html"  # what macOS itself checks
 BURST = 20
 POLL_S = 0.5  # the page polls every 3 s. The timing check polls six times as often
-FAKE_PASS = "fake-pass-for-10a"  # the setup form's Wi-Fi password. It must never show on serial
+FAKE_PASS = "fake-pass-for-10a"
 SETUP = {"ssid": TEST_SSID, "pass": FAKE_PASS, "host": "", "user": "", "key": "",
          "tz": "PST8PDT,M3.2.0,M11.1.0"}
 
@@ -66,9 +66,7 @@ def post(s, body, path="/api/action", ctype="application/json"):
     return curl(s, "-X", "POST", "-H", f"Content-Type: {ctype}", "--data-binary", body, URL + path)
 
 
-def post_form(s, body):
-    """POST /api/setup with a form read from a file, so the transcript names the file and never
-    shows the password in it."""
+def post_form_body_unlogged(s, body):
     with tempfile.NamedTemporaryFile("w", suffix=".form", delete=False) as f:
         f.write(body)
     try:
@@ -252,7 +250,7 @@ def checks(s, results):
         ]
         wrong = []
         for label, form, want, line in cases:
-            got = post_form(s, form)[0]
+            got = post_form_body_unlogged(s, form)[0]
             lines = serial_lines(s)
             if got != want or not any(f"Setup: {want} {line}" in l for l in lines):
                 wrong.append(f"{label}: {got}, want {want} and 'Setup: {want} {line}': {lines}")
@@ -262,7 +260,7 @@ def checks(s, results):
         if status != 405:
             wrong.append(f"GET /api/setup: {status}")
         check(not wrong, "; ".join(wrong))
-        status, _, body = post_form(s, good)
+        status, _, body = post_form_body_unlogged(s, good)
         lines = serial_lines(s)
         check(status == 200 and json.loads(body) == {"saved": True}, f"POST a good setup: {status} {body}")
         check(any(f"Setup: saved {TEST_SSID}, tz {SETUP['tz']}" in l for l in lines), f"not saved: {lines}")
@@ -401,7 +399,7 @@ def main():
                 except Fail as e:
                     s.note("!!", f"couldn't turn the Stick's Wi-Fi off: {e}")
                 results.append(("mac-network", *rejoin(s, dev, name, before_gateway)))
-        try:  # a reset ends phone_keeps_awake's u and f, so Online's waits don't end in deep sleep
+        try:
             boot(s, new_pet=False)
             open_wifi_item(s)
             results.append(("online-fails-safely", "PASS", online_fails(s, TEST_SSID)))
