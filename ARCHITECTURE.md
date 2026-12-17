@@ -711,7 +711,7 @@ Milestone 10 lets you open the pet's page from anywhere, not only on the Stick's
 ```mermaid
 flowchart LR
     PHONE["📱 Phone browser"] -- "HTTPS: the page" --> PAGES["GitHub Pages<br/>index.html · app.js · mqtt.min.js"]
-    PHONE -- "MQTT over secure WebSocket<br/>(wss, port 8884)" --> BROKER["HiveMQ Cloud<br/>Serverless (free)"]
+    PHONE -- "MQTT over secure WebSocket<br/>(wss, port 8084, path /mqtt)" --> BROKER["EMQX Cloud<br/>Serverless (free)"]
     STICK["🟧 Stick on home Wi-Fi<br/>(station mode)"] -- "MQTT over TLS<br/>(port 8883)" --> BROKER
 
     classDef out fill:#6b21a8,stroke:#c084fc,color:#fff
@@ -737,7 +737,7 @@ MQTT is the usual messaging protocol for small devices. Each side connects out t
 | Piece | Service | Free tier (check at sign-up, tiers change) | Why this one |
 |---|---|---|---|
 | The page | GitHub Pages | Free for public repos, with HTTPS | It lives in this repo. A workflow publishes `data/` on each push to `main` |
-| Messages | HiveMQ Cloud Serverless | About 100 connections and 10 GB a month, no credit card | Retained messages hold the last state, and persistent sessions hold queued actions, so no database is needed. The browser speaks MQTT over WebSocket, so no server code is needed |
+| Messages | EMQX Cloud Serverless | A monthly allowance of session minutes and traffic, far above one Stick and one phone, no credit card | Retained messages hold the last state, and persistent sessions hold queued actions, so no database is needed. The browser speaks MQTT over WebSocket, so no server code is needed. It replaced HiveMQ Cloud Serverless, which was retired before 10b |
 
 **Decision: a broker and a static page. No backend, database, or user accounts.** An earlier proposal used Vercel functions and Supabase. With one owner, those add two accounts and server code. They would store nothing that retained messages and sessions don't already hold. If the pet ever gets more than one owner, accounts can be added in front of the broker without touching the firmware.
 
@@ -756,11 +756,12 @@ An enum `WifiMode {Off, Local, Online}` replaces `bool wifi` in `Settings`. The 
 
 In 10a, Online joins and sets the clock, with no broker yet. A join that fails waits 15 s, then 30 s, doubling up to 10 min, and Settings shows why: not found, bad password, or no answer. Joining never holds the loop: `esp_wifi_connect()` returns at once, and `netUpdate()` checks for an address each pass.
 
-**Setup, with no secrets in the repo.** You create the HiveMQ cluster and two credentials in its web console: `stick` and `phone`. Then you switch the Stick to Local, join its network, and open its page. A new setup form takes your home Wi-Fi name and password, the broker's host name, the `stick` credential, and a time zone. `POST /api/setup` saves them in NVS. Only someone who can read the Stick's screen knows the password of its network, so only they can reach the form. As built, the form posts a URL-encoded form body (`ssid`, `pass`, `host`, `user`, `key`, `tz`), which the browser encodes with `URLSearchParams`. Six text fields need no JSON parser, only percent decoding. The online page asks for the broker host and the `phone` credential once and keeps them in the browser's `localStorage`. Nothing secret is in the repo or on GitHub Pages.
+**Setup, with no secrets in the repo.** You create the EMQX Serverless deployment and two credentials in its web console: `stick` and `phone`. Then you switch the Stick to Local, join its network, and open its page. A new setup form takes your home Wi-Fi name and password, the broker's host name, the `stick` credential, and a time zone. `POST /api/setup` saves them in NVS. Only someone who can read the Stick's screen knows the password of its network, so only they can reach the form. As built, the form posts a URL-encoded form body (`ssid`, `pass`, `host`, `user`, `key`, `tz`), which the browser encodes with `URLSearchParams`. Six text fields need no JSON parser, only percent decoding. The online page asks for the broker host and the `phone` credential once and keeps them in the browser's `localStorage`. Nothing secret is in the repo or on GitHub Pages.
 
 **Security.**
 
-- **TLS everywhere.** The Stick checks the broker's certificate against the ISRG Root X1 certificate (Let's Encrypt's root, which is public) built into the firmware. It never turns verification off.
+- **TLS everywhere.** The Stick checks the broker's certificate against DigiCert Global Root G2, a public root built into the firmware (`include/broker_ca.h`). The chain is `*.aka.eu-central-1.emqxsl.com`, then DigiCert Encryption Everywhere DV TLS CA - G2, then that root. It never turns verification off. The certificate's dates are not checked, because this framework builds mbedTLS without `CONFIG_MBEDTLS_HAVE_TIME_DATE`, so the Stick needs no clock before it connects.
+- **Serial never shows the broker.** Neither build prints the broker's host, user, or password. The host's first label is the deployment's id.
 - **The cluster is yours alone.** A client without one of your two credentials can't connect. You can revoke either credential in the console at any time.
 - **One parser.** An action from the broker goes through the same parser as `POST /api/action`: exactly `{"action":"<key>"}`, 64 bytes at most. Anything else is dropped and logged.
 - **The setup form is bounded too.** `POST /api/setup` keeps 256 bytes at most and checks each field's length after decoding: the Wi-Fi name 32 bytes, its password empty or 8 to 63. Neither password is ever printed on serial, in either build.
@@ -774,7 +775,7 @@ In 10a, Online joins and sets the clock, with no broker yet. A join that fails w
 - The estimate is 4 to 6 s at about 120 mA per check-in, so about 0.2 mAh, or 5 mAh a day (inferred). 10b measures it.
 - So on battery, the page can be up to an hour old, and an action you send applies within the hour. On USB it is live. The page says which.
 
-**Decision: the MQTT client runs in the loop, like the web server.** `PubSubClient` is synchronous, so `netUpdate()` calls its `loop()` each pass, and `PetState` keeps one writer. The cost: a TLS connect blocks the loop for an estimated 1 to 2 s. Connects happen at boot, at the dark timer wake, or after a reconnect delay that backs off from 15 s to 10 min, and never during a scene. If 10b measures a stall that people notice, the connect moves to its own task.
+**Decision: the MQTT client runs in the loop, like the web server.** `PubSubClient` is synchronous, so `netUpdate()` calls its `loop()` each pass, and `PetState` keeps one writer. The cost: a TLS connect blocks the loop for an estimated 1 to 2 s. Connects happen at boot, at the dark timer wake, or after a reconnect delay that backs off from 15 s to 10 min, and never during a scene. If 10b measures a stall that people notice, the connect moves to its own task. As built, the TCP connect, the TLS handshake, and the wait for CONNACK are each capped at 3 s, so a broker that doesn't answer can't hold the loop longer than that per step. The live stall is not measured yet (Notes from 10b).
 
 **The clock gets fixed too.** Online can reach the internet's time servers, so it sets the RTC with `configTzTime()` and the time zone from setup. Set clock stays for Local and Off. This closes the NTP gap from the M5 and M8 notes. As built, `configTzTime()` sets the zone and starts SNTP once the Stick has an address. At each sync (the first, then every 3 hours, ESP-IDF's `CONFIG_LWIP_SNTP_UPDATE_DELAY`), `main` writes the local time through `setClock()`, the path Set clock uses, and the pet's last tick moves by the same step, so a clock fix neither ages the pet nor sends it back in time. Not yet seen live: it needs the operator's home Wi-Fi.
 
