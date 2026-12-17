@@ -270,7 +270,8 @@ const uint8_t ICON_POOP[ICON_SIZE][ICON_SIZE] = {
 };
 
 // Scene props, drawn x3 centered on their point: the same format, with PROP_PALETTE.
-// The fish's blue is in no other palette, so a screenshot can find the fish by its color.
+// The fish's blue, and each key color below it, is in no other palette, so a screenshot can find
+// the prop by its color. Each key color's box is centered on its sprite.
 
 constexpr int PROP_SCALE = 3;
 
@@ -282,6 +283,19 @@ const uint16_t PROP_PALETTE[] = {
   0x2AD5,  // 4 D fish tail rgb(40, 90, 170)
   0xF7BD,  // 5 W bone rgb(245, 245, 235)
   0xFB72,  // 6 H heart rgb(250, 110, 150)
+  0xCC68,  // 7 C cookie rgb(205, 140, 70)
+  0x5983,  // 8 c chocolate chip rgb(90, 50, 30)
+  0xE146,  // 9 R ball red rgb(230, 40, 50), key color
+  0xFF27,  // 10 Y sparkle and sunray rgb(255, 230, 60)
+  0xAF1F,  // 11 U bubble rgb(170, 225, 255)
+  0xF645,  // 12 S sponge rgb(245, 200, 40), key color
+  0xBC62,  // 13 s sponge hole rgb(190, 140, 20)
+  0xF754,  // 14 M moon rgb(245, 235, 160), key color
+  0xCE5F,  // 15 Z sleep z rgb(200, 200, 255)
+  0xFD43,  // 16 O sun rgb(255, 170, 30), key color
+  0xEA8F,  // 17 P pill rgb(235, 80, 120), key color
+  0x3E4B,  // 18 G green plus rgb(60, 200, 90)
+  0xD8E3,  // 19 X red cross rgb(220, 30, 30), key color
 };
 
 const uint8_t PROP_FISH[7][13] = {
@@ -320,14 +334,119 @@ const uint8_t PROP_HEART[7][7] = {
   {0,0,0,6,0,0,0},  // ...H...
 };
 
+const uint8_t PROP_COOKIE[7][7] = {
+  {0,1,1,1,1,1,0},  // .KKKKK.
+  {1,7,7,8,7,7,1},  // KCCcCCK
+  {1,7,8,7,7,7,1},  // KCcCCCK
+  {1,7,7,7,8,7,1},  // KCCCcCK
+  {1,8,7,7,7,7,1},  // KcCCCCK
+  {1,7,7,8,7,7,1},  // KCCcCCK
+  {0,1,1,1,1,1,0},  // .KKKKK.
+};
+
+const uint8_t PROP_BALL[7][7] = {
+  {0,0,1,1,1,0,0},  // ..KKK..
+  {0,1,9,9,5,1,0},  // .KRRWK.
+  {1,9,9,5,5,9,1},  // KRRWWRK
+  {1,9,5,5,9,9,1},  // KRWWRRK
+  {1,5,5,9,9,9,1},  // KWWRRRK
+  {0,1,9,9,9,1,0},  // .KRRRK.
+  {0,0,1,1,1,0,0},  // ..KKK..
+};
+
+const uint8_t PROP_SPARKLE[5][5] = {
+  {0,0,10,0,0},     // ..Y..
+  {0,0,10,0,0},     // ..Y..
+  {10,10,5,10,10},  // YYWYY
+  {0,0,10,0,0},     // ..Y..
+  {0,0,10,0,0},     // ..Y..
+};
+
+const uint8_t PROP_BUBBLE[5][5] = {
+  {0,11,11,11,0},  // .UUU.
+  {11,5,0,0,11},   // UW..U
+  {11,0,0,0,11},   // U...U
+  {11,0,0,0,11},   // U...U
+  {0,11,11,11,0},  // .UUU.
+};
+
+const uint8_t PROP_SPONGE[7][11] = {
+  {1,1,1,1,1,1,1,1,1,1,1},             // KKKKKKKKKKK
+  {1,12,12,12,12,12,12,12,12,12,1},    // KSSSSSSSSSK
+  {1,12,13,12,12,12,12,13,12,12,1},    // KSsSSSSsSSK
+  {1,12,12,12,13,12,12,12,12,12,1},    // KSSSsSSSSSK
+  {1,12,13,12,12,12,12,12,13,12,1},    // KSsSSSSSsSK
+  {1,12,12,12,12,12,12,12,12,12,1},    // KSSSSSSSSSK
+  {1,1,1,1,1,1,1,1,1,1,1},             // KKKKKKKKKKK
+};
+
+const uint8_t PROP_MOON[7][7] = {
+  {0,0,1,1,1,0,0},     // ..KKK..
+  {0,1,14,14,14,1,0},  // .KMMMK.
+  {1,14,14,1,1,0,0},   // KMMKK..
+  {1,14,1,0,0,0,0},    // KMK....
+  {1,14,14,1,1,0,0},   // KMMKK..
+  {0,1,14,14,14,1,0},  // .KMMMK.
+  {0,0,1,1,1,0,0},     // ..KKK..
+};
+
+const uint8_t PROP_ZZ[7][7] = {
+  {15,15,15,15,0,0,0},  // ZZZZ...
+  {0,0,15,0,0,0,0},     // ..Z....
+  {0,15,0,0,0,0,0},     // .Z.....
+  {15,15,15,15,0,0,0},  // ZZZZ...
+  {0,0,0,0,15,15,15},   // ....ZZZ
+  {0,0,0,0,0,15,0},     // .....Z.
+  {0,0,0,0,15,15,15},   // ....ZZZ
+};
+
+const uint8_t PROP_SUN[7][7] = {
+  {10,0,0,10,0,0,10},     // Y..Y..Y
+  {0,0,16,16,16,0,0},     // ..OOO..
+  {0,16,16,16,16,16,0},   // .OOOOO.
+  {10,16,16,16,16,16,10}, // YOOOOOY
+  {0,16,16,16,16,16,0},   // .OOOOO.
+  {0,0,16,16,16,0,0},     // ..OOO..
+  {10,0,0,10,0,0,10},     // Y..Y..Y
+};
+
+const uint8_t PROP_PILL[5][7] = {
+  {0,1,1,1,1,1,0},        // .KKKKK.
+  {1,5,17,17,17,17,1},    // KWPPPPK
+  {1,17,17,17,17,17,1},   // KPPPPPK
+  {1,17,17,17,17,17,1},   // KPPPPPK
+  {0,1,1,1,1,1,0},        // .KKKKK.
+};
+
+const uint8_t PROP_PLUS[5][5] = {
+  {0,0,18,0,0},       // ..G..
+  {0,0,18,0,0},       // ..G..
+  {18,18,18,18,18},   // GGGGG
+  {0,0,18,0,0},       // ..G..
+  {0,0,18,0,0},       // ..G..
+};
+
+const uint8_t PROP_CROSS[7][7] = {
+  {19,19,0,0,0,19,19},     // XX...XX
+  {19,19,19,0,19,19,19},   // XXX.XXX
+  {0,19,19,19,19,19,0},    // .XXXXX.
+  {0,0,19,19,19,0,0},      // ..XXX..
+  {0,19,19,19,19,19,0},    // .XXXXX.
+  {19,19,19,0,19,19,19},   // XXX.XXX
+  {19,19,0,0,0,19,19},     // XX...XX
+};
+
 struct PropSprite { const uint8_t* pixels; uint8_t w, h; };
 
 template <int H, int W>
 constexpr PropSprite propSprite(const uint8_t (&pixels)[H][W]) { return {&pixels[0][0], W, H}; }
 
 constexpr PropSprite PROP_SPRITES[] = {  // in Prop order
-  propSprite(PROP_FISH), propSprite(PROP_FISH_BITTEN), propSprite(PROP_BONES), propSprite(PROP_HEART)};
-static_assert(std::size(PROP_SPRITES) == static_cast<int>(Prop::Heart) + 1, "one sprite per Prop");
+  propSprite(PROP_FISH), propSprite(PROP_FISH_BITTEN), propSprite(PROP_BONES), propSprite(PROP_HEART),
+  propSprite(PROP_COOKIE), propSprite(PROP_BALL), propSprite(PROP_SPARKLE), propSprite(PROP_BUBBLE),
+  propSprite(PROP_SPONGE), propSprite(PROP_MOON), propSprite(PROP_ZZ), propSprite(PROP_SUN),
+  propSprite(PROP_PILL), propSprite(PROP_PLUS), propSprite(PROP_CROSS)};
+static_assert(std::size(PROP_SPRITES) == static_cast<int>(Prop::Cross) + 1, "one sprite per Prop");
 
 // The kitten's faces: the pixels each one changes in CAT_PIXELS, drawn over it with the form's palette.
 
@@ -352,8 +471,23 @@ const FacePixel FACE_HAPPY[] = {  // both eyes shut in a smile: the left eye, th
   {22, 15, 2}, {23, 15, 2}, {24, 15, 2},                            // .OOO.
 };
 
+const FacePixel FACE_SOUR[] = {  // both eyes squeezed shut, > <: the left eye, then the right
+  {7, 11, 1}, {8, 11, 2}, {9, 11, 2},                               // .KOO.
+  {6, 12, 2}, {7, 12, 2}, {8, 12, 1}, {9, 12, 2}, {10, 12, 2},      // OOKOO
+  {6, 13, 2}, {7, 13, 2}, {8, 13, 2}, {9, 13, 1}, {10, 13, 2},      // OOOKO
+  {6, 14, 2}, {7, 14, 2}, {8, 14, 1}, {9, 14, 2}, {10, 14, 2},      // OOKOO
+  {7, 15, 1}, {8, 15, 2}, {9, 15, 2},                               // .KOO.
+  {22, 11, 2}, {23, 11, 2}, {24, 11, 1},                            // .OOK.
+  {21, 12, 2}, {22, 12, 2}, {23, 12, 1}, {24, 12, 2}, {25, 12, 2},  // OOKOO
+  {21, 13, 2}, {22, 13, 1}, {23, 13, 2}, {24, 13, 2}, {25, 13, 2},  // OKOOO
+  {21, 14, 2}, {22, 14, 2}, {23, 14, 1}, {24, 14, 2}, {25, 14, 2},  // OOKOO
+  {22, 15, 2}, {23, 15, 2}, {24, 15, 1},                            // .OOK.
+};
+
 struct FaceSprite { const FacePixel* pixels; uint8_t n; };
 
+// Shut lists no pixels: pet_screen draws it as the blink's closed eyes.
 constexpr FaceSprite FACES[] = {  // in Face order
-  {nullptr, 0}, {FACE_MOUTH_OPEN, std::size(FACE_MOUTH_OPEN)}, {FACE_HAPPY, std::size(FACE_HAPPY)}};
-static_assert(std::size(FACES) == static_cast<int>(Face::Happy) + 1, "one face per Face");
+  {nullptr, 0}, {FACE_MOUTH_OPEN, std::size(FACE_MOUTH_OPEN)}, {FACE_HAPPY, std::size(FACE_HAPPY)},
+  {FACE_SOUR, std::size(FACE_SOUR)}, {nullptr, 0}};
+static_assert(std::size(FACES) == static_cast<int>(Face::Shut) + 1, "one face per Face");

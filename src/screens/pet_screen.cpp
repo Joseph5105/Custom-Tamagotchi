@@ -17,6 +17,8 @@ constexpr int BOB_PX = 3;                 // idle bob moves it down this far
 constexpr int HOP_PX = 12;                // a hop lifts it this far
 constexpr uint16_t BG = lgfx::color565(30, 35, 60);         // soft night blue
 constexpr uint16_t BG_ASLEEP = lgfx::color565(12, 14, 26);  // lights off while the pet sleeps
+constexpr uint16_t BG_DIM[] = {BG, lgfx::color565(24, 28, 49), lgfx::color565(18, 21, 37), BG_ASLEEP};
+static_assert(sizeof(BG_DIM) / sizeof(BG_DIM[0]) == DIM_MAX + 1, "one background per dim step");
 
 // 10x10 icons drawn x2: the action bar, need cues along the top, poops along the bottom
 constexpr int ICON_SCALE = 2;
@@ -34,6 +36,8 @@ static_assert(CAT_TOP - HOP_PX >= CUE_TOP + ICON_PX && CAT_TOP + BOB_PX + SPR_H 
               "the kitten stays below the need cues and above the bar");
 static_assert(CAT_TOP + BOB_PX + SPR_H <= POOP_TOP && POOP_TOP + ICON_PX <= 240,
               "the poops sit between the kitten and the bottom edge");
+static_assert(PROP_FLOOR <= 240 - BAR_H && PROP_FLOOR <= POOP_TOP,
+              "scene props stay clear of the action bar and the poops, so neither covers the other");
 
 // How each form is drawn: a sprite, its palette, and its size. The kitten grows by its scale.
 struct Look {
@@ -122,10 +126,10 @@ static int nextShown(int i) {
   return i;
 }
 
-// The pet in its form, standing on `bottom`, with its face drawn over the sprite
-static void drawPet(int bottom, bool eyesClosed, Face face) {
+// The pet in its form, dx right of center and standing on `bottom`, with its face drawn over the sprite
+static void drawPet(int dx, int bottom, bool eyesClosed, Face face) {
   const Look& look = LOOKS[static_cast<uint8_t>(pet.form)];
-  const int left = (SCREEN_W - look.w * look.scale) / 2;
+  const int left = (SCREEN_W - look.w * look.scale) / 2 + dx;
   const int top = bottom - look.h * look.scale;
   for (int y = 0; y < look.h; y++) {
     for (int x = 0; x < look.w; x++) {
@@ -208,8 +212,10 @@ static void drawCondition() {
 }
 
 #ifdef TAMA_TEST_HOOK
-static const char* const PROP_NAMES[] = {"fish", "bitten", "bones", "heart"};  // in Prop order
-static_assert(sizeof(PROP_NAMES) / sizeof(PROP_NAMES[0]) == static_cast<int>(Prop::Heart) + 1,
+static const char* const PROP_NAMES[] = {  // in Prop order
+  "fish", "bitten", "bones", "heart", "cookie", "ball", "sparkle", "bubble", "sponge", "moon", "zz", "sun",
+  "pill", "plus", "cross"};
+static_assert(sizeof(PROP_NAMES) / sizeof(PROP_NAMES[0]) == static_cast<int>(Prop::Cross) + 1,
               "one name per Prop");
 
 // The shot header's fields for the scene frame about to be pushed: at=<ms> props=<name>:<x>,<y>/...
@@ -230,21 +236,24 @@ const Scene* petScene(uint32_t nowMs) {
 }
 
 static void redraw(uint32_t now) {
-  canvas.fillScreen(pet.asleep ? BG_ASLEEP : BG);
-  drawCondition();
+  const uint8_t restDim = pet.asleep ? DIM_MAX : 0;
   if (petScene(now)) {
     const Look& look = LOOKS[static_cast<uint8_t>(pet.form)];
     const uint32_t at = now - sceneStart;
     const Pose pose = sceneAt(*scene, at, kittenAnchors(look.scale));
-    drawPet(PET_BOTTOM + pose.dy, false, pose.face);  // the face owns the eyes: no blink
+    canvas.fillScreen(BG_DIM[pose.dim == DIM_REST ? restDim : pose.dim]);
+    drawCondition();
+    drawPet(pose.dx, PET_BOTTOM + pose.dy, pose.face == Face::Shut, pose.face);  // the face owns the eyes
     for (int i = 0; i < pose.nProps; i++) drawProp(pose.props[i]);
 #ifdef TAMA_TEST_HOOK
     noteShot(at, pose);
 #endif
   } else {
+    canvas.fillScreen(BG_DIM[restDim]);
+    drawCondition();
     int y = bobUp ? BOB_PX : 0;
     if (now < hopUntil) y = -HOP_PX;
-    drawPet(PET_BOTTOM + y, pet.asleep || now < blinkUntil, Face::Normal);
+    drawPet(0, PET_BOTTOM + y, pet.asleep || now < blinkUntil, Face::Normal);
   }
   if (barShown) drawBar();
   displayPush();
@@ -255,21 +264,21 @@ static void hideBar(const char* why) {
   Serial.printf("Bar: hide (%s)\n", why);
 }
 
+static void startScene(const Scene& s, uint32_t nowMs) {
+  if (!onScreen) return;
+  scene = &s;
+  sceneStart = nowMs;
+}
+
 void petAct(Action a, uint32_t nowMs) {
   if (!petApply(pet, a)) {
     soundTone(300, 150);                  // low buzz: the pet won't do that now
+    if (pet.form != Form::Egg) startScene(REFUSED, nowMs);  // an egg has no head to shake
     Serial.printf("Action: %s (refused)\n", actionName(a));
     return;
   }
   soundPlay(ACTION_JINGLES[static_cast<uint8_t>(a)]);
-  if (const Scene* s = actionScene(a)) {
-    if (onScreen) {
-      scene = s;
-      sceneStart = nowMs;
-    }
-  } else {
-    hopUntil = nowMs + 200;
-  }
+  startScene(actionScene(a), nowMs);
   Serial.printf("Action: %s\n", actionName(a));
 }
 
@@ -360,7 +369,7 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
     Serial.println("BtnPWR: squeak");
   }
 
-  // Redraw when a hop or blink starts or ends. A web action's hop starts outside update().
+  // Redraw when a hop or blink starts or ends
   bool animating = now < hopUntil || now < blinkUntil;
   if (animating != wasAnimating) dirty = true;
   wasAnimating = animating;

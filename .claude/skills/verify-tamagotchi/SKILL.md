@@ -50,6 +50,7 @@ Run everything from the repo root. `drive.py` finds the first `/dev/cu.usbserial
    PLATFORMIO_SETTING_ENABLE_TELEMETRY=no ~/.platformio/penv/bin/pio run -e m5stick-c-test -t upload
    ```
    Ready when the output ends with `[SUCCESS]`. Flashing resets the Stick.
+   The test build is silent. `soundVolume()` keeps the speaker at volume 0, while the Volume setting is stored, saved and reported (`[state] vol=`) as usual. Melodies still run on their own clock, so `sound=` reads 1 while one plays. To hear a jingle, flash the normal build.
 3. Wait for boot: `DRIVE --reset 'send:?' 'expect:[state] mode=pet'`.
 
 For a compile-only check without the device, use `pio run -e m5stick-c -e m5stick-c-test`. It proves the code builds and nothing more.

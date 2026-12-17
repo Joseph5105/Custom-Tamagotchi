@@ -808,9 +808,9 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 | **6** ✅ | Dim, screen off, deep sleep, timer wake | `power` | Device: after the idle timeouts, serial shows `sleep`, then on button A `Booted` + catch-up. Battery % measured over a night. *Built and checked with the timer wake and a reset in place of button A. Button A and the night's battery still need a person (Notes from 6)* |
 | **7** ✅ | Evolution, jingles | evolution table in `pet`, `sound`, new sprites | Native: a scripted 6-day tick sequence reaches Adult and the right form for a given mistake count. Device: the jingle plays without stalling the loop (bob stays at 500 ms). *Built and checked. The sound and the look of each form need a person (Notes from 7)* |
 | **8** ✅ | Wi-Fi companion app | `net`, `web_api`, `data/` (in the firmware, not LittleFS) | Device: `curl http://192.168.4.1/api/pet` returns the same stats as `[state]`. POST Feed changes both. Free heap stays > 60 KB with Wi-Fi on. *Built and checked. The page on a phone needs a person (Notes from 8)* |
-| **9a** | Screenshot hook. No visible change | `input`, `display`, `tools/shot.py` | Device: a shot of a new pet decodes to a PNG with the eye and background colors where they belong. Regress passes |
-| **9b** | Scene engine and the Feed scene | new `anim`, `pet_screen`, `sprites.h`, `test/test_anim/` | Native: the fish reaches the mouth at 550 ms. Device: shots during Feed match `sceneAt()`, and `fps` ≥ 20 |
-| **9c** | The other scenes | `anim` rows, `sprites.h` | Native: each scene's key moment. Device: two matched shots per scene. The operator watches every scene |
+| **9a** ✅ | Screenshot hook. No visible change | `input`, `display`, `tools/shot.py` | Device: a shot of a new pet decodes to a PNG with the eye and background colors where they belong. Regress passes |
+| **9b** ✅ | Scene engine and the Feed scene | new `anim`, `pet_screen`, `sprites.h`, `test/test_anim/` | Native: the fish reaches the mouth at 550 ms. Device: shots during Feed match `sceneAt()`, and `fps` ≥ 20 |
+| **9c** ✅ | The other scenes | `anim` rows, `sprites.h` | Native: each scene's key moment. Device: two matched shots per scene. The operator watches every scene. *Built and checked from screenshots. Watching the motion and hearing the jingles need a person (Notes from 9c)* |
 | **10a** | Wi-Fi Off / Local / Online, home Wi-Fi setup, NTP | `settings`, `net`, `web_api`, `storage`, `clock`, `data/` | Device: Online gives `ip=<home address>` and `clock=ntp` within 2 s of the Mac's clock. `heap_min` > 60 KB |
 | **10b** | MQTT link: state, actions, online, the hourly check-in | `net`, `main`, `web_api` | Device: a broker client reads the stats in `[state]`, and its Feed plays on the Stick, across a sleep too. `heap_min` > 60 KB, a check-in ≤ 8 s |
 | **10c** | The page on GitHub Pages | `data/app.js`, `web/`, `.github/workflows/pages.yml` | Live: from the Pages URL in a browser, Feed reaches the Stick in ≤ 3 s while it is awake, and the page shows "last seen" while it sleeps |
@@ -998,14 +998,26 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 #### 9c. The other scenes
 
-- [ ] Depends on: 9b.
-- [ ] Edits: `src/anim.cpp` (the `SCENES` rows), `include/sprites.h` (the props), `test/test_anim/`, recipes `scene-play`, `scene-clean`, `scene-sleep`, `scene-medicine`, and `scene-refused`.
-- [ ] Builds: the Snack, Play, Clean, Sleep, Wake, Medicine, and Refused scenes from the § 13 table.
-- [ ] You see: every action plays its scene.
-- [ ] Unit: one test per scene for the moment the storyboard promises. The ball is above the head anchor at 600 ms, the sponge crosses the kitten by 1000 ms, and Sleep's `dim` reaches 3 by 900 ms.
-- [ ] Live: a recipe per scene drives the action and takes two shots, each matched with `sceneAt()`. The Refused recipe feeds a sleeping pet. Regress passes.
-- [ ] Perf: at least 20 `fps` in every scene. Flash grows less than 25 KB over 9b.
+- [x] Depends on: 9b.
+- [x] Edits: `src/anim.cpp` (the `SCENES` rows), `include/sprites.h` (the props), `test/test_anim/`, recipes `scene-play`, `scene-clean`, `scene-sleep`, `scene-medicine`, and `scene-refused`.
+- [x] Builds: the Snack, Play, Clean, Sleep, Wake, Medicine, and Refused scenes from the § 13 table.
+- [x] You see: every action plays its scene.
+- [x] Unit: one test per scene for the moment the storyboard promises. The ball is above the head anchor at 600 ms, the sponge crosses the kitten by 1000 ms, and Sleep's `dim` reaches 3 by 900 ms.
+- [x] Live: a recipe per scene drives the action and takes two shots, each matched with `sceneAt()`. The Refused recipe feeds a sleeping pet. Regress passes.
+- [x] Perf: at least 20 `fps` in every scene. Flash grows less than 25 KB over 9b.
 - [ ] Review: the operator watches every scene on the Stick and hears each jingle with it.
+
+**Notes from 9c.**
+
+- The rows. Snack, Play, Clean, Sleep, Wake, Medicine and Refused join Feed in `src/anim.cpp`, with 11 new props in `include/sprites.h` (cookie, ball, sparkle, bubble, sponge, moon, Zz, sun, pill, plus, cross), each 13x7 or smaller, odd-sized, from the one `PROP_PALETTE`. Each scene's key prop has a color no other sprite uses, centered on its sprite, so a shot finds it.
+- Where the code differs from the plan. The enums gained what the scenes use: `Anchor::Screen` (the moon and the sun), faces `Sour` and `Shut`, `Beat::dx` and `Beat::dim`, and props `Zz` and `Plus`, which § 13's list lacked. Shut lists no pixels: `pet_screen` draws it as the blink's closed eyes. `dim` defaults to `DIM_REST`, the pet's own light, so only Sleep and Wake step the background (`BG_DIM`, four steps from `BG` to `BG_ASLEEP`), and a sleeping pet that refuses stays dark. With every action a scene, `actionScene()` returns a reference and the actions no longer hop (A's short press still does). Refused is `REFUSED`, outside the Action table. An Egg only buzzes, since its sprite has no head to shake. Clean's poops vanish at once, because the stats change first and the scene can't know how many there were. Snack has no recipe: only the page's POST sends it, and the hook's `w` sends Feed.
+- From the 9b review. Feed's bones landed over the first poops (y 209). `PROP_FLOOR` (202, the bar's top) in `anim.h` now bounds every prop, a `static_assert` in `pet_screen` ties it to the bar and the poop row, and `test_anim` checks every prop box for every scene and form. The bones now land at y 197, and Play's ball starts higher. A web action that starts a scene while the bar is shown leaves the bar up, and nothing overlaps it. The shown bar covers the poop row, as before 9c.
+- The web queue. It holds 4 and drains one a scene. The page taps at most about every 0.4 s, so a fast user meets 503 (`busy`). `scene-queue` sent `w` every 0.4 s: `202 202 202 202 202 202 503 503 202 503 503 503`, the first 503 at tap 7. The page shows "The Stick said 503". Any finite queue fills at that rate while a scene lasts over 0.4 s, so the limit is documented in `scenes.md`, not fixed.
+- The test build is silent. `soundVolume()` keeps the speaker at 0 under `TAMA_TEST_HOOK`. The setting is stored and reported as before, and `soundPlaying()` follows the melody's own clock, so `sound=1->0` still showed in `evolve` and `web-action`.
+- Unit. `pio test -e native` passes 96 of 96 (14 in `test_anim`, 9 new): each scene's length and held last pose, the cookie and the pill at the mouth at 400 ms, the ball above the head anchor at 600 ms with the kitten jumped, the sponge across the kitten and still by 1000 ms with eyes shut, Sleep's dim stepping 0 to 3 by 900 ms and ending Shut, Wake's 3 to 0 with a squash before the spring, Refused's cross and four turns of the head, and only Sleep and Wake dimming. Nine planted bugs each failed a test.
+- Live. `regress.py` at 83d1dd4 passes all 31 lines (`regress-20261217-020546.log`), with the new `scene-play`, `scene-clean`, `scene-sleep`, `scene-medicine`, `scene-refused` and `scene-queue`. Every shot's key color was centered within 1.5 px of `props=` (the moon's crescent is 1.5 px off its sprite's middle, the rest 0). Sleep's and Wake's four shots read dim 1, 3, 2, 0 at their times. The caught ball sat at y 94, above the Baby's head at 116.
+- Perf. Every scene drew 38 or 39 `fps` with `loop_ms` 34 or 35 (Refused measured across three queued, 1.3 s in). The normal build grew 1,824 B of flash (1,223,575 to 1,225,399 B) and 0 B of RAM (56,796 B). The test build is 1,226,731 B and 57,204 B.
+- NVS. The run's start copy has sha1 `4da52c65be13c1f5180039d47c715259a25c91ad`. `restore-pet` checked the content: the user's pet, 16 min older.
 
 #### 10a. Wi-Fi modes, home Wi-Fi setup, and the clock
 
