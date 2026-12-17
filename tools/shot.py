@@ -3,14 +3,17 @@
 
 The test build (-DTAMA_TEST_HOOK) answers the serial char `s` with the canvas, 135 x 240 RGB565:
 
-  [shot begin] w=135 h=240 scene=none t=<millis() when the frame was pushed>
+  [shot begin] w=135 h=240 scene=<name|none> t=<millis() when the frame was pushed>
+                                            [ at=<ms into the scene> props=<prop>:<x>,<y>[/...]]
   <base64 lines of whole runs, at most 30 runs (120 chars) a line>
   [shot end] crc=<8 hex digits>
 
 A run is 3 bytes: its length - 1 (1 to 256 pixels), then its RGB565 color, high byte first.
 Runs go row by row and may cross the end of a row. 3 bytes are 4 base64 chars, so every line
 decodes on its own. crc is the CRC-32 (zlib's) of the w*h pixels as big-endian RGB565, which
-are the bytes the canvas holds. src/display.cpp is the encoder.
+are the bytes the canvas holds. src/display.cpp is the encoder. A frame of an action scene adds
+`at=`, the time into the scene that the frame was drawn for, and `props=`, the center of each
+prop that sceneAt() placed (`props=-` when none).
 
 Usage:
   shot.py [DUMP] -o OUT.png   DUMP is a drive.py log or raw serial text (default stdin).
@@ -22,7 +25,8 @@ from dataclasses import dataclass
 
 LINE_RUNS = 30
 MAX_RUN = 256
-BEGIN = re.compile(r"\[shot begin\] w=(\d+) h=(\d+) scene=(\S+) t=(\d+)")
+BEGIN = re.compile(r"\[shot begin\] w=(\d+) h=(\d+) scene=(\S+) t=(\d+)(?: at=(\d+) props=(\S+))?")
+PROP = re.compile(r"([a-z]+):(-?\d+),(-?\d+)")
 END = re.compile(r"\[shot end\] crc=([0-9a-f]{8})")
 LOG_PREFIX = re.compile(r"^\s*\d+\.\d+ << ")
 
@@ -38,6 +42,8 @@ class Shot:
     scene: str
     t: int
     pixels: tuple  # w*h RGB565 colors, row by row
+    scene_ms: int | None = None  # a scene frame: the time into the scene it shows
+    props: tuple = ()  # a scene frame: (name, x, y) of each prop's center
 
     def at(self, x, y):
         return self.pixels[y * self.w + x]
@@ -66,7 +72,11 @@ def encode(shot):
         i += n
     body = base64.b64encode(bytes(runs)).decode()
     step = LINE_RUNS * 4
-    return [f"[shot begin] w={shot.w} h={shot.h} scene={shot.scene} t={shot.t}",
+    extra = ""
+    if shot.scene_ms is not None:
+        props = "/".join(f"{name}:{x},{y}" for name, x, y in shot.props) or "-"
+        extra = f" at={shot.scene_ms} props={props}"
+    return [f"[shot begin] w={shot.w} h={shot.h} scene={shot.scene} t={shot.t}{extra}",
             *(body[k:k + step] for k in range(0, len(body), step)),
             f"[shot end] crc={crc(shot.pixels):08x}"]
 
@@ -102,7 +112,9 @@ def build(head, body, want_crc):
         raise ShotError(f"{len(pixels)} pixels, want {w}x{h} = {w * h}")
     if crc(pixels) != want_crc:
         raise ShotError(f"crc {crc(pixels):08x}, the Stick sent {want_crc:08x}")
-    return Shot(w, h, scene, t, tuple(pixels))
+    scene_ms = int(head[5]) if head[5] else None
+    props = tuple((m[1], int(m[2]), int(m[3])) for m in PROP.finditer(head[6] or ""))
+    return Shot(w, h, scene, t, tuple(pixels), scene_ms, props)
 
 
 def png(shot):
@@ -143,6 +155,9 @@ def self_test():
     for text in (lines, log, ["noise", *lines, "Saved: change", *lines]):
         shots = decode(text)
         assert shots and all(s == known for s in shots), "the round trip changed the image"
+    for scene in (Shot(w, h, "feed", 1234, known.pixels, 312, (("fish", 67, 52), ("heart", -3, 0))),
+                  Shot(w, h, "feed", 1234, known.pixels, 0)):
+        assert decode(encode(scene)) == [scene], "the round trip changed a scene frame's header"
 
     def flip_color_bit(line):
         return line[:3] + ("B" if line[3] == "A" else "A") + line[4:]

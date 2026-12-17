@@ -4,10 +4,10 @@ The test build can print what the screen shows. The hook's `s` dumps the canvas,
 
 ## Sub-features
 
-- `shot`: `s` prints `[hook] s`, then `[shot begin] w=135 h=240 scene=none t=<ms>`, base64 lines of at most 120 chars, and `[shot end] crc=<8 hex digits>`. `t=` is the `millis()` when the frame was pushed. `tools/shot.py` documents the format. It checks the pixel count and the CRC-32, and writes the PNG.
+- `shot`: `s` prints `[hook] s`, then `[shot begin] w=135 h=240 scene=<name|none> t=<ms>` (a scene frame adds `at=` and `props=`, see [scenes.md](./scenes.md)), base64 lines of at most 120 chars, and `[shot end] crc=<8 hex digits>`. `t=` is the `millis()` when the frame was pushed. `tools/shot.py` documents the format. It checks the pixel count and the CRC-32, and writes the PNG.
 - `shot-pet`: a fresh Baby (`nmmmmm`) is the only thing on the pet screen's background (`BG`, RGB565 `0x1907`). Every other pixel fits in one 64 x 80 box, because a Baby is drawn x2. Each eye's center has the kitten palette's eye color (index 7, `0x1882`).
 - `shot-speed`: a shot takes under 3 s over serial, and the loops after it are back under 60 ms. Serial carries about 11.5 KB a second, so the time follows the dump's size: a Baby is about 3 KB (0.3 s), and the text-heavy Settings screen about 15 KB (1.3 s).
-- `fps`: `[state]` gains `scene=none`, until the scenes land in 9b, and `fps=`, the canvas pushes in the last second. The idle pet screen pushes about 2 a second: the bob, plus two for a blink.
+- `fps`: `[state]` gains `scene=`, `none` outside an action scene, and `fps=`, the canvas pushes in the last second. The idle pet screen pushes about 2 a second: the bob, plus two for a blink.
 
 ## How to get to it (user POV)
 

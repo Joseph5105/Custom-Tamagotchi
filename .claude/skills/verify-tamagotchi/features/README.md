@@ -34,6 +34,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 - [Pet actions](./pet-actions.md): hop, squeak, and the idle blink on the pet screen.
 - [Action bar](./action-bar.md): show the bar with B, move through the icons, do an action or open Stats with A, hide with PWR or the 5 s timeout.
+- [Action scenes](./scenes.md): Feed plays a 1.5 s scene with props, one scene at a time, and a shot during it shows where `sceneAt()` put each prop.
 - [Pet stats](./pet-stats.md): the stats decay with time, Feed, Clean, Sleep and Wake change them, neglect makes the pet sick, and Medicine cures it.
 - [Stats screen](./stats-screen.md): the bar's Stats item opens a screen of the pet's numbers. A, hold A, or PWR returns to the pet.
 - [Settings screen](./settings.md): open and close Settings, move between items, change brightness and volume, see the live info line.
