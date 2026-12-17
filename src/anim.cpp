@@ -5,7 +5,7 @@
 // Feed (assets/storyboard-feed.png): the fish falls into the open mouth by 550 ms, and the kitten
 // bites it and chews twice. Then the bones drop beside it, and it hops with a heart.
 constexpr Key FISH_FALLS[] = {{0, 0, -106}, {550, 0, 0, Ease::Fall}};
-constexpr Key FISH_HELD[] = {{650, 22, 0}};
+constexpr Key FISH_HELD[] = {{650, 18, 0}};
 constexpr Key BONES_DROP[] = {{1050, -36, -20}, {1200, -36, 13, Ease::Fall}};
 constexpr Key HEART_RISES[] = {{1100, 43, 15}, {1400, 43, -3, Ease::Settle}};
 
