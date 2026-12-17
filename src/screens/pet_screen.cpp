@@ -194,7 +194,7 @@ static void redraw(uint32_t now) {
   drawCondition();
   drawPet(PET_BOTTOM + y, pet.asleep || now < blinkUntil);
   if (barShown) drawBar();
-  canvas.pushSprite(0, 0);
+  displayPush();
 }
 
 static void hideBar(const char* why) {

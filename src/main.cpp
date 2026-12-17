@@ -42,7 +42,11 @@ static void printState() {
   Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s stage=%s full=%u happy=%u"
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
-                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%d ip=%s sta=%d heap=%lu heap_min=%lu\n",
+                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%d ip=%s sta=%d heap=%lu heap_min=%lu"
+#ifdef TAMA_TEST_HOOK
+                " scene=none fps=%u"  // test build only, so the normal build stays the same size
+#endif
+                "\n",
                 entry(current).mode,
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
                 settingsSelName(), petBarName(), stageName(pet.stage), pet.fullness,
@@ -53,7 +57,11 @@ static void printState() {
                 (int)M5.Power.Axp192.getVBUSCurrent(), (long)M5.Power.getBatteryCurrent(),
                 formName(pet.form), soundPlaying(), (unsigned long)petBobGapMs(),
                 (unsigned long)loopGapMs, netOn(), netIp(), netStations(),
-                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap());
+                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap()
+#ifdef TAMA_TEST_HOOK
+                , displayFps()
+#endif
+                );
   loopGapMs = 0;
 }
 
