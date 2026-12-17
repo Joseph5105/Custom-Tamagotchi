@@ -4,6 +4,7 @@
 #include "clock.h"
 #include "display.h"
 #include "input.h"
+#include "net.h"
 #include "pet.h"
 #include "power.h"
 #include "screen.h"
@@ -41,7 +42,7 @@ static void printState() {
   Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s stage=%s full=%u happy=%u"
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
-                " form=%s sound=%d bob_ms=%lu loop_ms=%lu\n",
+                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%d ip=%s sta=%d heap=%lu heap_min=%lu\n",
                 entry(current).mode,
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
                 settingsSelName(), petBarName(), stageName(pet.stage), pet.fullness,
@@ -51,7 +52,8 @@ static void printState() {
                 (int)M5.getBoard(), POWER_NAMES[static_cast<uint8_t>(powerState())], powerOnUsb(),
                 (int)M5.Power.Axp192.getVBUSCurrent(), (long)M5.Power.getBatteryCurrent(),
                 formName(pet.form), soundPlaying(), (unsigned long)petBobGapMs(),
-                (unsigned long)loopGapMs);
+                (unsigned long)loopGapMs, netOn(), netIp(), netStations(),
+                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap());
   loopGapMs = 0;
 }
 
@@ -126,6 +128,7 @@ void loop() {
 
   M5.update();
   soundUpdate();
+  netUpdate();
   InputEvents in = readInput();
   uint32_t now = millis();
 
@@ -142,10 +145,13 @@ void loop() {
   // Dim, screen off, and deep sleep when idle (section 11). A press that wakes the screen is
   // cleared from `in`, so it does nothing else. Sleeping leaves the screen, as a screen change
   // does, and saves the pet: the wake runs setup() again, which loads and catches it up.
-  const PowerState power = powerUpdate(in, now);
+  // A phone joined to the Stick's Wi-Fi keeps it awake. With none, it sleeps as usual, and the
+  // wake turns Wi-Fi back on, since the setting stays on.
+  const PowerState power = powerUpdate(in, now, netStations() > 0);
   if (power == PowerState::Sleep) {
     screen(current).exit();
     save("sleep");
+    netSet(false);
     powerSleep();
     return;
   }
@@ -158,6 +164,12 @@ void loop() {
     pet = petNew(clockNow());
     Serial.println("Pet: new");
   }
+  if (in.webFeed) {
+    static const char FEED[] = "{\"action\":\"feed\"}";
+    netPost(FEED, sizeof(FEED) - 1);
+  }
+  // A web action is a button press: the same petApply(), jingle, and save as A on the bar
+  if (std::optional<Action> action = netNextAction()) petAct(*action, now);
 
   // The only place the screen changes. Nothing draws while the screen is off.
   ScreenId next = power == PowerState::Off ? current : screen(current).update(in, now);

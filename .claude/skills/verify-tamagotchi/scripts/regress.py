@@ -16,28 +16,37 @@ their `n`, before the first real-time tick. They check `age` too, so a stray tic
 
 From milestone 7 a new pet is an Egg. boot() hatches it with five of the hook's one-minute
 warps (`m`), so most recipes start from a Baby aged HATCH minutes.
+
+From milestone 8, if the user left Wi-Fi on, the run turns it off first, so every recipe starts
+from the same Stick, and the NVS write-back turns it on again. The HTTP side of the web app has
+its own script, web_check.py, because it needs this Mac to join the Stick's network.
 """
 import argparse, os, re, shutil, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from drive import Session, find_port  # noqa: E402
+from drive import Session, find_port, mask  # noqa: E402
 
 BRIGHT = [20, 40, 60, 80, 100]
 VOLUME = ["Off", "Low", "Med", "High"]
 ICONS = ["Feed", "Play", "Clean", "Sleep", "Stats"]  # action bar, left to right, healthy pet
 PET_NUMBERS = ("full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age", "mistakes",
-               "epoch", "last", "board", "usb", "usb_ma", "bat_ma", "sound", "bob_ms", "loop_ms")
+               "epoch", "last", "board", "usb", "usb_ma", "bat_ma", "sound", "bob_ms", "loop_ms",
+               "wifi", "sta", "heap", "heap_min")
 PET_FIELDS = ("stage", "form", "full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age",
               "mistakes", "last")
 STATE = re.compile(r"\[state\] (.*)")
 ESPTOOL = os.path.expanduser("~/.platformio/packages/tool-esptool/esptool")
-NVS = ("0x9000", "0x5000")  # the nvs partition in the default 4 MB table (partitions.bin)
+NVS = ("0x9000", "0x5000")  # the nvs partition, the same in the default and min_spiffs tables
 HOLD_S = 130                # save-catchup keeps the Stick in reset this long: over 2 minutes
 HATCH = 5                   # minutes from a new egg to a Baby (ARCHITECTURE.md section 8)
 DAY = 24                    # hours, for the hook's t
 LOOP_MS = 100               # the longest gap between two loops that counts as not stalled
 BOB_MS = (500, 560)         # the bob's gap: every 500 ms, plus a loop or two
 WAKE_S = 75                 # the test hook's f makes the timer wake come after 60 s, plus the boot
+HEAP_FLOOR = 60 * 1024      # Part C row 8: free heap stays above 60 KB with Wi-Fi on
+AP_IP = "192.168.4.1"
+WIFI_ON = re.compile(r"Wi-Fi: on (Tamagotchi-[0-9A-F]{4}) 192\.168\.4\.1(?: pass ([a-z0-9]+))?")
+PASSWORD = re.compile(r"[a-km-np-z2-9]{10}")  # 10 chars, no l, o, 0 or 1
 
 
 class Fail(Exception):
@@ -98,16 +107,24 @@ def state(s):
         yield from s.read_lines(time.time() + 3)
 
     for line in lines():
-        m = STATE.search(line)
-        if m:
+        st = parse_state(line)
+        if st:
             s.pending.clear()
-            st = dict(field.split("=", 1) for field in m[1].split())
-            st["bright"] = int(st["bright"].rstrip("%"))
-            for key in PET_NUMBERS:
-                if key in st:
-                    st[key] = int(st[key])
             return st
     raise Fail("no [state] line")
+
+
+def parse_state(line):
+    """The fields of a [state] line, numbers as ints, or None for any other line."""
+    m = STATE.search(line)
+    if not m:
+        return None
+    st = dict(field.split("=", 1) for field in m[1].split())
+    st["bright"] = int(st["bright"].rstrip("%"))
+    for key in PET_NUMBERS:
+        if key in st:
+            st[key] = int(st[key])
+    return st
 
 
 def step(values, current, n=1):
@@ -492,6 +509,9 @@ def settings_cycle(s, start):
     if state(s)["sel"] != "time":
         raise Fail("B did not move to Time")
     s.send("b")
+    if state(s)["sel"] != "wifi":
+        raise Fail("B did not move to Wi-Fi")
+    s.send("b")
     if state(s)["sel"] != "bright":
         raise Fail("B did not wrap to Bright")
     s.send("p")
@@ -610,6 +630,130 @@ def neglect_recovers(s):
     is_state(s, stage="Child", sick=0, mistakes=well["mistakes"])
 
 
+def open_wifi_item(s):
+    """Open Settings and move to its Wi-Fi item (Bright, Volume, Time, Wi-Fi). Returns [state]."""
+    press(s, "A", "Open settings")
+    for _ in range(3):
+        press(s, "b")
+    return is_state(s, mode="settings", sel="wifi")
+
+
+def set_wifi(s, on):
+    """Turn Wi-Fi on or off from Settings and close Settings, which saves the setting. Returns the
+    lines the change printed (none if it already was)."""
+    lines = []
+    if open_wifi_item(s)["wifi"] != on:
+        lines = press(s, "a", "Wi-Fi: on" if on else "Wi-Fi: off")
+    press(s, "p", "Close settings")
+    is_state(s, mode="pet", wifi=int(on))
+    return lines
+
+
+def access_point(lines):
+    """The access point's name and password from a `Wi-Fi: on` line. The test build prints the
+    password, which drive.py masks in the transcript."""
+    for line in lines:
+        m = WIFI_ON.search(line)
+        if m:
+            check(m[2] and PASSWORD.fullmatch(m[2]), "the password isn't 10 chars of a-z and 2-9 without l, o")
+            return m[1], m[2]
+    raise Fail(f"no 'Wi-Fi: on Tamagotchi-XXXX {AP_IP} pass ...' line in {lines}")
+
+
+def wifi_toggle(s):
+    """Section 12: Settings' Wi-Fi item starts a WPA2 access point named from the MAC, at
+    192.168.4.1, with more than 60 KB of heap free. Off stops it, and each off returns the heap
+    to the same level, so on and off leak nothing. The password is made once per Stick. The
+    setting survives a reset in both directions."""
+    boot(s, new_pet=False)
+    is_state(s, wifi=0, ip="none", sta=0)
+    open_wifi_item(s)
+    name, password = access_point(press(s, "a", "Wi-Fi: on"))
+    on = is_state(s, wifi=1, ip=AP_IP)
+    check(on["heap"] > HEAP_FLOOR and on["heap_min"] > HEAP_FLOOR, f"heap under 60 KB with Wi-Fi on: {on}")
+    calm = state(s)
+    s.note("--", f"starting the access point held one loop {on['loop_ms']} ms, the loops after it"
+                 f" {calm['loop_ms']} ms")
+    check(calm["loop_ms"] < LOOP_MS, f"a loop stalled with Wi-Fi on: {calm}")
+    press(s, "a", "Wi-Fi: off")
+    off = is_state(s, wifi=0, ip="none", sta=0)
+    heaps = []
+    for _ in range(3):
+        check(access_point(press(s, "a", "Wi-Fi: on")) == (name, password), "a new name or password")
+        press(s, "a", "Wi-Fi: off")
+        heaps.append(state(s)["heap"])
+    s.note("--", f"heap in Settings: Wi-Fi on {on['heap']} (min {on['heap_min']}), off {off['heap']},"
+                 f" after 3 more on/off {heaps}")
+    check(all(abs(h - off["heap"]) <= 1024 for h in heaps), f"on and off lose heap: {off['heap']} -> {heaps}")
+    press(s, "a", "Wi-Fi: on")
+    press(s, "p", "Close settings")
+    lines = boot(s, new_pet=False)
+    check(access_point(lines) == (name, password), f"Wi-Fi didn't come back on at boot: {lines}")
+    st = is_state(s, mode="pet", wifi=1, ip=AP_IP)
+    s.note("--", f"heap on the pet screen, Wi-Fi on from boot: {st['heap']} (min {st['heap_min']})")
+    check(st["heap_min"] > HEAP_FLOOR, f"heap under 60 KB with Wi-Fi on: {st}")
+    set_wifi(s, False)
+    lines = boot(s, new_pet=False)
+    check(not any("Wi-Fi:" in line for line in lines), f"Wi-Fi came on at boot: {lines}")
+    is_state(s, wifi=0, ip="none")
+
+
+def wifi_sleep(s):
+    """With Wi-Fi on and no phone joined, idle on battery (the hook's u) still ends in deep sleep.
+    The radio stops first. The setting stays on, so the next boot starts the access point again.
+    That a joined phone keeps the Stick awake needs a phone: web_check.py checks it."""
+    boot(s, new_pet=False)
+    set_wifi(s, True)
+    press(s, "u", "[hook] u")
+    press(s, "f", "[hook] f")
+    need(s, "Power: dim", 4)
+    need(s, "Power: off", 4)
+    need(s, "Wi-Fi: off", 6)
+    need(s, "Power: sleep, wake on A or in 60 s", 1)
+    access_point(boot(s, new_pet=False))
+    is_state(s, wifi=1, ip=AP_IP, usb=1)
+    set_wifi(s, False)
+
+
+def web_action(s):
+    """Section 12: a web action is a button press. With Wi-Fi on, the hook's w posts
+    {"action":"feed"} through the same code as POST /api/action. main applies it in that loop
+    through petAct(): its jingle and a save. With the radio on, the bob keeps its 500 ms and no
+    loop stalls, before the jingle and through it. An Egg and a sleeping pet refuse the action."""
+    boot(s)
+    set_wifi(s, True)
+    tick_hours(s, 1)
+    state(s)  # the gaps below count from here
+    s.wait(2)
+    calm = is_state(s, mode="pet", wifi=1, full=65, age=HATCH + 60)
+    s.wait(0.6)
+    s.pending.clear()
+    s.note(">>", "w?")
+    s.ser.write(b"w?")  # one char a loop: the [state] comes the loop after the action
+    lines = lines_until(s, "[state]", 3)
+    for text in ("Web: 202 feed", "Action: Feed", "Saved: change"):
+        check(any(text in line for line in lines), f"w never printed {text!r}: {lines}")
+    first = parse_state(lines[-1])
+    check((first["full"], first["sound"], first["age"]) == (90, 1, HATCH + 60), f"after w: {first}")
+    s.wait(1.0)
+    last = state(s)
+    s.note("--", f"Wi-Fi on: bob_ms={calm['bob_ms']} loop_ms={calm['loop_ms']}, then the web feed's"
+                 f" jingle sound={first['sound']}->{last['sound']} bob_ms={first['bob_ms']},"
+                 f"{last['bob_ms']} loop_ms={first['loop_ms']},{last['loop_ms']}")
+    check(last["sound"] == 0, f"the jingle never ended: {last}")
+    for st in (calm, first, last):
+        check(BOB_MS[0] <= st["bob_ms"] < BOB_MS[1], f"the bob slowed with Wi-Fi on: {st}")
+        check(st["loop_ms"] < LOOP_MS, f"a loop stalled with Wi-Fi on: {st}")
+    bar_to(s, "Play", "Clean", "Sleep")
+    act(s, "Sleep")
+    press(s, "w", "Web: 202 feed", "Action: Feed (refused)", never=["Saved"])
+    is_state(s, asleep=1, full=90)
+    press(s, "n", "Pet: new", "Stage: Baby -> Egg")
+    press(s, "w", "Web: 202 feed", "Action: Feed (refused)", never=["Saved"])
+    is_state(s, stage="Egg", full=80, age=0)
+    set_wifi(s, False)
+
+
 def esptool(port, *args):
     r = subprocess.run([ESPTOOL, "--port", port, "--after", "no-reset", *args],
                        capture_output=True, text=True)
@@ -629,7 +773,7 @@ def restore_pet(port, log, backup, start_lines, start):
         end = state(s)
     finally:
         s.ser.close()
-    check((end["bright"], end["vol"]) == (start["bright"], start["vol"]),
+    check((end["bright"], end["vol"], end.get("wifi")) == (start["bright"], start["vol"], start.get("wifi")),
           f"settings came back as {end}, started {start}")
     if any("Pet: new" in line for line in start_lines):
         check(any("Pet: new" in line for line in lines), f"there was no pet, but {lines}")
@@ -651,7 +795,9 @@ def git_version():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port")
+    ap.add_argument("--only", help="comma-separated recipe names, such as wifi-toggle,web-action")
     args = ap.parse_args()
+    only = set(args.only.split(",")) if args.only else None
     port = args.port or find_port()
     if not port:
         print("no Stick found", file=sys.stderr)
@@ -670,6 +816,8 @@ def main():
         start_lines = first_boot(s)
         start = state(s)
         s.note("--", f"start {start}")
+        if start["wifi"]:  # it keeps the Stick awake: the power recipes need it off
+            set_wifi(s, False)
         results = []
         for name, fn in (("pet-actions", lambda: pet_actions(s)),
                          ("action-bar", lambda: action_bar(s)),
@@ -686,17 +834,23 @@ def main():
                          ("egg", lambda: egg(s)),
                          ("grow-and-neglect", lambda: grow_and_neglect(s)),
                          ("neglect-recovers", lambda: neglect_recovers(s)),
+                         ("wifi-toggle", lambda: wifi_toggle(s)),
+                         ("wifi-sleep", lambda: wifi_sleep(s)),
+                         ("web-action", lambda: web_action(s)),
                          ("settings", lambda: settings_cycle(s, start)),
                          ("settings-persistence", lambda: persistence(s, start)),
                          ("settings-hold-a-closes", lambda: hold_a_closes(s))):
+            if only and name not in only:
+                continue
             try:
                 fn()
                 results.append((name, "PASS", ""))
             except Fail as e:
                 results.append((name, "FAIL", str(e)))
         try:
-            restore(s, start)
-            results.append(("restore", "PASS", ""))
+            if not only or "settings" in only:  # restore() undoes the settings recipe's steps
+                restore(s, start)
+                results.append(("restore", "PASS", ""))
         except Fail as e:
             results.append(("restore", "FAIL", str(e)))
         s.ser.close()
@@ -705,7 +859,7 @@ def main():
         except Fail as e:
             results.append(("restore-pet", "FAIL", str(e)))
         for name, verdict, why in results:
-            line = f"== {verdict} {name} {why}"
+            line = mask(f"== {verdict} {name} {why}")
             print(line, flush=True)
             log.write(line + "\n")
     print(f"evidence: {path}")

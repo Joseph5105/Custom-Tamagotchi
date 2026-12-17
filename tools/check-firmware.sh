@@ -7,15 +7,27 @@ set -euo pipefail
 
 env="${1:?usage: tools/check-firmware.sh <env> [firmware.bin]}"
 bin="${2:-.pio/build/$env/firmware.bin}"
-app_slot=1310720   # app0 partition, default 4 MB layout (1.25 MB)
 budget_pct=85
+
+# The app0 slot's size, read from the partition table the build wrote (32-byte entries:
+# magic 0x50AA, type 0 = app, subtype 0x10 = ota_0, offset, size).
+app_slot=$(python3 -c '
+import struct, sys
+table = open(sys.argv[1], "rb").read()
+for i in range(0, len(table), 32):
+    magic, kind, sub, offset, size = struct.unpack_from("<HBBII", table, i)
+    if magic == 0x50AA and kind == 0 and sub == 0x10:
+        print(size)
+        break
+' "$(dirname "$bin")/partitions.bin")
+[[ -n "$app_slot" ]] || { echo "FAIL: no app0 partition in $(dirname "$bin")/partitions.bin"; exit 1; }
 
 size=$(wc -c < "$bin" | tr -d ' ')
 pct=$(( size * 100 / app_slot ))
 hooks=$(LC_ALL=C grep -c -a '\[hook\]' "$bin" || true)
 
 fail=0
-report="$env: firmware.bin $size bytes, ${pct}% of the app slot (budget ${budget_pct}%), [hook] strings: $hooks"
+report="$env: firmware.bin $size bytes, ${pct}% of the $app_slot-byte app slot (budget ${budget_pct}%), [hook] strings: $hooks"
 
 if (( pct > budget_pct )); then
   echo "FAIL: $env is over the flash budget"; fail=1

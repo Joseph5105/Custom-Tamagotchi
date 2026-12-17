@@ -12,6 +12,7 @@ void loadSettings() {
   prefs.begin(NAMESPACE, true);  // read-only
   settings.brightnessLevel = prefs.getUChar("bright", settings.brightnessLevel);
   settings.volumeLevel     = prefs.getUChar("volume", settings.volumeLevel);
+  settings.wifi            = prefs.getBool("wifi", settings.wifi);
   prefs.end();
   // Guard against bad saved values
   if (settings.brightnessLevel >= NUM_BRIGHTNESS) settings.brightnessLevel = DEFAULT_SETTINGS.brightnessLevel;
@@ -22,6 +23,20 @@ void saveSettings() {
   prefs.begin(NAMESPACE, false);
   prefs.putUChar("bright", settings.brightnessLevel);
   prefs.putUChar("volume", settings.volumeLevel);
+  prefs.putBool("wifi", settings.wifi);
+  prefs.end();
+}
+
+size_t loadWifiPassword(char* out, size_t cap) {
+  prefs.begin(NAMESPACE, true);
+  size_t size = prefs.getString("wifipass", out, cap);  // the length with its NUL, 0 if missing
+  prefs.end();
+  return size ? strnlen(out, cap) : 0;
+}
+
+void saveWifiPassword(const char* password) {
+  prefs.begin(NAMESPACE, false);
+  prefs.putString("wifipass", password);
   prefs.end();
 }
 

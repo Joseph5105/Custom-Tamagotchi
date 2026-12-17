@@ -22,10 +22,14 @@ extern const Screen settingsScreen;  // src/screens/settings_screen.cpp
 // change it only through petApply().
 extern PetState pet;
 
+// A pet action from the bar or the web app (pet_screen.cpp): the pet does it with its jingle and a
+// hop, or buzzes when petApply() refuses it. Prints "Action: <name>" or "Action: <name> (refused)".
+void petAct(Action a, uint32_t nowMs);
+
 // Set clock (main.cpp). The pet's last tick moves with the clock, so setting it passes no time.
 void setClock(uint32_t epoch);
 
 // For the test hook's [state] line, which main.cpp prints
-const char* settingsSelName();       // "bright", "volume" or "time"
+const char* settingsSelName();       // "bright", "volume", "time" or "wifi"
 const char* petBarName();            // "hidden", or the selected action-bar icon
 uint32_t    petBobGapMs();           // the longest time between two bobs since the last call

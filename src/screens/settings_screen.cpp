@@ -4,13 +4,14 @@
 #include "clock.h"
 #include "display.h"
 #include "input.h"
+#include "net.h"
 #include "screen.h"
 #include "settings.h"
 #include "sound.h"
 #include "storage.h"
 
-enum Item { ITEM_BRIGHTNESS, ITEM_VOLUME, ITEM_TIME, NUM_ITEMS };
-static constexpr const char* ITEM_NAMES[] = {"bright", "volume", "time"};  // for [state] sel=
+enum Item { ITEM_BRIGHTNESS, ITEM_VOLUME, ITEM_TIME, ITEM_WIFI, NUM_ITEMS };
+static constexpr const char* ITEM_NAMES[] = {"bright", "volume", "time", "wifi"};  // for [state] sel=
 
 // Set clock edits these fields, in this order: B moves to the next one, A adds 1.
 enum Field { HOUR, MINUTE, YEAR, MONTH, DAY, NUM_FIELDS };
@@ -71,6 +72,9 @@ static void drawList() {
     } else if (i == ITEM_VOLUME) {
       canvas.drawString("Volume", 18, y);
       snprintf(buf, sizeof(buf), "%s", VOLUME_NAMES[settings.volumeLevel]);
+    } else if (i == ITEM_WIFI) {
+      canvas.drawString("Wi-Fi", 18, y);
+      snprintf(buf, sizeof(buf), "%s", netOn() ? "On" : "Off");
     } else {
       canvas.drawString("Time", 18, y);
       snprintf(buf, sizeof(buf), "%02u:%02u", now.hour, now.minute);
@@ -83,33 +87,41 @@ static void drawList() {
   canvas.drawFastHLine(6, y, canvas.width() - 12, DIM);
   y += 8;
 
-  // Live info (smaller text)
+  // Live info (smaller text). While Wi-Fi is on, how to join it takes the middle rows.
   canvas.setTextSize(1);
-  const int step = 16;
+  const int step = 14;
 
   int level = M5.Power.getBatteryLevel();
   int mv = M5.Power.getBatteryVoltage();
   snprintf(buf, sizeof(buf), "%d%%  %.2fV", level, mv / 1000.0f);
   row(y, "Battery", buf, level < 20 ? TFT_RED : TFT_GREEN); y += step;
 
-  bool chg = M5.Power.isCharging();
-  row(y, "Charging", chg ? "Yes" : "No", chg ? TFT_YELLOW : TFT_WHITE); y += step;
-
-  if (clockFromRtc()) {
-    snprintf(buf, sizeof(buf), "%04u-%02u-%02u", now.year, now.month, now.day);
-    row(y, "Date", buf, TFT_WHITE); y += step;
+  if (netOn()) {
+    row(y, "Wi-Fi", netName(), TFT_GREEN); y += step;
+    row(y, "Password", netPassword(), TFT_YELLOW); y += step;
+    row(y, "Open", netIp(), TFT_WHITE); y += step;
+    snprintf(buf, sizeof(buf), "%d", netStations());
+    row(y, "Joined", buf, TFT_WHITE); y += step;
   } else {
-    row(y, "Date", "no RTC", TFT_YELLOW); y += step;
-  }
+    bool chg = M5.Power.isCharging();
+    row(y, "Charging", chg ? "Yes" : "No", chg ? TFT_YELLOW : TFT_WHITE); y += step;
 
-  uint32_t s = millis() / 1000;
-  snprintf(buf, sizeof(buf), "%02lu:%02lu:%02lu", (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60), (unsigned long)(s % 60));
-  row(y, "Uptime", buf, TFT_WHITE); y += step;
+    if (clockFromRtc()) {
+      snprintf(buf, sizeof(buf), "%04u-%02u-%02u", now.year, now.month, now.day);
+      row(y, "Date", buf, TFT_WHITE); y += step;
+    } else {
+      row(y, "Date", "no RTC", TFT_YELLOW); y += step;
+    }
+
+    uint32_t s = millis() / 1000;
+    snprintf(buf, sizeof(buf), "%02lu:%02lu:%02lu", (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60), (unsigned long)(s % 60));
+    row(y, "Uptime", buf, TFT_WHITE); y += step;
+
+    row(y, "Chip", ESP.getChipModel(), TFT_WHITE); y += step;
+  }
 
   snprintf(buf, sizeof(buf), "%lu KB", (unsigned long)(ESP.getFreeHeap() / 1024));
   row(y, "Free RAM", buf, TFT_WHITE); y += step;
-
-  row(y, "Chip", ESP.getChipModel(), TFT_WHITE); y += step;
 
   help("B: next   A: change", "hold A / PWR: back");
 }
@@ -169,11 +181,11 @@ static void printInfo() {
     DateTime t = fromEpoch(clockNow());
     snprintf(rtc, sizeof(rtc), "%02u:%02u:%02u", t.hour, t.minute, t.second);
   }
-  Serial.printf("[settings] bright=%d%% vol=%s | battery=%ld%% %dmV charging=%s | rtc=%s | heap=%luKB\n",
+  Serial.printf("[settings] bright=%d%% vol=%s | battery=%ld%% %dmV charging=%s | rtc=%s | heap=%luKB | wifi=%s\n",
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
                 (long)M5.Power.getBatteryLevel(), M5.Power.getBatteryVoltage(),
                 M5.Power.isCharging() ? "yes" : "no", rtc,
-                (unsigned long)(ESP.getFreeHeap() / 1024));
+                (unsigned long)(ESP.getFreeHeap() / 1024), netOn() ? "on" : "off");
 }
 
 const char* settingsSelName() {
@@ -261,6 +273,8 @@ static ScreenId settingsUpdate(const InputEvents& in, uint32_t now) {
       settings.brightnessLevel = (settings.brightnessLevel + 1) % NUM_BRIGHTNESS;
     } else if (selected == ITEM_VOLUME) {
       settings.volumeLevel = (settings.volumeLevel + 1) % NUM_VOLUME;
+    } else if (selected == ITEM_WIFI) {
+      settings.wifi = !netOn();  // applySettings() turns it on or off
     } else {
       openEditor();
     }

@@ -42,9 +42,9 @@ void powerBegin(Wake wake, bool screenOn) {
   show(idle.state);
 }
 
-PowerState powerUpdate(InputEvents& in, uint32_t nowMs) {
+PowerState powerUpdate(InputEvents& in, uint32_t nowMs, bool stayAwake) {
   const bool events = in.aClick || in.aHold || in.bPress || in.pwrClick;
-  if (idleStep(idle, nowMs, events, in.held, !powerOnUsb())) {
+  if (idleStep(idle, nowMs, events, in.held, !powerOnUsb() && !stayAwake)) {
     in.aClick = in.aHold = in.bPress = in.pwrClick = false;  // the press only woke the screen
   }
   if (idle.state != shown && idle.state != PowerState::Sleep) {

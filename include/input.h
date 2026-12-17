@@ -14,6 +14,7 @@ struct InputEvents {
   bool newPet;    // test hook only: start a new pet, as a first boot does
   bool fastPower; // test hook only: power's timers count seconds (powerFast())
   bool unplugged; // test hook only: power acts as if on battery (powerUnplugged())
+  bool webFeed;   // test hook only: POST /api/action {"action":"feed"}, without the radio
 };
 
 InputEvents readInput();  // call once per loop, after M5.update()
