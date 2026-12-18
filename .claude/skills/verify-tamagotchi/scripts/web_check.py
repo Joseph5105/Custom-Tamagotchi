@@ -15,8 +15,16 @@ after hatching, fullness 65). Then curl, against http://192.168.4.1, checks that
     500 ms and no loop stalls
   - a joined phone keeps the Stick out of deep sleep, even on battery (the hook's u)
   - POST /api/setup (10a) refuses a missing field, a body over 256 bytes, a Wi-Fi name over 32
-    bytes and a short password, and saves a good form for a home Wi-Fi that doesn't exist. No
-    password from the form ever shows on serial
+    bytes and a short password. A good form for a home Wi-Fi that doesn't exist gets 202 and the
+    question on the Stick, a second 409, and A saves it (11b). No password from the form ever
+    shows on serial
+  - another site's page can't act (11b): another Origin gets 403, a text/plain feed 415, a setup
+    without X-Tama 403, a rebound Host 421, and OPTIONS 405 with no CORS header
+  - a body that trickles in is cut 2 s after its connection opened, while the loop and the bob
+    keep their pace, and a huge or negative Content-Length is refused at once (11b)
+  - B (and the hook's n) throws a posted setup away, and so do 60 s with no answer (11b)
+  - with --join, this Mac joined with WPA3, as macOS reports it (11c: the access point runs
+    WPA2/WPA3 transition mode)
 Then, with this Mac back on its own network, the Stick goes Online with that saved home Wi-Fi:
 it fails, retries with a longer wait, keeps its heap, and Off and Local still work after it.
 At the end the Stick's settings, Wi-Fi setting and pet go back as they were (an esptool copy of
@@ -32,13 +40,14 @@ online after that, the script says so loudly.
 Transcript: .claude/verify-evidence/web-check-<timestamp>.log, with the password masked.
 Exit 0 = every check passed and the Mac (with --join) is back online.
 """
-import argparse, json, os, re, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+import argparse, json, os, re, select, socket, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from drive import RAW_LINES, Session, find_port, mask  # noqa: E402
-from regress import (AP_IP, BOB_MS, HATCH, HEAP_FLOOR, LOOP_MS, NVS, SCENE_S, TEST_SSID, Fail,  # noqa: E402
-                     access_point, boot, check, esptool, first_boot, git_version, hatch, is_state,
-                     online_fails, open_wifi_item, press, restore_pet, set_wifi, state, wake)
+from regress import (ACCENT, AP_IP, BOB_MS, HATCH, HEAP_FLOOR, LOOP_MS, NVS, PROMPT_BG, SCENE_S,  # noqa: E402
+                     TEST_SSID, Fail, access_point, boot, check, esptool, first_boot, git_version,
+                     hatch, is_state, lines_until, online_fails, open_wifi_item, press, restore_pet,
+                     set_wifi, state, take_shot, wake)
 
 URL = f"http://{AP_IP}"
 FIELDS = ("stage", "form", "full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age",
@@ -49,6 +58,12 @@ POLL_S = 0.5  # the page polls every 3 s. The timing check polls six times as of
 FAKE_PASS = "fake-pass-for-10a"
 SETUP = {"ssid": TEST_SSID, "pass": FAKE_PASS, "host": "", "user": "", "key": "",
          "tz": "PST8PDT,M3.2.0,M11.1.0"}
+EVIL = "http://evil.example"  # another site's page, open in a phone joined to the Stick
+REQUEST_S = 2.0               # REQUEST_MS in include/web_api.h: a whole request's time
+SETUP_WAIT_S = 60             # SetupPrompt::WAIT_MS
+SETUP_BODY_MAX = 935          # include/web_api.h: every field at its longest, each byte as %XX
+OURS = "http://192.168.4.1"   # STICK_ORIGIN
+CONFIRM = {"ok": True, "confirm": "on the Stick"}
 
 
 def curl(s, *args):
@@ -66,13 +81,55 @@ def post(s, body, path="/api/action", ctype="application/json"):
     return curl(s, "-X", "POST", "-H", f"Content-Type: {ctype}", "--data-binary", body, URL + path)
 
 
-def post_form_body_unlogged(s, body):
+def post_form_body_unlogged(s, body, *headers):
+    """POST /api/setup as the page does, with X-Tama: 1, and the form from a file so the command
+    line never holds its passwords."""
     with tempfile.NamedTemporaryFile("w", suffix=".form", delete=False) as f:
         f.write(body)
     try:
-        return post(s, "@" + f.name, path="/api/setup", ctype="application/x-www-form-urlencoded")
+        extra = [a for h in ("X-Tama: 1", *headers) for a in ("-H", h)]
+        return curl(s, "-X", "POST", "-H", "Content-Type: application/x-www-form-urlencoded", *extra,
+                    "--data-binary", "@" + f.name, URL + "/api/setup")
     finally:
         os.unlink(f.name)
+
+
+def raw_request(s, head, body=b"", trickle_s=0.0, read_s=6.0):
+    """Send `head` and `body` over a plain socket, the body a byte every `trickle_s` if given, and
+    read until the Stick closes. Returns (seconds from connect to close, what it answered)."""
+    first = head.splitlines()[0]
+    s.note("$", f"socket: {first} ({len(body)} body bytes{f', a byte every {trickle_s} s' if trickle_s else ''})")
+    sock = socket.create_connection((AP_IP, 80), timeout=read_s)
+    start, got, closed = time.time(), b"", False
+
+    def drain(wait):
+        nonlocal got, closed
+        while not closed and select.select([sock], [], [], wait)[0]:
+            try:
+                chunk = sock.recv(1024)
+            except OSError:
+                chunk = b""
+            got += chunk
+            closed = not chunk
+            wait = 0
+    try:
+        sock.sendall(head.replace("\n", "\r\n").encode() + b"\r\n")
+        if trickle_s:
+            for i in range(len(body)):
+                drain(trickle_s)
+                if closed:
+                    break
+                sock.sendall(body[i:i + 1])
+        elif body:
+            sock.sendall(body)
+    except OSError as e:
+        s.note("--", f"socket: {e}")
+        closed = True
+    drain(max(0.0, read_s - (time.time() - start)))
+    took = time.time() - start
+    sock.close()
+    s.note("<-", f"{'closed' if closed else 'still open'} after {took:.2f} s: {got[:120]!r}")
+    return took, got.decode(errors="replace")
 
 
 def status_of(*args):
@@ -146,8 +203,8 @@ def checks(s, results):
             ("not JSON", lambda: post(s, "feed please"), 400),
             ("empty body", lambda: post(s, ""), 400),
             ("two actions", lambda: post(s, '{"action":"feed","action":"play"}'), 400),
-            ("a form", lambda: post(s, "action=feed", ctype="application/x-www-form-urlencoded"), 400),
-            ("multipart", lambda: curl(s, "-F", "action=feed", URL + "/api/action"), 400),
+            ("a form", lambda: post(s, "action=feed", ctype="application/x-www-form-urlencoded"), 415),
+            ("multipart", lambda: curl(s, "-F", "action=feed", URL + "/api/action"), 415),
             ("65 bytes", lambda: post(s, long_body), 413),
             ("100 KB", lambda: post(s, "@" + huge), 413),
             ("GET /api/action", lambda: curl(s, URL + "/api/action"), 405),
@@ -247,7 +304,7 @@ def checks(s, results):
             ("a 7-byte password", urllib.parse.urlencode({**SETUP, "pass": "seven77"}), 400, "pass too short"),
             ("not a time zone", urllib.parse.urlencode({**SETUP, "tz": "America/Los_Angeles"}), 400,
              "tz not a time zone"),
-            ("257 bytes", good + "&" + "x" * (256 - len(good)), 413, "too long"),
+            (f"{SETUP_BODY_MAX + 1} bytes", good + "&" + "x" * (SETUP_BODY_MAX - len(good)), 413, "too long"),
         ]
         wrong = []
         for label, form, want, line in cases:
@@ -261,16 +318,135 @@ def checks(s, results):
         if status != 405:
             wrong.append(f"GET /api/setup: {status}")
         check(not wrong, "; ".join(wrong))
+        # The longest form a browser can send fits, and B throws it away.
+        longest = {"ssid": 32, "pass": 63, "host": 63, "user": 32, "key": 64}
+        biggest = "&".join(f"{k}=" + "%41" * n for k, n in longest.items()) + "&tz=" + "%41" * 46 + "%38"
+        check(len(biggest) == SETUP_BODY_MAX, f"the longest form is {len(biggest)} bytes")
+        status, _, body = post_form_body_unlogged(s, biggest)
+        check(status == 202, f"POST the longest setup ({len(biggest)} bytes): {status} {body}")
+        press(s, "b", "Setup: not saved, B")
         status, _, body = post_form_body_unlogged(s, good)
         lines = serial_lines(s)
-        check(status == 200 and json.loads(body) == {"saved": True}, f"POST a good setup: {status} {body}")
-        check(any(f"Setup: saved {TEST_SSID}, tz {SETUP['tz']}" in l for l in lines), f"not saved: {lines}")
-        return f"{len(cases)} bad forms refused and GET 405, then {TEST_SSID} saved"
+        check(status == 202 and json.loads(body) == CONFIRM, f"POST a good setup: {status} {body}")
+        check(any("Setup: 202 waiting for A" in l for l in lines), f"no question: {lines}")
+        check(not any("Setup: saved" in l for l in lines), f"saved before A: {lines}")
+        status, _, body = post_form_body_unlogged(s, good)
+        check(status == 409, f"a second setup while one waits: {status} {body}")
+        shot, _ = take_shot(s, "web-setup-question")
+        border, fill = shot.pixels[56 * shot.w + shot.w // 2], shot.pixels[100 * shot.w + 8]
+        check((border, fill) == (ACCENT, PROMPT_BG), f"no question box: {border:#06x} {fill:#06x}")
+        press(s, "a", f"Setup: saved {TEST_SSID}, tz {SETUP['tz']}")
+        return f"{len(cases)} bad forms refused and GET 405; a good one 202, a second 409, A saved {TEST_SSID}"
+
+    def blind_cross_origin():
+        before = state(s)
+        s.pending.clear()
+        cases = [
+            ("POST feed from another origin", lambda: curl(s, "-X", "POST", "-H", f"Origin: {EVIL}", "-H",
+                                                          "Content-Type: application/json", "--data-binary",
+                                                          '{"action":"feed"}', URL + "/api/action"), 403),
+            ("a text/plain feed (no preflight)", lambda: post(s, '{"action":"feed"}', ctype="text/plain"), 415),
+            ("a blind form to /api/setup", lambda: post_form_body_unlogged(s, urllib.parse.urlencode(SETUP),
+                                                                        f"Origin: {EVIL}"), 403),
+            ("a setup without X-Tama", lambda: curl(s, "-X", "POST", "-H",
+                                                  "Content-Type: application/x-www-form-urlencoded",
+                                                  "--data-binary", "ssid=x&pass=&host=&user=&key=&tz=UTC0",
+                                                  URL + "/api/setup"), 403),
+            ("GET /api/pet with a rebound Host", lambda: curl(s, "-H", "Host: evil.example", URL + "/api/pet"), 421),
+            ("a feed with two Origins, ours last", lambda: curl(s, "-X", "POST", "-H", f"Origin: {EVIL}", "-H",
+                                                               f"Origin: {OURS}", "-H", "Content-Type: application/json",
+                                                               "--data-binary", '{"action":"feed"}',
+                                                               URL + "/api/action"), 403),
+            ("a setup with two Origins, ours last", lambda: post_form_body_unlogged(
+                s, urllib.parse.urlencode(SETUP), f"Origin: {EVIL}", f"Origin: {OURS}"), 403),
+        ]
+        wrong = [f"{label}: {got}, want {want}" for label, request, want in cases
+                 if (got := request()[0]) != want]
+        # The preflight a page's fetch() sends first: never a yes
+        pre = subprocess.run(["curl", "-s", "-m", "8", "-i", "-X", "OPTIONS", "-H", f"Origin: {EVIL}", "-H",
+                              "Access-Control-Request-Method: POST", "-H", "Access-Control-Request-Headers: x-tama",
+                              URL + "/api/setup"], capture_output=True, text=True).stdout
+        s.note("<-", f"OPTIONS /api/setup: {pre.splitlines()[:8]}")
+        if not pre.startswith("HTTP/1.1 405") or "access-control" in pre.lower():
+            wrong.append(f"OPTIONS /api/setup: {pre.splitlines()[:1]}, CORS {'access-control' in pre.lower()}")
+        lines = serial_lines(s)
+        after = state(s)
+        check(not wrong, "; ".join(wrong))
+        check(not any(t in l for l in lines for t in ("Action:", "Setup: 202", "Setup: saved")), f"it acted: {lines}")
+        same = {k: after[k] for k in FIELDS if k not in ("age", "last")}
+        check(same == {k: before[k] for k in FIELDS if k not in ("age", "last")}, f"the pet changed: {before} -> {after}")
+        return f"{len(cases)} blind requests refused (403, 415, 403, 403, 421, 403, 403), OPTIONS 405 with no CORS header, nothing acted"
+
+    def slow_body():
+        wake(s)
+        press(s, "b", "Bar: show")  # the screen stays lit, and the pet bobs, for 30 s
+        press(s, "p", "Bar: hide (pwr)")
+        state(s)  # the gaps below count from here
+        head = "POST /api/action HTTP/1.1\nHost: 192.168.4.1\nContent-Type: application/json\nContent-Length: 17\n"
+        took, got = raw_request(s, head, b'{"action":"feed"}', trickle_s=0.25)
+        lines = serial_lines(s, 0.2)
+        st = state(s)
+        check(1.8 <= took <= REQUEST_S + 0.5, f"a body sent a byte every 0.25 s held the connection {took:.2f} s")
+        check(any("Web: closed after 2000 ms, still reading" in l for l in lines), f"no close line: {lines}")
+        check(not any("Action:" in l for l in lines), f"the cut-off body acted: {lines}")
+        check(st["loop_ms"] < LOOP_MS and BOB_MS[0] <= st["bob_ms"] < BOB_MS[1],
+              f"the loop or the bob stalled while the body trickled: loop_ms {st['loop_ms']} bob_ms {st['bob_ms']}")
+        slow_head, _ = raw_request(s, "GET /api/pet HTTP/1.1\nHost: 192.168.4.1\nX-Slow: " + "y" * 40,
+                                   b"", read_s=6)
+        check(slow_head <= REQUEST_S + 0.5, f"a head that never ends held the connection {slow_head:.2f} s")
+        big, big_got = raw_request(s, "POST /api/action HTTP/1.1\nHost: 192.168.4.1\nContent-Type: application/json\n"
+                                   "Content-Length: 999999999\n", b"x" * 4096)
+        neg, neg_got = raw_request(s, "POST /api/action HTTP/1.1\nHost: 192.168.4.1\nContent-Type: application/json\n"
+                                   "Content-Length: -1\n", b'{"action":"feed"}')
+        check(big < 1.0 and (big_got.startswith("HTTP/1.1 413") or not big_got),
+              f"a 999,999,999-byte Content-Length: {big:.2f} s, {big_got[:40]!r}")
+        check(neg < 1.0 and neg_got.startswith("HTTP/1.1 400"), f"Content-Length -1: {neg:.2f} s, {neg_got[:40]!r}")
+        status = curl(s, URL + "/api/pet")[0]
+        after = state(s)
+        check(status == 200, f"GET /api/pet after: {status}")
+        check(after["heap_min"] > HEAP_FLOOR, f"heap_min {after['heap_min']}")
+        return (f"a trickled body cut at {took:.2f} s with loop_ms {st['loop_ms']} bob_ms {st['bob_ms']};"
+                f" an endless head cut at {slow_head:.2f} s; a huge length closed in {big:.2f} s"
+                f" ({big_got[:12] or 'reset'}); -1 got {neg_got[:12]} in {neg:.2f} s; GET after 200")
+
+    def b_discards():
+        form = urllib.parse.urlencode({**SETUP, "ssid": "tama-test-discard-b"})
+        for key in ("b", "n"):
+            status, _, body = post_form_body_unlogged(s, form)
+            check(status == 202 and json.loads(body) == CONFIRM, f"POST: {status} {body}")
+            press(s, key, "Setup: not saved, B", never=["Setup: saved", "Pet: new", "Bar: show"])
+        check(curl(s, URL + "/api/pet")[0] == 200, "the server is gone after B")
+        return "posted twice, B and the hook's n each threw it away, nothing saved, no new pet"
+
+    def confirm_timeout():
+        form = urllib.parse.urlencode({**SETUP, "ssid": "tama-test-timeout"})
+        status, _, body = post_form_body_unlogged(s, form)
+        posted = time.time()
+        check(status == 202 and json.loads(body) == CONFIRM, f"POST: {status} {body}")
+        s.wait(5)
+        status, _, body = post_form_body_unlogged(s, form)
+        check(status == 409, f"a second setup 5 s in: {status}")
+        s.wait(35)  # past the 30 s that dims an idle screen
+        lit = state(s)
+        check(lit["power"] == "awake", f"the screen didn't stay lit for the question: {lit}")
+        lines = lines_until(s, "Setup: not saved, no answer in 60 s", SETUP_WAIT_S)
+        took = time.time() - posted
+        check(not any("Setup: saved" in l for l in lines), f"saved: {lines}")
+        check(SETUP_WAIT_S - 1 <= took <= SETUP_WAIT_S + 2, f"thrown away after {took:.1f} s")
+        status, _, body = post_form_body_unlogged(s, form)
+        check(status == 202, f"a new setup after the timeout: {status}")
+        press(s, "b", "Setup: not saved, B")
+        return (f"thrown away {took:.1f} s after the POST, 409 while it waited, power={lit['power']} 40 s in,"
+                f" a new one 202 after")
 
     run("web-page", page)
-    run("web-setup", setup_form)
-    run("web-get-matches-state", get_matches)
+    run("web-get-matches-state", get_matches)  # first: they check the pet's exact stats
     run("web-post-feed", post_feed)
+    run("web-setup", setup_form)
+    run("web-blind-cross-origin", blind_cross_origin)
+    run("web-slow-body", slow_body)
+    run("web-b-discards", b_discards)
+    run("web-confirm-timeout", confirm_timeout)
     run("web-bad-requests", bad_requests)
     run("web-burst-heap", burst)
     run("web-poll-timing", poll_timing)
@@ -318,6 +494,18 @@ def join(s, dev, name, password):
             return
         time.sleep(1)
     raise Fail(f"no 192.168.4.x address from {name} within 30 s: {out}")
+
+
+def security(dev):
+    """How macOS says this Mac is joined now, such as spairport_security_mode_wpa3_transition."""
+    try:
+        data = json.loads(sh(["system_profiler", "SPAirPortDataType", "-json"], timeout=30))
+        for itf in data["SPAirPortDataType"][0]["spairport_airport_interfaces"]:
+            if itf.get("_name") == dev:
+                return itf.get("spairport_current_network_information", {}).get("spairport_security_mode", "none")
+    except (ValueError, KeyError, IndexError):
+        pass
+    return "unknown"
 
 
 def back_online(s, secs, before_gateway):
@@ -387,6 +575,10 @@ def main():
                 dev, before_gateway = wifi_device(), gateway()
                 s.note("--", f"Mac Wi-Fi {dev}, gateway {before_gateway} (macOS hides the network's name)")
                 join(s, dev, name, password)
+                mode = security(dev)
+                s.note("--", f"macOS joined with {mode}")
+                results.append(("ap-wpa3", "PASS" if "wpa3" in mode else "FAIL",
+                                f"this Mac joined the Stick's network with {mode} (11c: WPA2/WPA3 transition)"))
             elif curl(s, "-m", "3", URL + "/api/pet")[0] != 200:
                 raise Fail(f"this Mac can't reach {URL}: join {name} (password in Settings), or use --join")
             checks(s, results)
@@ -403,6 +595,7 @@ def main():
         try:
             boot(s, new_pet=False)
             open_wifi_item(s)
+            # Online joins the setup A saved, not the ones B and the timeout threw away after it
             results.append(("online-fails-safely", "PASS", online_fails(s, TEST_SSID)))
             press(s, "p", "Close settings")
         except Fail as e:

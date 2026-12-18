@@ -2,6 +2,16 @@
 // Served by the Stick at 192.168.4.1, it polls the Stick over HTTP. Served anywhere else, as from
 // GitHub Pages, it reaches the Stick through the MQTT broker, with a login kept in this browser.
 
+// Another site may not frame the page to trick a tap (ARCHITECTURE.md section 15, row 6). A CSP in a
+// <meta> can't say frame-ancestors, so a framed page empties itself, asks to be the top page, and stops.
+if (window.top !== window.self) {
+  document.body.replaceChildren();
+  try {
+    window.top.location = location.href;
+  } catch {}
+  throw new Error("framed by another page");
+}
+
 const STICK_HOST = "192.168.4.1";
 const POLL_MS = 3000;
 const NEED_BELOW = 25;  // a stat under this needs care, as on the Stick's screen
@@ -94,7 +104,7 @@ async function postAction(key) {
   setTimeout(refresh, 300);  // the Stick applies the action on its next loop
 }
 
-const SETUP_BODY_MAX = 256;
+const SETUP_BODY_MAX = 935;  // include/web_api.h
 const POSIX_TZ_BY_IANA_ZONE = {
   "America/Los_Angeles": "PST8PDT,M3.2.0,M11.1.0", "America/Denver": "MST7MDT,M3.2.0,M11.1.0",
   "America/Phoenix": "MST7", "America/Chicago": "CST6CDT,M3.2.0,M11.1.0",
@@ -121,11 +131,15 @@ function setupForm() {
       return;
     }
     try {
-      const reply = await fetch("/api/setup", {method: "POST", body: new URLSearchParams(body)});
+      // X-Tama tells the Stick this came from its own page: another site's page can't send it.
+      const reply = await fetch("/api/setup", {
+        method: "POST", headers: {"X-Tama": "1"}, body: new URLSearchParams(body)});
       const answer = await reply.json();
       if (reply.ok) {
         form.pass.value = form.key.value = "";
-        $("setupStatus").textContent = "Saved. On the Stick, set Net to Online.";
+        $("setupStatus").textContent = "Press A on the Stick to save. Then, on the Stick, set Net to Online.";
+      } else if (reply.status === 409) {
+        $("setupStatus").textContent = "The Stick is still asking about the last setup. Answer it on the Stick first.";
       } else {
         $("setupStatus").textContent = `Not saved: ${[answer.field, answer.error].filter(Boolean).join(" ")}.`;
       }

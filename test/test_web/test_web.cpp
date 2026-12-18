@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 #include <string>
 #include <unity.h>
@@ -227,17 +228,37 @@ static void test_each_missing_field_is_refused_by_name() {
   assertRefused("", 400, "ssid", "missing");
 }
 
-static void test_a_body_over_256_bytes_gets_413_even_if_it_starts_well() {
-  std::string ssid, pass;
-  for (int i = 0; i < 32; i++) ssid += "%41";
-  for (int i = 0; i < 31; i++) pass += "%42";
-  pass += std::string(31, 'B');
-  const std::string body = "ssid=" + ssid + "&pass=" + pass + "&host=&user=&key=&tz=UTC0";
+// Every byte of every field at its longest, each sent as %XX: the longest form a browser can send.
+static std::string encoded(const std::string& value) {
+  std::string out;
+  for (unsigned char c : value) {
+    char hex[4];
+    snprintf(hex, sizeof(hex), "%%%02X", c);
+    out += hex;
+  }
+  return out;
+}
+
+static void test_every_field_at_its_longest_fits_and_one_byte_more_gets_413() {
+  const std::string tz = std::string(TZ_MAX - 1, 'A') + "8";
+  const std::string body = "ssid=" + encoded(std::string(SSID_MAX, 's')) +
+                           "&pass=" + encoded(std::string(WIFI_PASS_MAX, 'p')) +
+                           "&host=" + encoded(std::string(BROKER_HOST_MAX, 'h')) +
+                           "&user=" + encoded(std::string(BROKER_USER_MAX, 'u')) +
+                           "&key=" + encoded(std::string(BROKER_PASS_MAX, 'k')) + "&tz=" + encoded(tz);
   TEST_ASSERT_EQUAL(SETUP_BODY_MAX, body.size());
-  TEST_ASSERT_EQUAL(200, setupOf(body).status);
-  const SetupPosted p = postSetup(body.data(), SETUP_BODY_MAX + 1);
-  TEST_ASSERT_EQUAL(413, p.status);
-  TEST_ASSERT_EQUAL_STRING("too long", p.error);
+  const SetupPosted p = setupOf(body);
+  TEST_ASSERT_EQUAL(200, p.status);
+  TEST_ASSERT_EQUAL(SSID_MAX, strlen(p.setup.ssid));
+  TEST_ASSERT_EQUAL(WIFI_PASS_MAX, strlen(p.setup.pass));
+  TEST_ASSERT_EQUAL(BROKER_HOST_MAX, strlen(p.setup.brokerHost));
+  TEST_ASSERT_EQUAL(BROKER_USER_MAX, strlen(p.setup.brokerUser));
+  TEST_ASSERT_EQUAL(BROKER_PASS_MAX, strlen(p.setup.brokerPass));
+  TEST_ASSERT_EQUAL_STRING(tz.c_str(), p.setup.tz);
+  const std::string longer = body + "8";
+  const SetupPosted over = postSetup(longer.data(), longer.size());
+  TEST_ASSERT_EQUAL(413, over.status);
+  TEST_ASSERT_EQUAL_STRING("too long", over.error);
 }
 
 static void test_a_wifi_name_over_32_bytes_is_refused() {
@@ -428,7 +449,7 @@ int main() {
   RUN_TEST(test_the_longest_pet_fits_and_a_short_buffer_is_never_overrun);
   RUN_TEST(test_a_good_setup_is_decoded_field_by_field);
   RUN_TEST(test_each_missing_field_is_refused_by_name);
-  RUN_TEST(test_a_body_over_256_bytes_gets_413_even_if_it_starts_well);
+  RUN_TEST(test_every_field_at_its_longest_fits_and_one_byte_more_gets_413);
   RUN_TEST(test_a_wifi_name_over_32_bytes_is_refused);
   RUN_TEST(test_each_field_keeps_to_its_length);
   RUN_TEST(test_a_malformed_form_is_refused);

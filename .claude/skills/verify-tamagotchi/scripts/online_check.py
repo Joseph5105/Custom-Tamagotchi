@@ -19,6 +19,13 @@ them:
   - queued-action: a QoS 1 action sent while the stick's persistent session is away arrives when
     it connects again with the same client id
   - last-will: a stick that drops without a DISCONNECT gets its Will, "0" on online, retained
+  - rule-<login>-<pub|sub>-<topic> (11c): the broker's topic rules (ARCHITECTURE.md section 15), one
+    line per row of RULES, read from MQTT 5's PUBACK and SUBACK reason codes on the same throwaway
+    topics, so no message needs a reader and none reaches the real Stick. PASS when the broker
+    allows or denies as the rules say. NOT SET when it allows what the rules deny: the operator
+    hasn't set them in the EMQX console yet. That doesn't fail the run, and the last line counts
+    them. FAIL when it denies what a login needs. With HER_USER and HER_PASS in the env file, the
+    `her` login (M14) gets phone's probes too
 
 With --stick, the Stick runs the test build, Online, joined to the home Wi-Fi with the broker saved.
 The script copies the NVS, starts a new pet, and checks the firmware itself on tama/<id>/...:
@@ -140,12 +147,18 @@ def common_name(der):
 class Client:
     """A paho client that records what it receives and waits on it."""
 
-    def __init__(self, log, env, who, cid, transport="tcp", clean=True, cafile=None, keepalive=30, will=None):
+    def __init__(self, log, env, who, cid, transport="tcp", clean=True, cafile=None, keepalive=30, will=None,
+                 v5=False):
         self.log, self.env, self.cid = log, env, cid
-        self.c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=cid, transport=transport,
-                             protocol=mqtt.MQTTv311, clean_session=clean)
-        user, password = (env["STICK_USER"], env["STICK_PASS"]) if who == "stick" else (
-            env["PHONE_USER"], env["PHONE_PASS"]) if who == "phone" else (env["STICK_USER"], who)
+        if v5:
+            self.c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=cid, transport=transport,
+                                 protocol=mqtt.MQTTv5)
+        else:
+            self.c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=cid, transport=transport,
+                                 protocol=mqtt.MQTTv311, clean_session=clean)
+        logins = {w: (env[f"{w.upper()}_USER"], env[f"{w.upper()}_PASS"]) for w in ("stick", "phone", "her")
+                  if env.get(f"{w.upper()}_USER")}
+        user, password = logins.get(who, (env["STICK_USER"], who))
         self.c.username_pw_set(user, password)
         self.c.tls_set(ca_certs=cafile, cert_reqs=ssl.CERT_REQUIRED)
         if transport == "websockets":
@@ -156,14 +169,34 @@ class Client:
         self.keepalive = keepalive
         self.rc = None
         self.got = []
+        self.acks = {}  # mid -> MQTT 5 reason code of the PUBACK or the SUBACK's first topic
         self.lock = threading.Condition()
         self.c.on_connect = self._on_connect
         self.c.on_message = self._on_message
+        self.c.on_publish = self._on_ack
+        self.c.on_subscribe = lambda c, u, mid, codes, props: self._on_ack(c, u, mid, codes[0], props)
+        self.c.on_disconnect = self._on_disconnect
 
     def _on_connect(self, c, userdata, flags, rc, props=None):
         with self.lock:
             self.rc = str(rc)
             self.lock.notify_all()
+
+    def _on_ack(self, c, userdata, mid, code, props=None):
+        with self.lock:
+            self.acks[mid] = code
+            self.lock.notify_all()
+
+    def _on_disconnect(self, c, userdata, flags, rc, props=None):
+        with self.lock:
+            self.rc = f"dropped {rc}"
+            self.lock.notify_all()
+
+    def ack(self, mid, timeout=5):
+        """The reason code that answered `mid`, or None if the broker never did (or dropped us)."""
+        with self.lock:
+            self.lock.wait_for(lambda: mid in self.acks or self.rc != "Success", timeout)
+            return self.acks.get(mid)
 
     def _on_message(self, c, userdata, msg):
         with self.lock:
@@ -206,6 +239,69 @@ class Client:
         """Close the socket with no DISCONNECT, as a Stick that loses power does."""
         self.c.loop_stop()
         self.c.socket().close()
+
+
+# The broker's topic rules (ARCHITECTURE.md section 15), as probes: (login, pub or sub, topic under
+# tama/<id>/, or a full topic when it holds a "/" or is "#", and whether the login may). EMQX itself
+# refuses a bare "#" subscription, so that row passes before the operator's rules exist and proves the
+# probe reads a denial.
+RULES = [
+    ("phone", "sub", "#", False),
+    ("stick", "pub", "state", True), ("stick", "pub", "online", True),
+    ("stick", "sub", "action", True), ("stick", "sub", "msg", True),
+    ("stick", "pub", "action", False), ("stick", "pub", "msg", False),
+    ("stick", "sub", "state", False), ("stick", "pub", "other/topic", False),
+    ("phone", "pub", "action", True), ("phone", "pub", "msg", True),
+    ("phone", "sub", "state", True), ("phone", "sub", "tama/+/online", True),
+    ("phone", "pub", "state", False), ("phone", "pub", "online", False),
+    ("phone", "sub", "action", False), ("phone", "sub", "msg", False),
+    ("phone", "pub", "other/topic", False),
+]
+NOT_AUTHORIZED = 0x87
+
+
+def rule_checks(log, env, results, base, root):
+    """One result per probe. A login's probes share one MQTT 5 session, opened again if the broker
+    drops it for a denied publish (EMQX's deny_action can be disconnect)."""
+    logins = ["stick", "phone"] + (["her"] if env.get("HER_USER") and env.get("HER_PASS") else [])
+    not_set = 0
+    for who in logins:
+        c = None
+        for login, verb, topic, may in RULES:
+            if login != ("phone" if who == "her" else who):
+                continue
+            name = f"rule-{who}-{verb}-{topic.split('/')[-1] if '/' in topic else topic}"
+            full = topic if "/" in topic or topic == "#" else f"{base}/{topic}"
+            if c is None or c.rc != "Success":
+                c = Client(log, env, who, f"{who}-{base.split('-')[-1]}-rules", v5=True,
+                           **({"cafile": root} if who == "stick" else {"transport": "websockets"}))
+                if c.up() != "Success":
+                    results.append((name, "FAIL", f"{who} can't log in: {c.rc}"))
+                    c.down()
+                    c = None
+                    continue
+            if verb == "pub":
+                log.note(">m", f"{c.cid} {full} qos=1 probe")
+                mid = c.c.publish(full, b"rule-probe", qos=1).mid
+            else:
+                mid = c.c.subscribe(full, qos=1)[1]
+            code = c.ack(mid)
+            allowed = code is not None and not code.is_failure
+            shown = "dropped" if code is None else f"{code} (0x{code.value:02x})"
+            log.note("--", f"{who} {verb} {full}: {shown}")
+            if allowed == may:
+                results.append((name, "PASS", f"{'allowed' if may else 'denied'}: {shown}"))
+            elif may:
+                results.append((name, "FAIL", f"denied, but {who} needs it: {shown}"))
+            else:
+                not_set += 1
+                results.append((name, "NOT SET", f"allowed: the broker rules aren't set yet ({shown})"))
+        if c:
+            c.down()
+    if not_set:
+        log.note("--", f"rules: not set yet, {not_set} denials missing. Set them in the EMQX console, "
+                       "ARCHITECTURE.md section 15")
+    return not_set
 
 
 def broker_checks(log, env, results):
@@ -312,6 +408,7 @@ def broker_checks(log, env, results):
         run("retained-state", retained_state)
         run("queued-action", queued_action)
         run("last-will", last_will)
+        rule_checks(log, env, results, base, root)
 
         c = Client(log, env, "stick", f"stick-{tag}-clean", cafile=root)  # leave no retained message
         if c.up() == "Success":
@@ -474,7 +571,11 @@ def main():
     for name, verdict, why in results:
         log.note("==", f"{verdict} {name} {why}")
     print(f"evidence: {path}")
-    return 0 if results and all(v == "PASS" for _, v, _ in results) else 1
+    not_set = sum(v == "NOT SET" for _, v, _ in results)
+    if not_set:
+        print(f"broker rules: NOT SET YET ({not_set} denials missing). This is not a failure: set them in "
+              "the EMQX console (ARCHITECTURE.md section 15) and run this again")
+    return 0 if results and all(v in ("PASS", "NOT SET") for _, v, _ in results) else 1
 
 
 if __name__ == "__main__":
