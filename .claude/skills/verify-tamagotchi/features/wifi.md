@@ -6,13 +6,15 @@ Settings' fourth item, **Net**, steps Off, Local, and Online (10a, [wifi-modes.m
 
 - `wifi-toggle`: A on Settings' Net item prints `Wi-Fi: local Tamagotchi-XXXX 192.168.4.1` and `[state]` shows `wifi=local ip=192.168.4.1`. Two more presses go through Online to `Wi-Fi: off` and `wifi=off ip=none`. Closing Settings saves the mode, and a boot in Local prints `Wi-Fi: local` before `Booted: kitty!`.
 - `wifi-heap`: in Local, `heap=` and `heap_min=` stay above 60 KB. Each off returns `heap=` to the same level.
+- `web-flood-heap` (in `web_check.py`): this Mac sends 1400-byte UDP datagrams at the Stick as fast as it can for 4 s. A GET still answers, nothing restarts, and `heap_min` stays above 60 KB. The Wi-Fi driver holds at most 8 frames each way (`WIFI_FRAME_BUFFERS`). With ESP-IDF's default 32 the same flood took the heap to 43,872 B.
+- `online-heap` (in `web_check.py`, when the Stick booted Online): the `Heap: online lowest` line printed at the switch to Local stays above 60 KB.
 - `wifi-start-stall`: starting the access point holds the loop that does it for 250 to 340 ms (the radio's start). The loops after it are back to about 34 ms.
 - `wifi-sleep`: Local, no phone, on battery (`u`, `f`): `Power: dim`, `Power: off`, then `Wi-Fi: off` and `Power: sleep`. The next boot prints `Wi-Fi: local` again.
 - `web-action`: the hook's `w` posts `{"action":"feed"}` through the POST handler without the radio: `Web: 202 feed`, then `Action: Feed` and `Saved: change` in the same loop. A sleeping pet or an egg prints `Action: Feed (refused)`. With Wi-Fi on, `bob_ms=` stays 500 to 560 and `loop_ms=` under 100, before and through the jingle.
 - `http-api`, `phone-keeps-awake`: the HTTP side, which needs this Mac joined to the Stick's network. `web_check.py` checks it: `/api/pet` equals `[state]`, POST Feed changes both, bad requests get 400, 404, 405 or 413 and change nothing, the bob holds while a client polls, and a joined phone (`sta=1`) keeps the Stick awake on battery.
 - `page-look`: the page on a phone. **Needs a human.**
 
-`[state]` fields added in M8: `wifi=` (`off|local|online` since 10a, `0|1` before), `ip=<192.168.4.1|none>` (Online's address in Online), `sta=` (phones and laptops joined now), `heap=` and `heap_min=` (`ESP.getFreeHeap()` and the lowest it has been since boot). `sel=` gained `wifi`, and `newpass` in 11b. `[settings]` ends in `| wifi=<off|local|online>`.
+`[state]` fields added in M8: `wifi=` (`off|local|online` since 10a, `0|1` before), `ip=<192.168.4.1|none>` (Online's address in Online), `sta=` (phones and laptops joined now), `heap=` and `heap_min=` (`ESP.getFreeHeap()` and the lowest it has been since the last Wi-Fi mode change; since boot before the heap-floor fix). `heap_block=` (the largest free block) came with that fix. `sel=` gained `wifi`, and `newpass` in 11b. `[settings]` ends in `| wifi=<off|local|online>`.
 
 ## How to get to it (user POV)
 

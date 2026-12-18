@@ -37,7 +37,7 @@ VOLUME = ["Off", "Low", "Med", "High"]
 ICONS = ["Feed", "Play", "Clean", "Sleep", "Stats"]  # action bar, left to right, healthy pet
 PET_NUMBERS = ("full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age", "mistakes",
                "epoch", "last", "board", "usb", "usb_ma", "bat_ma", "sound", "bob_ms", "loop_ms",
-               "sta", "heap", "heap_min", "fps")
+               "sta", "heap", "heap_min", "heap_block", "fps")
 PET_FIELDS = ("stage", "form", "full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age",
               "mistakes", "last")
 STATE = re.compile(r"\[state\] (.*)")
