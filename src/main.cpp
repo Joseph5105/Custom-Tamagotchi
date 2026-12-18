@@ -12,6 +12,10 @@
 #include "settings.h"
 #include "sound.h"
 #include "storage.h"
+#ifdef TAMA_TEST_HOOK
+#include "update.h"
+#include "../test/test_update/vectors.h"
+#endif
 
 constexpr uint32_t SAVE_EVERY_MS = 5 * 60000;
 // A timer wake in Online checks in with the broker (ARCHITECTURE.md section 14), and sleeps again
@@ -51,7 +55,7 @@ static void printState() {
   Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s stage=%s full=%u happy=%u"
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
-                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s"
+                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s heap_block=%lu"
 #ifdef TAMA_TEST_HOOK
                 " scene=%s fps=%u"
 #endif
@@ -66,7 +70,8 @@ static void printState() {
                 (int)M5.Power.Axp192.getVBUSCurrent(), (long)M5.Power.getBatteryCurrent(),
                 formName(pet.form), soundPlaying(), (unsigned long)petBobGapMs(),
                 (unsigned long)loopGapMs, WIFI_MODE_NAMES[static_cast<uint8_t>(netMode())], netIp(), netStations(),
-                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink()
+                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink(),
+                (unsigned long)ESP.getMaxAllocHeap()
 #ifdef TAMA_TEST_HOOK
                 , scene ? scene->name : "none", displayFps()
 #endif
@@ -95,11 +100,28 @@ void setClock(uint32_t epoch, ClockSetBy by) {
   clockSet(epoch, by);
 }
 
+#ifdef TAMA_TEST_HOOK
+// Test build: runs the native tests' signed vectors through the Stick's mbedTLS check (milestone 12a).
+static void updateSelfTest() {
+  Manifest m;
+  const uint32_t heapBefore = ESP.getFreeHeap();
+  const uint32_t t0 = millis();
+  const UpdateCheck good = updateVerifyManifest(GOOD, strlen(GOOD), TEST_PUBLIC_KEY, 0, 0, m);
+  const uint32_t ms = millis() - t0;
+  const UpdateCheck other = updateVerifyManifest(OTHER_KEY, strlen(OTHER_KEY), TEST_PUBLIC_KEY, 0, 0, m);
+  const UpdateCheck old = updateVerifyManifest(OLD, strlen(OLD), TEST_PUBLIC_KEY, 10200, 10200, m);
+  Serial.printf("[update] selftest good=%s other_key=%s old=%s verify_ms=%lu heap=%lu->%lu\n", updateCheckName(good),
+                updateCheckName(other), updateCheckName(old), (unsigned long)ms, (unsigned long)heapBefore,
+                (unsigned long)ESP.getFreeHeap());
+}
+#endif
+
 void setup() {
   const Wake wake = powerBoot();                // before M5.begin(): a timer wake stays dark
   auto cfg = M5.config();
   M5.begin(cfg);
   Serial.begin(115200);
+  Serial.printf("Firmware: %s (%u)\n", FW_VERSION_NAME, FW_VERSION);
   Serial.printf("Wake: %s\n", WAKE_NAMES[static_cast<uint8_t>(wake)]);
 
   loadSettings();                               // saved brightness + volume
@@ -136,6 +158,9 @@ void setup() {
 
   displayBegin();
   screen(current).enter();
+#ifdef TAMA_TEST_HOOK
+  updateSelfTest();
+#endif
   Serial.println("Booted: kitty!");
 }
 

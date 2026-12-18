@@ -25,8 +25,10 @@ them:
     line per row of RULES, read from MQTT 5's PUBACK and SUBACK reason codes on the same throwaway
     topics, so no message needs a reader and none reaches the real Stick. PASS when the broker
     allows or denies as the rules say. NOT SET when it allows what the rules deny: the operator
-    hasn't set them in the EMQX console yet. That doesn't fail the run, and the last line counts
-    them. FAIL when it denies what a login needs. With HER_USER and HER_PASS in the env file, the
+    hasn't set them in the EMQX console yet. That doesn't fail the run, but it exits 3, not 0, and
+    the last line counts them. FAIL when it denies what a login needs. INCONCLUSIVE (exit 1) when
+    the broker neither answers in 5 s nor drops the link, so silence never counts as a denial.
+    Real Stick ids that `tama/+/online` brings in are logged as <stick>. With HER_USER and HER_PASS in the env file, the
     `her` login (M14) gets phone's probes too
 
 With --stick, the Stick runs the test build, Online, joined to the home Wi-Fi with the broker saved.
@@ -81,6 +83,10 @@ def check(ok, why):
         raise Fail(why)
 
 
+# A real Stick id in a topic, such as one `tama/+/online` brings in. Throwaway ids (test-...) stay.
+STICK_TOPIC = re.compile(r"(tama[-/])(?!test-)[a-z0-9]{8}\b")
+
+
 class Log:
     """Prints and logs each line with every secret replaced."""
 
@@ -94,7 +100,7 @@ class Log:
     def hide(self, text):
         for secret, shown in self.secrets:
             text = text.replace(secret, shown)
-        return text
+        return STICK_TOPIC.sub(r"\1<stick>", text)
 
     def note(self, kind, text):
         line = self.hide(f"{time.time() - self.t0:7.2f} {kind} {text}")
@@ -306,7 +312,9 @@ def rule_checks(log, env, results, base, root):
             allowed = code is not None and not code.is_failure
             shown = "dropped" if code is None else f"{code} (0x{code.value:02x})"
             log.note("--", f"{who} {verb} {full}: {shown}")
-            if allowed == may:
+            if code is None and c.rc == "Success":
+                results.append((name, "INCONCLUSIVE", "no answer in 5 s and the link is still up"))
+            elif allowed == may:
                 results.append((name, "PASS", f"{'allowed' if may else 'denied'}: {shown}"))
             elif may:
                 results.append((name, "FAIL", f"denied, but {who} needs it: {shown}"))
@@ -617,7 +625,9 @@ def main():
     if not_set:
         print(f"broker rules: NOT SET YET ({not_set} denials missing). This is not a failure: set them in "
               "the EMQX console (ARCHITECTURE.md section 15) and run this again")
-    return 0 if results and all(v in ("PASS", "NOT SET") for _, v, _ in results) else 1
+    if not results or any(v not in ("PASS", "NOT SET") for _, v, _ in results):
+        return 1
+    return 3 if not_set else 0
 
 
 if __name__ == "__main__":

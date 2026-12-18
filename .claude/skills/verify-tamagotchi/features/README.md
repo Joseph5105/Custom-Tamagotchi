@@ -39,6 +39,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Stats screen](./stats-screen.md): the bar's Stats item opens a screen of the pet's numbers. A, hold A, or PWR returns to the pet.
 - [Settings screen](./settings.md): open and close Settings, move between items, change brightness and volume, see the live info line.
 - [Setup confirmed on the Stick](./setup-confirm.md): a posted setup waits for A, the web server refuses another site's requests and slow clients, and New pass makes a new Wi-Fi password.
+- [Security check](./security.md): every change runs `tools/security-check.py --secrets` and answers seven questions (new input, who can trigger it, topics, secrets, freeze and memory, the pet, the way back) with evidence.
 - [Settings persistence](./settings-persistence.md): brightness and volume survive a reset.
 - [Save and catch-up](./save-catchup.md): the pet survives a reset and lives exactly the minutes the Stick was off. Saves happen on a change, a screen change, and every 5 minutes, and never for an unchanged pet.
 - [Set clock](./set-clock.md): Settings' Time item sets the clock without the pet living or losing that time.
