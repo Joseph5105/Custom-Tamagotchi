@@ -795,10 +795,10 @@ Milestone 11 fixes what the security scan of `main` (d4c15ba, 2026-12-17) found.
 | 2 | `POST /api/setup` needs nothing beyond the access point's password, and that password never changes | Anyone who has seen the Settings screen | The Stick asks "Save Wi-Fi setup? A yes, B no" and saves only on A. Settings gains **New Wi-Fi password** | 11b ✅ |
 | 3 | The web server checks no `Host`, `Origin`, or `Content-Type` | A web page open in a phone joined to the Stick's network can send a blind POST. DNS rebinding can read `GET /api/pet` | Refuse a `Host` other than `192.168.4.1`. Refuse a POST whose `Origin` is present and is not `http://192.168.4.1`. `/api/action` needs `Content-Type: application/json`, and `/api/setup` needs `X-Tama: 1`. Either one makes a browser ask the Stick first, and the Stick never says yes | 11b ✅ |
 | 4 | The body loop has no overall deadline, and a negative `Content-Length` reads as huge | Anyone on the Stick's network can freeze the loop | Close the socket once a body passes its limit, and give a whole request 2 s | 11b ✅ |
-| 5 | The access point is WPA2-PSK without protected management frames | Anyone in range can knock the phone off. Anyone who knows the password and captures the phone's join can decrypt the setup POST, which carries the home Wi-Fi and broker passwords | WPA2/WPA3 transition mode with PMF capable. WPA3 gives every client its own keys | 11c |
-| 6 | The page sets no Content Security Policy and can be framed. The login fields auto-capitalize, which turned `stick` into `Stick` on a phone (2026-12-17) | Another site can frame the page. A phone keyboard breaks logins | A CSP `<meta>`, `referrer` no-referrer, a frame-buster, and `autocapitalize="off" spellcheck="false"` on every login field (that last part landed in 11b) | 11c |
-| 7 | The broker has no topic rules. `phone` can publish a fake `state`, and `stick` can send actions | Anyone holding a leaked login | EMQX authorization rules (the user sets them in the console, steps below). `online_check.py` checks them | 11c |
-| 8 | The workflows pin actions by tag, not commit | A moved tag could deploy a defaced page | Pin each action to a commit SHA, and let Dependabot bump them | 11c |
+| 5 | The access point is WPA2-PSK without protected management frames | Anyone in range can knock the phone off. Anyone who knows the password and captures the phone's join can decrypt the setup POST, which carries the home Wi-Fi and broker passwords | WPA2/WPA3 transition mode with PMF capable. WPA3 gives every client its own keys | 11c ✅ |
+| 6 | The page sets no Content Security Policy and can be framed. The login fields auto-capitalize, which turned `stick` into `Stick` on a phone (2026-12-17) | Another site can frame the page. A phone keyboard breaks logins | A CSP `<meta>`, `referrer` no-referrer, a frame-buster, and `autocapitalize="off" spellcheck="false"` on every login field (that last part landed in 11b) | 11c ✅ |
+| 7 | The broker has no topic rules. `phone` can publish a fake `state`, and `stick` can send actions | Anyone holding a leaked login | EMQX authorization rules (the user sets them in the console, steps below). `online_check.py` checks them | 11c, rules not set yet |
+| 8 | The workflows pin actions by tag, not commit | A moved tag could deploy a defaced page | Pin each action to a commit SHA, and let Dependabot bump them | 11c ✅ |
 
 **Accepted, not fixed.** The NVS keeps the home Wi-Fi password and the `stick` login in plain text, and the build has no flash encryption or secure boot. Anyone holding the Stick and a USB cable can read them with `esptool`. Flash encryption and secure boot burn eFuses for good, need a custom ESP-IDF build because the Arduino libraries come precompiled, and rev v1.1 silicon can still be glitched around them (CVE-2019-15894, CVE-2019-17391). The cheaper defense: put the Stick on a guest Wi-Fi network, and change the `stick` password if the Stick is lost. Also accepted: plain NTP and DNS (TLS rejects a spoofed broker, and a spoofed clock can't age the pet), and certificate dates going unchecked (`CONFIG_MBEDTLS_HAVE_TIME_DATE` is off in the framework).
 
@@ -806,8 +806,34 @@ Milestone 11 fixes what the security scan of `main` (d4c15ba, 2026-12-17) found.
 
 | User | Allow publish | Allow subscribe | Everything else |
 |---|---|---|---|
-| `stick` | `tama/+/state`, `tama/+/online` | `tama/+/action`, `tama/+/voice` (M13) | Deny |
-| `phone` | `tama/+/action`, `tama/+/voice` (M13) | `tama/+/state`, `tama/+/online` | Deny |
+| `stick` | `tama/+/state`, `tama/+/online` | `tama/+/action`, `tama/+/msg` (M13) | Deny |
+| `phone` | `tama/+/action`, `tama/+/msg` (M13) | `tama/+/state`, `tama/+/online` | Deny |
+| `her` (M14) | Same as `phone` | Same as `phone` | Deny |
+
+The rules use `+`, not the Stick's id, for three reasons. The page finds the Stick by subscribing to `tama/+/online`, so `phone` and `her` need the wildcard. `online_check.py` and `page_check.py` run on throwaway ids, which rules naming the real id would refuse. And one broker serves one Stick, so `+` lets no login reach anything more.
+
+**Setting them, step by step.** EMQX Serverless can't switch to deny-by-default with one click, so the last step adds a rule that denies everything the others don't allow. The console checks a user's own rules before the All Users rules.
+
+1. Sign in to the EMQX Cloud console and open the Serverless deployment.
+2. In the left menu, open **Access Control → Authorization**.
+3. Open the **Username** tab. For each of the 8 rows below, click **+ Add**, type the Username and Topic, pick the Action, set Permission to **Allow**, and click **Confirm**.
+
+   | Username | Topic | Action |
+   |---|---|---|
+   | `stick` | `tama/+/state` | Publish |
+   | `stick` | `tama/+/online` | Publish |
+   | `stick` | `tama/+/action` | Subscribe |
+   | `stick` | `tama/+/msg` | Subscribe |
+   | `phone` | `tama/+/action` | Publish |
+   | `phone` | `tama/+/msg` | Publish |
+   | `phone` | `tama/+/state` | Subscribe |
+   | `phone` | `tama/+/online` | Subscribe |
+
+4. Open the **All Users** tab, click **+ Add**, type `#` as the Topic, pick **Publish & Subscribe**, set Permission to **Deny**, and click **Confirm**. Do this step last: from then on, a login without its own rules can do nothing.
+5. Run `online_check.py` from the Mac (verify-tamagotchi's `features/mqtt.md`). Every `rule-*` line should read PASS where it read NOT SET. Open the page on the phone and tap Feed to see the Stick still answers.
+6. In M14, when you add the user `her` under **Access Control → Authentication**, give it the same 4 rows as `phone` in the Username tab.
+
+If the page or the Stick stops working after step 4, delete the All Users rule. Everything is allowed again, and `online_check.py` names the row that is missing.
 
 **The setup confirmation.** A POST that parses returns `202 {"ok":true,"confirm":"on the Stick"}` and opens a prompt on the Stick for 60 s, over whatever screen is up. A saves, B or the timeout throws it away. Only one setup can wait at a time: a second POST while one waits gets `409`. The page says "Press A on the Stick to save". The parsed setup waits in RAM only and is cleared after either answer.
 
@@ -910,7 +936,7 @@ Milestone 13 lets you record a short message on the page, or pick an audio file,
 | 9 | Can the buzzer play speech well enough? | 13a's spike, with the operator listening. The fallbacks are the SPK2 Hat or a "cat voice" (§ 17) |
 | 10 | Does EMQX Serverless hold 79 queued QoS 1 messages of 1 KB for a sleeping Stick, and how big can one message be? | 13b's spike sends a full clip to a persistent session that stays away for an hour |
 | 11 | Does the heap hold an HTTPS download while the rest of the firmware runs? | 12b measures `heap_min` with MQTT dropped first. If it's tight, the download happens right after a reboot, before the pet's screens start |
-| 12 | Does the ESP32's access point run WPA2/WPA3 transition mode with the operator's phone? | 11c tries it. If a phone fails, WPA2 with PMF capable stays |
+| 12 | Does the ESP32's access point run WPA2/WPA3 transition mode with the operator's phone? | 11c tries it. If a phone fails, WPA2 with PMF capable stays. *11c: the Mac joins with WPA3 (macOS reports `wpa3_transition`). The operator's phone and a WPA2-only device are still unchecked (Notes from 11c)* |
 | 13 | Who keeps the signing key? Losing it means no more OTA until a USB flash brings a new public key. Leaking it means anyone can sign an update | The operator makes it once (`openssl ecparam -genkey -name prime256v1`), puts it in the repo secret, and keeps an offline copy |
 
 ---
@@ -1291,11 +1317,23 @@ The two chains branch from M8 and touch different files, except for small edits 
 - The operator's pet. Before any flash, the NVS was copied (sha1 `4c1b6d2b23bee0110aa64b84e8828535b54ea86d`). Each script restored its own copy and read it back with the same sha1. An early `regress.py` run crashed on a script bug before its restore. Last, with the normal build flashed, the first copy went back and read back with sha1 `4c1b6d2b23bee0110aa64b84e8828535b54ea86d` before any boot. The Stick boots with `Pet: loaded, caught up 55 min`, joins the home Wi-Fi in 2,997 ms, and prints `MQTT: up` in 1,156 ms. Every NVS copy was deleted. Your own saved setup is untouched. A new setup from the page now needs A on the Stick.
 #### 11c. WPA3, the page's CSP, broker rules
 
-- [ ] Depends on: 11b.
-- [ ] Edits: `net` (WPA2/WPA3 transition, PMF capable), `data/index.html` (CSP, referrer, frame-buster, `autocapitalize="off"`), `.github/workflows/*.yml` (actions pinned to SHAs), `.github/dependabot.yml`, `online_check.py` (the rule checks).
-- [ ] You do: set the broker rules in the EMQX console (§ 15).
-- [ ] Live: `page_check.py` and `web_check.py` pass under the CSP. `online_check.py` shows each login can do only what its row allows.
+- [x] Depends on: 11b.
+- [x] Edits: `net` (WPA2/WPA3 transition, PMF capable), `data/index.html` (CSP, referrer), `.github/workflows/*.yml` (actions pinned to SHAs), `.github/dependabot.yml`, `online_check.py` (the rule checks). As built, the frame-buster lives in `data/app.js`, since the CSP allows no inline script, and `autocapitalize="off"` had landed in 11b. Also `page_check.py` (`page-csp`, `page-framed`, the style hash) and `web_check.py` (`ap-wpa3`).
+- [ ] You do: set the broker rules in the EMQX console (§ 15, "Setting them, step by step").
+- [x] Live: `page_check.py` and `web_check.py` pass under the CSP. `online_check.py` reads each rule as NOT SET until you set them.
 - [ ] Review: the operator's phone joins the Stick's network after the change.
+
+**Notes from 11c.**
+
+- Measured how: `page_check.py`, `online_check.py`, `web_check.py --join` on this branch's test build and again on 11b's (`1469d02`), a try at a WPA2-only join, `pio test -e native`, and `pio run` for sizes. Evidence (local): `.claude/verify-evidence/page-check-20261217-152940.log`, `online-check-20261217-151728.log`, `web-check-20261217-153908.log` (11c), `web-check-20261217-155028.log` (11b), `wpa2-try-20261217-154733.log`, `m11c-boot-*.log`.
+- **WPA3.** The access point runs `WIFI_AUTH_WPA2_WPA3_PSK` with PMF capable (not required) and SAE's PWE by both hunt-and-peck and hash-to-element. ESP-IDF 6.1 in this framework builds SoftAP SAE in (`CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=y`). `web_check.py --join` joined the Mac and passed every check but the heap floor, and macOS reported the network as `wpa3_transition` (its own spelling, `pairport_security_mode_wpa3_transition`); on 11b's build it reported `wpa2_personal`. A Mac can't be told to use WPA2 only: `networksetup -addpreferredwirelessnetworkatindex` with `WPA2` writes the System keychain, so macOS asked for an admin password, which the operator denied, and the try timed out after 40 s. So **a WPA2-only join is untested**. The prompt came from that command alone: `web_check.py`'s `networksetup -setairportnetwork` joined at once with no prompt in transition mode and on 11b's WPA2 build alike. WPA2 devices join a transition network through the same WPA2-PSK key exchange as before, with PMF optional, so none should be locked out (inferred).
+- **Cost.** Flash grew 12 B for WPA3 (1,331,571 to 1,331,583 B): the SAE code was already linked. With the access point up, free heap was 105,444 B against 113,136 B on 11b's build, about 7.7 KB more in use while Local runs (one run each). The lowest heap during `web_check.py` was 56,384 B against 57,324 B on 11b's build. Both builds fail web_check's three 60 KB heap checks the same way: the Stick boots Online, and the broker's TLS sets `heap_min` near 62 KB before the checks begin, so the floor isn't 11c's. Static RAM is unchanged (59,844 B).
+- **The CSP**, in a `<meta>` because GitHub Pages sets no headers and the Stick serves the same file: `default-src 'none'; script-src 'self'; style-src 'sha256-…'; connect-src 'self' wss:; worker-src blob:; base-uri 'none'; form-action 'none'`. `wss:` lets the page reach whatever broker host the login form holds. `worker-src blob:` is there because `mqtt.min.js` runs its timers in a worker made from a blob: without it, Chrome logged two refusals (a planted run). `form-action 'none'` means a page whose script failed can't submit the login into a URL. The page adds `referrer` no-referrer. The page grew 672 B in flash.
+- **The frame-buster.** A `<meta>` CSP can't say `frame-ancestors`, so `app.js` checks `window.top !== window.self` first: a framed page empties its body, asks the top window to load it, and stops. Chrome refuses that navigation from a cross-origin frame without a tap, so the frame just stays empty, with no buttons to trick a tap onto.
+- `page_check.py` passed all 14 checks, 2 of them new: `page-csp` (an inline script the check adds is refused, referrer `no-referrer`) and `page-framed`. `site` checks the style hash too. Planted: with the CSP and the buster removed, `site`, `page-csp` and `page-framed` failed. The page's two `wait_for_function` calls became Python polls, since the CSP refuses a string evaluated as code.
+- **The broker rules** use `tama/+/…` (§15 says why). `online_check.py` has a `rule-*` line per row, read from MQTT 5 reason codes on throwaway topics, so no probe reaches the real Stick. Until the rules are set, 9 lines read NOT SET, which doesn't fail the run. `rule-phone-sub-#` passes already, since EMQX refuses a bare `#` (`0x87`), so the probe reads a denial right. A denied publish (`PUBACK 0x87`) hasn't been seen yet: it waits for your rules. If EMQX instead drops the client, the probe counts that as a denial too.
+- **Pinned actions.** Each of the 7 actions is pinned to the commit its major tag pointed to on 2026-12-17 (`gh api`), with the release in a comment. Dependabot bumps them weekly in one grouped PR.
+- The operator's pet. Before any flash, the NVS was copied (sha1 `8beecd0178fae1ef3fa928b501d21d69d4c4ada1`). Each script restored its own copy, and that first copy went back with the same sha1 before the Stick was freed for the rebase. After rebasing onto 11b's review fixes (`46a3afe`), it was copied again (sha1 `1670643b0cfcf8718f43def8fef49d3b851bea4d`), the normal build flashed, and the copy written back and read back with the same sha1 before any boot. The Stick booted with `Pet: loaded, caught up 4 min` and `MQTT: up` in 1,147 ms. Every NVS copy was deleted. On the rebased head, native passed 137 of 137, `page_check.py` 14 of 14, and `online_check.py` 16 PASS with 9 NOT SET. `web_check.py --join` ran before the rebase.
 
 #### 12a. Versions and signed manifests
 

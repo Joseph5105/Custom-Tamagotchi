@@ -35,13 +35,16 @@ checkout, so the page runs from the real origin and its WebSocket goes to the re
   - page-bad-login: a wrong password shows "refused"
   - page-local-http: from http://192.168.4.1 (served by Playwright with a fake /api/pet), the page
     uses HTTP: it shows the pet, posts Feed to /api/action, shows the setup form, and never loads
-    mqtt.min.js or opens a WebSocket
+    mqtt.min.js or opens a WebSocket, with no console error (so no CSP refusal) there either
+  - page-csp (11c): the page's Content Security Policy is in force (eval is refused) and sends no
+    referrer, and page-console-clean shows it refused nothing the page needs on the Pages origin
+  - page-framed (11c): another site's page that frames the page gets an empty frame, no buttons
 Then it clears the fake Stick's retained topics and ends its session.
 
 Transcript and screenshots: .claude/verify-evidence/page-check-<timestamp>.*, the login inputs
 masked. Exit 0 = every check passed.
 """
-import argparse, gzip, hashlib, json, os, random, re, subprocess, sys, tempfile, time
+import argparse, base64, gzip, hashlib, json, os, random, re, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from online_check import ENV, Client, Fail, Log, check, firmware_root, read_env  # noqa: E402
@@ -121,7 +124,23 @@ def site_checks(env):
     tracked = subprocess.run(["git", "ls-files", "data", "web", ".github"], capture_output=True, text=True).stdout.split()
     leaks = [f for f in tracked if any(s.encode() in open(f, "rb").read() for s in secrets)]
     check(not leaks, f"a broker secret is in {leaks}")
-    return f"{total} B gzipped (bar {SITE_GZIP_MAX}), mqtt.min.js {actual[:12]}… pinned, no secret in {len(tracked)} files"
+    html = open(SITE["index.html"]).read()
+    style = re.search(r"<style>(.*?)</style>", html, re.S)[1]
+    digest = base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
+    check(f"'sha256-{digest}'" in html, f"the CSP's style-src hash isn't the <style>'s, sha256-{digest}")
+    return f"style hash in the CSP, {total} B gzipped (bar {SITE_GZIP_MAX}), mqtt.min.js {actual[:12]}… pinned, no secret in {len(tracked)} files"
+
+
+def first_stat(page, want, timeout_s=5):
+    """Waits for the first stat to read `want`. Polls from here: wait_for_function evaluates a string,
+    which the page's CSP refuses."""
+    nums = page.locator(".stat .num")
+    end = time.time() + timeout_s
+    while time.time() < end:
+        if nums.count() and nums.first.text_content() == want:
+            return
+        time.sleep(0.05)
+    raise Fail(f"the first stat never read {want}")
 
 
 def serve_site(route):
@@ -275,6 +294,17 @@ def main():
                 check(stats().get("Fullness") == 92, f"fullness after the queued Feed {stats().get('Fullness')}")
                 return "queued while away, delivered when the fake Stick came back, then shown"
 
+            def csp():
+                policy = page.locator("meta[http-equiv=Content-Security-Policy]").get_attribute("content")
+                check(policy and "default-src 'none'" in policy, f"policy {policy!r}")
+                # Playwright's own evaluate skips the CSP, but a script element it adds doesn't.
+                ran = page.evaluate("""() => { const s = document.createElement('script');
+                    s.textContent = 'window.cspLeak = 1'; document.head.append(s); return window.cspLeak === 1 }""")
+                check(not ran, "an inline script ran, so the CSP isn't in force")
+                referrer = page.locator("meta[name=referrer]").get_attribute("content")
+                check(referrer == "no-referrer", f"referrer {referrer!r}")
+                return f"in force (an inline script was refused), referrer {referrer}"
+
             run("page-finds-stick", finds_stick)
             run("page-shows-state", shows_state)
             run("page-feed-reaches-stick", feed)
@@ -282,6 +312,7 @@ def main():
             run("page-shows-offline", shows_offline)
             run("page-action-while-offline", action_while_offline)
             run("page-console-clean", lambda: check(not errors, f"console errors: {errors}") or "no console errors")
+            run("page-csp", csp)  # after console-clean, since the refusal it provokes logs an error
             ctx.close()
 
             def bad_login():
@@ -301,6 +332,25 @@ def main():
                 bad.close()
                 check("refused" in text, f"status {text!r}")
                 return repr(text)
+
+            def framed():
+                evil = browser.new_context()
+                evil.route(PAGES_URL + "**", serve_site)
+                evil.route("https://evil.example/**", lambda r: r.fulfill(
+                    status=200, content_type="text/html",
+                    body=f'<iframe src="{PAGES_URL}" width=420 height=800></iframe>'))
+                p = evil.new_page()
+                p.goto("https://evil.example/")
+                time.sleep(2)
+                where = p.url
+                frame = next((f for f in p.frames if f.url.startswith(PAGES_URL)), None)
+                buttons = frame.evaluate("document.querySelectorAll('button').length") if frame else 0
+                kids = frame.evaluate("document.body.children.length") if frame else 0
+                evil.close()
+                if where.startswith(PAGES_URL):
+                    return "the page took over the top window"
+                check(frame and buttons == 0 and kids == 0, f"{buttons} buttons, {kids} elements in the frame")
+                return f"top stays {where} (the browser refused the frame's navigation), frame empty"
 
             def local_http():
                 local = browser.new_context()
@@ -322,16 +372,19 @@ def main():
 
                 local.route(LOCAL_URL + "**", stick_http)
                 p = local.new_page()
+                local_errors = []
+                p.on("console", lambda m: m.type == "error" and local_errors.append(m.text))
                 p.on("websocket", lambda ws: sockets.append(ws.url))
                 p.goto(LOCAL_URL)
-                p.wait_for_function("document.querySelector('.stat .num')?.textContent === '33'", timeout=5000)
+                first_stat(p, "33")
                 check(p.locator("#setupBox").is_visible(), "the Stick's page hides its setup form")
                 check(p.locator("#loginBox").is_hidden(), "the Stick's page shows the broker login")
                 p.locator("button", has_text="Feed").click()
-                p.wait_for_function("document.querySelector('.stat .num')?.textContent === '58'", timeout=5000)
+                first_stat(p, "58")
                 local.close()
                 check(posts == ['{"action":"feed"}'], f"POST bodies {posts}")
                 check("/mqtt.min.js" not in loaded and not sockets, f"loaded {loaded}, sockets {sockets}")
+                check(not local_errors, f"console errors: {local_errors}")
                 return f"HTTP only: {sorted(set(loaded))}, POST {posts[0]}, no WebSocket"
 
             # A second page whose broker socket passes through Playwright, so a check can cut it.
@@ -400,6 +453,7 @@ def main():
             ctx2.close()
             run("page-bad-login", bad_login)
             run("page-local-http", local_http)
+            run("page-framed", framed)
         finally:
             stick.clear()
             browser.close()
