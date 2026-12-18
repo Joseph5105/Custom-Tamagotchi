@@ -32,7 +32,7 @@ constexpr char NTP_SERVER[] = "pool.ntp.org";
 constexpr uint32_t JOIN_TIMEOUT_MS = 20000;
 
 constexpr uint16_t BROKER_PORT = 8883;         // MQTT over TLS
-constexpr uint16_t KEEPALIVE_S = 60;           // the broker sends the Last Will 1.5 keepalives after a drop
+constexpr uint16_t KEEPALIVE_S = 60;           // EMQX sends the Last Will 90 to 120 s after the last packet
 constexpr uint16_t BROKER_TIMEOUT_S = 3;       // each of the TCP connect, the TLS handshake, and CONNACK
 constexpr uint16_t MQTT_BUFFER = 512;          // the longest packet: a state message, with room to spare
 constexpr uint32_t STATE_EVERY_MS = 60000;     // the state goes out on each change, and at least this often

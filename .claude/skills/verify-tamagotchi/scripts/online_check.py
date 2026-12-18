@@ -20,7 +20,7 @@ them:
     it connects again with the same client id
   - last-will: a stick that drops without a DISCONNECT gets its Will, "0" on online, retained
   - silent-will: a stick with the firmware's connect options that goes silent, its socket left
-    open as a reset or a flat battery leaves it, gets its Will within WILL_KEEPALIVES keepalives
+    open as a reset or a flat battery leaves it, gets its Will within 2 keepalives
   - rule-<login>-<pub|sub>-<topic> (11c): the broker's topic rules (ARCHITECTURE.md section 15), one
     line per row of RULES, read from MQTT 5's PUBACK and SUBACK reason codes on the same throwaway
     topics, so no message needs a reader and none reaches the real Stick. PASS when the broker
@@ -56,9 +56,18 @@ TLS_PORT, WSS_PORT, WSS_PATH = 8883, 8084, "/mqtt"
 HEAP_FLOOR = 60 * 1024
 STALL_MS = 3000
 CHECKIN_S = 8
-WILL_KEEPALIVES = 1.5
+# EMQX checks a client's keepalive every half keepalive and drops it at the first check after 1.5
+# keepalives of silence. So a silent client's Will comes 1.5 to 2 keepalives after its last packet:
+# 90 to 120 s at the firmware's 60 s, measured. The slack covers the packets still in flight.
+WILL_SLACK_S = 3
 FIRMWARE_KEEPALIVE_S = int(re.search(r"KEEPALIVE_S = (\d+);", open("src/net.cpp").read())[1])
-WILL_S = WILL_KEEPALIVES * FIRMWARE_KEEPALIVE_S
+
+
+def will_bar(keepalive):
+    return 2 * keepalive + WILL_SLACK_S
+
+
+WILL_S = will_bar(FIRMWARE_KEEPALIVE_S)
 PET_FIELDS = ("stage", "form", "full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age",
               "mistakes", "last")
 
@@ -421,7 +430,7 @@ def broker_checks(log, env, results):
             check(p.wait_for(lambda m: m[0] == f"{base}/online" and m[1] == "1", 5), "online never read 1")
             silent = time.time()
             s.silence()
-            bar = WILL_KEEPALIVES * keepalive
+            bar = will_bar(keepalive)
             m = p.wait_for(lambda m: m[0] == f"{base}/online" and m[1] == "0" and m[3] > silent, 3 * keepalive)
             s.drop()
             p.down()
@@ -557,7 +566,7 @@ def stick_checks(log, env, results, port):
             lines_until(s, "MQTT: up as", 40)
             check(p.wait_for(lambda m: m[0] == topics["online"] and m[1] == "1", 10), "online never read 1")
             held = time.time()
-            s.reset(hold=int(WILL_S) + 5)
+            s.reset(hold=WILL_S + 5)
             m = p.wait_for(lambda m: m[0] == topics["online"] and m[1] == "0" and m[3] > held, 1)
             check(m, f"online never read 0 in {WILL_S} s with the Stick held in reset")
             took = m[3] - held
