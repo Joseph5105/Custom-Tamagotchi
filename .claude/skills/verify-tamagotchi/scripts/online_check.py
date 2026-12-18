@@ -19,6 +19,8 @@ them:
   - queued-action: a QoS 1 action sent while the stick's persistent session is away arrives when
     it connects again with the same client id
   - last-will: a stick that drops without a DISCONNECT gets its Will, "0" on online, retained
+  - silent-will: a stick with the firmware's connect options that goes silent, its socket left
+    open as a reset or a flat battery leaves it, gets its Will within 2 keepalives
   - rule-<login>-<pub|sub>-<topic> (11c): the broker's topic rules (ARCHITECTURE.md section 15), one
     line per row of RULES, read from MQTT 5's PUBACK and SUBACK reason codes on the same throwaway
     topics, so no message needs a reader and none reaches the real Stick. PASS when the broker
@@ -39,7 +41,7 @@ The script copies the NVS, starts a new pet, and checks the firmware itself on t
   - stick-heap-and-stall: heap_min above 60 KB while connected; the connect's loop stall at most 3 s
   - stick-checkin: on battery (u, f) the Stick sleeps, an action goes out, and the timer wake
     applies it and sleeps again within 8 s of Wake: timer
-  - stick-last-will: with the Stick held in reset, online reads 0 within 90 s
+  - stick-last-will: with the Stick held in reset, online reads 0 within WILL_S
 Then it writes the NVS copy back, checks its sha1, and deletes the copies (regress.py's restore).
 
 Transcript: .claude/verify-evidence/online-check-<timestamp>.log. Exit 0 = every check passed.
@@ -56,7 +58,18 @@ TLS_PORT, WSS_PORT, WSS_PATH = 8883, 8084, "/mqtt"
 HEAP_FLOOR = 60 * 1024
 STALL_MS = 3000
 CHECKIN_S = 8
-WILL_S = 90
+# EMQX checks a client's keepalive every half keepalive and drops it at the first check after 1.5
+# keepalives of silence. So a silent client's Will comes 1.5 to 2 keepalives after its last packet:
+# 90 to 120 s at the firmware's 60 s, measured. The slack covers the packets still in flight.
+WILL_SLACK_S = 3
+FIRMWARE_KEEPALIVE_S = int(re.search(r"KEEPALIVE_S = (\d+);", open("src/net.cpp").read())[1])
+
+
+def will_bar(keepalive):
+    return 2 * keepalive + WILL_SLACK_S
+
+
+WILL_S = will_bar(FIRMWARE_KEEPALIVE_S)
 PET_FIELDS = ("stage", "form", "full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age",
               "mistakes", "last")
 
@@ -241,6 +254,10 @@ class Client:
         finally:
             self.c.loop_stop()
 
+    def silence(self):
+        """Send and read nothing more, the socket left open, as a Stick held in reset does."""
+        self.c.loop_stop()
+
     def drop(self):
         """Close the socket with no DISCONNECT, as a Stick that loses power does."""
         self.c.loop_stop()
@@ -409,6 +426,30 @@ def broker_checks(log, env, results):
             check(m, f"no Last Will within 20 s of the drop: {p.got}")
             return f"online read 0 {m[3] - dropped:.1f} s after a drop, keepalive 5 s"
 
+        def silent_will():
+            keepalive = 10
+            p = Client(log, env, "phone", f"phone-{tag}-sw", transport="websockets")
+            check(p.up() == "Success", "phone login")
+            p.sub(f"{base}/online")
+            s = Client(log, env, "stick", f"stick-{tag}-sw", clean=False, cafile=root, keepalive=keepalive,
+                       will=f"{base}/online")
+            check(s.up() == "Success", "stick login")
+            s.pub(f"{base}/online", "1", qos=1, retain=True)
+            check(p.wait_for(lambda m: m[0] == f"{base}/online" and m[1] == "1", 5), "online never read 1")
+            silent = time.time()
+            s.silence()
+            bar = will_bar(keepalive)
+            m = p.wait_for(lambda m: m[0] == f"{base}/online" and m[1] == "0" and m[3] > silent, 3 * keepalive)
+            s.drop()
+            p.down()
+            end = Client(log, env, "stick", f"stick-{tag}-sw", cafile=root)  # a clean session ends the kept one
+            if end.up() == "Success":
+                end.down()
+            check(m, f"no Last Will within {3 * keepalive} s of going silent: {p.got}")
+            took = m[3] - silent
+            check(took <= bar, f"online read 0 {took:.1f} s after going silent, keepalive {keepalive} s (bar {bar:.0f})")
+            return f"online read 0 {took:.1f} s after going silent, keepalive {keepalive} s (bar {bar:.0f})"
+
         run("embedded-root", embedded_root)
         run("stick-login-tls", stick_login)
         run("phone-login-wss", phone_login)
@@ -416,6 +457,7 @@ def broker_checks(log, env, results):
         run("retained-state", retained_state)
         run("queued-action", queued_action)
         run("last-will", last_will)
+        run("silent-will", silent_will)
         rule_checks(log, env, results, base, root)
 
         c = Client(log, env, "stick", f"stick-{tag}-clean", cafile=root)  # leave no retained message
