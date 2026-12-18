@@ -77,9 +77,12 @@ jobs:
       - name: "Dry run: make a throwaway key, and prove the key checks refuse"
         if: env.DRY_RUN == 'true'
         run: |
-          if FW_SIGNING_KEY= tools/signing-key.sh "$RUNNER_TEMP/none.pem"; then
+          # Captured, so the expected refusal doesn't show as an error on the run.
+          if refusal=$(FW_SIGNING_KEY= tools/signing-key.sh "$RUNNER_TEMP/none.pem"); then
             echo "::error::signing-key.sh passed with no FW_SIGNING_KEY"; exit 1
           fi
+          grep -q "FW_SIGNING_KEY secret is not set" <<< "$refusal"
+          echo "refused as expected: no FW_SIGNING_KEY"
           FW_SIGNING_KEY="$(openssl ecparam -genkey -name prime256v1 -noout)" tools/signing-key.sh "$RUNNER_TEMP/key.pem"
           if python3 tools/update-key-header.py check "$RUNNER_TEMP/key.pem"; then
             echo "::error::update-key-header.py accepted a key that is not in include/update_key.h"; exit 1
