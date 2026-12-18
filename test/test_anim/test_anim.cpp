@@ -1,6 +1,7 @@
 // Native unit tests for the action scenes (ARCHITECTURE.md section 13): pio test -e native
 // The moment each scene's storyboard promises, and the rules every scene keeps on the 135 x 240 screen.
 #include <stdint.h>
+#include <optional>
 #include <unity.h>
 #include "anim.h"
 #include "sprites.h"
@@ -22,11 +23,11 @@ static const Scene* const SCENES[] = {
   &actionScene(Action::Clean), &actionScene(Action::Sleep), &actionScene(Action::Wake),
   &actionScene(Action::Medicine), &REFUSED};
 
-static const PropAt* find(const Pose& pose, Prop prop) {
+static std::optional<PropAt> find(const Pose& pose, Prop prop) {
   for (int i = 0; i < pose.nProps; i++) {
-    if (pose.props[i].prop == prop) return &pose.props[i];
+    if (pose.props[i].prop == prop) return pose.props[i];
   }
-  return nullptr;
+  return std::nullopt;
 }
 
 static void assertSamePose(const Pose& want, const Pose& got) {
@@ -47,8 +48,8 @@ static void test_the_fish_is_at_the_mouth_at_550_ms_for_every_form() {
     const Anchors at = kittenAnchors(kitten.scale);
     TEST_ASSERT_EQUAL(kitten.mouthX, at.mouthX);
     TEST_ASSERT_EQUAL(kitten.mouthY, at.mouthY);
-    const PropAt* fish = find(sceneAt(feed(), 550, at), Prop::Fish);
-    TEST_ASSERT_NOT_NULL_MESSAGE(fish, "no fish at 550 ms");
+    const std::optional<PropAt> fish = find(sceneAt(feed(), 550, at), Prop::Fish);
+    TEST_ASSERT_TRUE_MESSAGE(fish, "no fish at 550 ms");
     TEST_ASSERT_EQUAL(kitten.mouthX, fish->x);
     TEST_ASSERT_EQUAL(kitten.mouthY, fish->y);
   }
@@ -59,8 +60,8 @@ static void test_feed_lasts_1500_ms_and_holds_its_last_pose_after() {
   const Anchors at = kittenAnchors(4);
   const Pose last = sceneAt(feed(), 1499, at);
   TEST_ASSERT_EQUAL(static_cast<int>(Face::Happy), static_cast<int>(last.face));
-  TEST_ASSERT_NOT_NULL(find(last, Prop::Bones));
-  TEST_ASSERT_NOT_NULL(find(last, Prop::Heart));
+  TEST_ASSERT_TRUE(find(last, Prop::Bones));
+  TEST_ASSERT_TRUE(find(last, Prop::Heart));
   for (uint32_t t : {1500u, 1501u, 2000u, 60000u, UINT32_MAX}) assertSamePose(last, sceneAt(feed(), t, at));
 }
 
@@ -77,8 +78,8 @@ static void test_every_scene_lasts_its_section_13_length_and_holds_its_last_pose
 static void test_the_cookie_is_at_the_mouth_at_400_ms() {
   for (const Kitten& kitten : KITTENS) {
     const Anchors at = kittenAnchors(kitten.scale);
-    const PropAt* cookie = find(sceneAt(actionScene(Action::Snack), 400, at), Prop::Cookie);
-    TEST_ASSERT_NOT_NULL(cookie);
+    const std::optional<PropAt> cookie = find(sceneAt(actionScene(Action::Snack), 400, at), Prop::Cookie);
+    TEST_ASSERT_TRUE(cookie);
     TEST_ASSERT_EQUAL(at.mouthX, cookie->x);
     TEST_ASSERT_EQUAL(at.mouthY, cookie->y);
   }
@@ -89,13 +90,13 @@ static void test_the_ball_is_caught_above_the_head_at_600_ms_and_the_kitten_jump
   for (const Kitten& kitten : KITTENS) {
     const Anchors at = kittenAnchors(kitten.scale);
     const Pose pose = sceneAt(play, 600, at);
-    const PropAt* ball = find(pose, Prop::Ball);
-    TEST_ASSERT_NOT_NULL(ball);
+    const std::optional<PropAt> ball = find(pose, Prop::Ball);
+    TEST_ASSERT_TRUE(ball);
     TEST_ASSERT_EQUAL(at.mouthX, ball->x);
     TEST_ASSERT_LESS_THAN(at.headY, ball->y);
     TEST_ASSERT_LESS_THAN(0, pose.dy);
     // It came in from the lower right, and leaves at the left edge
-    const PropAt* thrown = find(sceneAt(play, 0, at), Prop::Ball);
+    const std::optional<PropAt> thrown = find(sceneAt(play, 0, at), Prop::Ball);
     TEST_ASSERT_GREATER_THAN(at.mouthX + 40, thrown->x);
     TEST_ASSERT_GREATER_THAN(at.headY, thrown->y);
     TEST_ASSERT_LESS_OR_EQUAL(10, find(sceneAt(play, 950, at), Prop::Ball)->x);
@@ -105,10 +106,10 @@ static void test_the_ball_is_caught_above_the_head_at_600_ms_and_the_kitten_jump
 static void test_the_sponge_crosses_the_kitten_by_1000_ms_with_its_eyes_shut() {
   const Scene& clean = actionScene(Action::Clean);
   const Anchors at = kittenAnchors(4);
-  const PropAt* start = find(sceneAt(clean, 250, at), Prop::Sponge);
-  const PropAt* end = find(sceneAt(clean, 1000, at), Prop::Sponge);
-  TEST_ASSERT_NOT_NULL(start);
-  TEST_ASSERT_NOT_NULL(end);
+  const std::optional<PropAt> start = find(sceneAt(clean, 250, at), Prop::Sponge);
+  const std::optional<PropAt> end = find(sceneAt(clean, 1000, at), Prop::Sponge);
+  TEST_ASSERT_TRUE(start);
+  TEST_ASSERT_TRUE(end);
   TEST_ASSERT_LESS_THAN(at.mouthX - 40, start->x);
   TEST_ASSERT_GREATER_THAN(at.mouthX + 40, end->x);
   TEST_ASSERT_EQUAL_MESSAGE(end->x, find(sceneAt(clean, 1149, at), Prop::Sponge)->x, "still wiping after 1000 ms");
@@ -132,7 +133,7 @@ static void test_sleep_darkens_in_three_steps_to_dim_3_by_900_ms_and_ends_as_a_s
   TEST_ASSERT_EQUAL(3, steps);
   TEST_ASSERT_EQUAL(DIM_MAX, dimAt(sleep, 900));
   TEST_ASSERT_EQUAL(static_cast<int>(Face::Shut), static_cast<int>(sceneAt(sleep, 1199, kittenAnchors(4)).face));
-  TEST_ASSERT_NOT_NULL(find(sceneAt(sleep, 700, kittenAnchors(4)), Prop::Moon));
+  TEST_ASSERT_TRUE(find(sceneAt(sleep, 700, kittenAnchors(4)), Prop::Moon));
 }
 
 static void test_wake_brightens_from_dim_3_to_0_and_squashes_before_it_springs() {
@@ -155,15 +156,15 @@ static void test_the_pill_is_at_the_mouth_at_400_ms_then_a_sour_face_then_happy(
   const Scene& medicine = actionScene(Action::Medicine);
   for (const Kitten& kitten : KITTENS) {
     const Anchors at = kittenAnchors(kitten.scale);
-    const PropAt* pill = find(sceneAt(medicine, 400, at), Prop::Pill);
-    TEST_ASSERT_NOT_NULL(pill);
+    const std::optional<PropAt> pill = find(sceneAt(medicine, 400, at), Prop::Pill);
+    TEST_ASSERT_TRUE(pill);
     TEST_ASSERT_EQUAL(at.mouthX, pill->x);
     TEST_ASSERT_EQUAL(at.mouthY, pill->y);
   }
   TEST_ASSERT_EQUAL(static_cast<int>(Face::Sour), static_cast<int>(sceneAt(medicine, 600, kittenAnchors(4)).face));
   const Pose end = sceneAt(medicine, 1000, kittenAnchors(4));
   TEST_ASSERT_EQUAL(static_cast<int>(Face::Happy), static_cast<int>(end.face));
-  TEST_ASSERT_NOT_NULL(find(end, Prop::Plus));
+  TEST_ASSERT_TRUE(find(end, Prop::Plus));
 }
 
 static void test_refused_shows_a_cross_over_the_head_and_shakes_it() {
@@ -171,8 +172,8 @@ static void test_refused_shows_a_cross_over_the_head_and_shakes_it() {
   int turns = 0, lastDx = 0;
   for (uint32_t t = 0; t < REFUSED.ms; t++) {
     const Pose pose = sceneAt(REFUSED, t, at);
-    const PropAt* cross = find(pose, Prop::Cross);
-    TEST_ASSERT_NOT_NULL(cross);
+    const std::optional<PropAt> cross = find(pose, Prop::Cross);
+    TEST_ASSERT_TRUE(cross);
     TEST_ASSERT_LESS_THAN(at.headY, cross->y);
     if (pose.dx && lastDx && (pose.dx > 0) != (lastDx > 0)) turns++;
     if (pose.dx) lastDx = pose.dx;
@@ -195,8 +196,8 @@ static void test_the_fish_falls_further_in_each_equal_step() {
   int lastY = find(sceneAt(feed(), 0, at), Prop::Fish)->y;
   int lastStep = 0;
   for (uint32_t t = 110; t <= 550; t += 110) {
-    const PropAt* fish = find(sceneAt(feed(), t, at), Prop::Fish);
-    TEST_ASSERT_NOT_NULL(fish);
+    const std::optional<PropAt> fish = find(sceneAt(feed(), t, at), Prop::Fish);
+    TEST_ASSERT_TRUE(fish);
     const int step = fish->y - lastY;
     TEST_ASSERT_GREATER_THAN_MESSAGE(lastStep, step, "the fish didn't speed up");
     lastY = fish->y;

@@ -1302,12 +1302,26 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 #### 11a. A patched MQTT library
 
-- [ ] Depends on: main (M10).
-- [ ] Edits: new `lib/PubSubClient/` (2.8, plus a length check in `loop()`), `platformio.ini` (drop it from `lib_deps`), new `test/test_mqtt_frame/` with a stub `Client`, and an AddressSanitizer flag on the native env.
-- [ ] Builds: a PUBLISH whose topic length or message id runs past the packet is dropped before any copy.
-- [ ] Unit: the frame tests pass on the patched copy and fail on the original under AddressSanitizer.
-- [ ] Device: regress passes. `online_check.py --stick` passes, now that the Stick is on the home Wi-Fi.
-- [ ] Perf: flash within 1 KB of main.
+- [x] Depends on: main (M10).
+- [x] Edits: new `lib/PubSubClient/` (2.8, plus a length check in `loop()`), `platformio.ini` (drop it from `lib_deps`), new `test/test_mqtt_frame/` with a stub `Client`, and an AddressSanitizer flag on the native env. Also `test/test_anim/` (Notes from 11a).
+- [x] Builds: a PUBLISH whose topic length or message id runs past the packet is dropped before any copy.
+- [x] Unit: the frame tests pass on the patched copy and fail on the original under AddressSanitizer.
+- [x] Device: regress passes, apart from `ntp`, which fails on `main` too (Notes from 11a). `online_check.py --stick` passes, now that the Stick is on the home Wi-Fi.
+- [x] Perf: flash within 1 KB of main (+24 B).
+
+**Notes from 11a.**
+
+- Measured how: `pio test -e native`, the frame test built against the stock 2.8 source, `regress.py`, `online_check.py --stick`, and `pio run` for sizes, all at `1b0d631`. Evidence (local): `.claude/verify-evidence/mqtt-frame-unpatched-20261217-124253.log`, `mqtt-frame-unpatched-each-20261217-124313.log`, `regress-20261217-125036.log`, `regress-main-99a0405-20261217-131319.log`, `online-check-20261217-131447.log`, `online-check-20261217-131843.log`, and `m11a-final-boot-20261217-132315.log`.
+- The bug. `loop()` read the topic length `tl` from the frame and ran `memmove(buffer+llen+2, buffer+llen+3, tl)`, then wrote a NUL at `buffer[llen+2+tl]`, with no check against the packet length `len`. For QoS 1 it read the message id at `buffer[llen+3+tl]`, and the payload length `len-llen-3-tl-2` wrapped to about 4 billion. The fix is one condition: the callback runs only when `llen+3+tl+(QoS 1 ? 2 : 0) <= len`. A dropped QoS 1 frame gets no PUBACK, so the broker sends it again at the next connect. Only a broker that isn't the user's could send one (§15, row 1).
+- `lib/PubSubClient/` is the 2.8 release byte for byte (checked against another download), apart from that condition and a note at the top of `PubSubClient.cpp`. `LICENSE.txt` stays. `PubSubClient.h` is unchanged.
+- `test/test_mqtt_frame/` builds `PubSubClient.cpp` on this computer against stub `Arduino.h`, `Client.h`, `IPAddress.h`, and `Stream.h`. A stub `Client` feeds raw frames, and its `millis()` moves 1 ms a call, so a read that waits for missing bytes times out. 8 tests: a good QoS 0 and QoS 1 frame (with PUBACK), a topic that exactly fills a 32-byte buffer, and five malformed frames, the last followed by a good one that must still arrive.
+- Proof the test catches the bug. Built against the stock 2.8 `PubSubClient.cpp`, `pio test` aborts on AddressSanitizer's `heap-buffer-overflow`, a 65,535-byte read in `memmove` from `PubSubClient::loop()`. Built again with `-fsanitize-recover=address` so every test runs, 5 of 8 fail. Four of them also get an AddressSanitizer report: the 64 KB topic (read and write), the topic 1 byte past a full buffer (read of 29 and a 1-byte write), and QoS 1 with no id or half an id (1-byte reads past the buffer). The fifth, a topic of 300 in a short frame, stays inside the 512-byte buffer, and fails on the wrapped payload length. With the patch, all 8 pass.
+- AddressSanitizer on the native env also caught a test bug in `test_anim`: `find()` returned a pointer into the temporary `Pose` that `sceneAt()` returned, which was gone by the next line. `find()` returns a `std::optional<PropAt>` now.
+- Native tests: 122, up from 114, all under AddressSanitizer (`test_mqtt_frame` 0 to 8).
+- Regress passed 32 of 33 recipes and both restore checks at `1b0d631`, in about 22 min. `ntp` failed "joining held a loop 3454 ms": its 400 ms bar from 10a now also counts the broker connect that 10b starts when Online joins, and that connect failed after 3.4 s this time. `main`'s test build fails the same recipe the same way ("1609 ms", a connect that worked in 1,565 ms), so it predates 11a. The recipe needs a bar of its own for the connect, as `online_check.py` has.
+- `online_check.py --stick` ran twice. The second run passed all 8 checks: the connect took 1,276 ms, the longest loop around it 1,308 ms (bar 3,000), `heap_min` 72,440 B, an action reached the Stick in 0.29 s, and the malformed payload changed nothing. The first run failed only `stick-heap-and-stall`: the first connect after boot took 3,278 ms, and the next two 1.2 s. The connect path is outside the patch, so that is the network or the broker (inferred). The first connects measured on this branch took 1,169 to 3,278 ms, and one in regress failed after 3.4 s.
+- Flash grew 24 B (1,346,495 to 1,346,519 B, 68.5 % of the app slot). Static RAM is unchanged (57,684 B).
+- The operator's pet. Before any flash, the NVS was copied (sha1 `d04cce6a510c2ba084248a7b990ee2aea0f817ab`). Each script restored its own copy and read it back with the same sha1. Last, with the normal build flashed, the first copy went back and read back with sha1 `d04cce6a510c2ba084248a7b990ee2aea0f817ab` before any boot. The Stick boots with `Pet: loaded, caught up 35 min`, joins the home Wi-Fi, and prints `MQTT: up` in 1,449 ms, so the phone page keeps working. Every copy was deleted.
 
 #### 11b. Setup confirmed on the Stick
 
