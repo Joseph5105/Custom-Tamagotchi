@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'sha256-oYdZcC6GU7SsukjAA35MNTSW2WCHqSgqRbdh9hIvv7M='; connect-src 'self' wss:; worker-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tamagotchi</title>
 <style>
@@ -38,13 +40,13 @@
 <details id="setupBox" hidden>
 <summary>Home Wi-Fi setup, for Online</summary>
 <form id="setup">
-<label>Home Wi-Fi name <input name="ssid" required maxlength="32" autocomplete="off"></label>
-<label>Home Wi-Fi password <input name="pass" type="password" maxlength="63" autocomplete="off"></label>
-<label>Time zone (POSIX) <input name="tz" required maxlength="47" list="zones" autocomplete="off"></label>
+<label>Home Wi-Fi name <input name="ssid" required maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<label>Home Wi-Fi password <input name="pass" type="password" maxlength="63" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<label>Time zone (POSIX) <input name="tz" required maxlength="47" list="zones" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
 <datalist id="zones"></datalist>
-<label>Broker host, for online play <input name="host" maxlength="63" autocomplete="off"></label>
-<label>Broker user <input name="user" maxlength="32" autocomplete="off"></label>
-<label>Broker password <input name="key" type="password" maxlength="64" autocomplete="off"></label>
+<label>Broker host, for online play <input name="host" maxlength="63" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<label>Broker user <input name="user" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<label>Broker password <input name="key" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
 <button>Save on the Stick</button>
 <div id="setupStatus"></div>
 </form>
@@ -52,10 +54,10 @@
 <details id="loginBox" hidden>
 <summary>Broker login, kept in this browser only</summary>
 <form id="login">
-<label>Broker host, from the EMQX console <input name="host" required maxlength="63" autocomplete="off" spellcheck="false"></label>
-<label>User <input name="user" required maxlength="32" value="phone" autocomplete="username"></label>
-<label>Password <input name="pass" type="password" required maxlength="64" autocomplete="current-password"></label>
-<label>Stick id, 8 characters. Leave empty to find it <input name="stick" maxlength="8" autocomplete="off" spellcheck="false"></label>
+<label>Broker host, from the EMQX console <input name="host" required maxlength="63" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<label>User <input name="user" required maxlength="32" value="phone" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+<label>Password <input name="pass" type="password" required maxlength="64" autocomplete="current-password" autocapitalize="off" spellcheck="false"></label>
+<label>Stick id, 8 characters. Leave empty to find it <input name="stick" maxlength="8" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
 <button>Connect</button>
 <button type="button" id="forget">Forget this login</button>
 </form>

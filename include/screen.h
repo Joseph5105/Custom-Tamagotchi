@@ -32,6 +32,11 @@ void petAct(Action a, uint32_t nowMs);
 // The scene playing now, or nullptr. main leaves web actions queued while one plays.
 const Scene* petScene(uint32_t nowMs);
 
+// The setup question (ARCHITECTURE.md section 15), drawn over whatever screen is up. main calls it
+// each loop while a setup waits and the screen under it doesn't run. A saves the setup, B throws it
+// away (the test hook's y and n too). src/screens/setup_prompt.cpp
+void setupPromptUpdate(const InputEvents& in);
+
 // The pet's last tick moves with the clock, so setting it passes no time.
 void setClock(uint32_t epoch, ClockSetBy by);
 

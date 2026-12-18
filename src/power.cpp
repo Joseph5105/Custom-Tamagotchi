@@ -66,6 +66,8 @@ void powerSleep() {
   M5.Power.deepSleep(uint64_t(wakeAfterS) * 1000000, false);  // panel and backlight off, then sleep
 }
 
+void powerKeepAwake(uint32_t nowMs) { idle.lastPressMs = nowMs; }
+
 void powerApplyBrightness() { show(shown); }
 
 PowerState powerState() { return idle.state; }

@@ -23,6 +23,7 @@ static uint32_t lastSaveMs = 0;  // when main last asked storage to save the pet
 static uint32_t lastLoopMs = 0;  // when the last loop() began
 static uint32_t loopGapMs = 0;   // the longest time between two loops since the last [state]
 static bool checkingIn = false;  // a timer wake in Online, until its check-in ends
+static bool asked = false;       // the setup question showed in the last loop
 
 // What reaching each stage plays. Only a new pet is an Egg, and it is quiet.
 static const Note* const STAGE_JINGLES[] = {  // in Stage order
@@ -173,6 +174,9 @@ void loop() {
       Serial.printf("Check-in: ended at %lu ms, wifi %s, mqtt=%s\n", (unsigned long)now, netStatus(), netLink());
     }
   }
+  // A setup from the page waits for A (ARCHITECTURE.md section 15). Its question keeps the screen lit.
+  const bool asking = netSetupWaiting();
+  if (asking) powerKeepAwake(now);
   const PowerState power = powerUpdate(in, now, netStations() > 0 || checkInHolds);
   if (power == PowerState::Sleep) {
     screen(current).exit();
@@ -183,6 +187,17 @@ void loop() {
   }
 
   if (in.query) printState();
+
+  // The question shows over the screen and takes every button, and the screen under it doesn't
+  // run. The hook's n is its B, so it starts no new pet. Once it goes, the screen draws itself
+  // again. Network events (the hook's w, h and q) still arrive.
+  if (asking) {
+    setupPromptUpdate(in);
+    in.aClick = in.aHold = in.bPress = in.pwrClick = in.newPet = false;
+  } else if (asked) {
+    screen(current).enter();
+  }
+  asked = asking;
 
   // A change that isn't time passing (an action, Set clock, a new pet) is saved at once.
   const PetState before = pet;
@@ -216,7 +231,7 @@ void loop() {
   }
 
   // The only place the screen changes. Nothing draws while the screen is off.
-  ScreenId next = power == PowerState::Off ? current : screen(current).update(in, now);
+  ScreenId next = power == PowerState::Off || asking ? current : screen(current).update(in, now);
   if (pet != before) save("change");
   if (pet.stage != was) grew(was);
   if (next != current) {

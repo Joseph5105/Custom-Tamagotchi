@@ -17,6 +17,8 @@ struct InputEvents {
   bool webFeed;   // test hook only: POST /api/action {"action":"feed"}, without the radio
   bool webSetup;  // test hook only: POST /api/setup with a home Wi-Fi that doesn't exist
   bool mqttFeed;  // test hook only: {"action":"feed"} on tama/<id>/action, without the broker
+  bool yes;       // test hook only: A at the setup question
+  bool no;        // test hook only: B at the setup question
 };
 
 InputEvents readInput();  // call once per loop, after M5.update()

@@ -90,14 +90,102 @@ struct HomeSetup {
 
 // POST /api/setup takes the form a browser sends (application/x-www-form-urlencoded) with the
 // fields ssid, pass, host, user, key and tz, each exactly once, in any order.
-constexpr size_t SETUP_BODY_MAX = 256;  // a longer body is refused unread
+// The longest body a browser sends: each field at its limit with every byte as %XX, its key, and
+// the five &s.
+constexpr size_t SETUP_BODY_MAX =
+  3 * (SSID_MAX + WIFI_PASS_MAX + BROKER_HOST_MAX + BROKER_USER_MAX + BROKER_PASS_MAX + TZ_MAX) +
+  sizeof("ssid=&pass=&host=&user=&key=&tz=") - 1;  // 935. A longer body is refused unread
 // `size` is the body's whole length. `body` holds its first min(size, SETUP_BODY_MAX) bytes.
 // 200: `setup` holds the fields, decoded. 400: `field` and `error` say what is wrong. 413: too long.
+// 409 comes only from SetupPrompt::offer(): a setup already waits.
 struct SetupPosted {
   int status;
   const char* field;  // the field at fault, or "" when it is the whole body
   const char* error;  // "missing", "twice", "unknown", "bad encoding", "empty", "too short",
-                      // "too long" or "not a time zone"
+                      // "too long", "not a time zone", or "waiting" (409)
   HomeSetup setup;
 };
 SetupPosted postSetup(const char* body, size_t size);
+
+// A setup that parses waits for A on the Stick (ARCHITECTURE.md section 15), in RAM only, one at a
+// time. A saves it, B or WAIT_MS throws it away, and either way it is wiped.
+class SetupPrompt {
+ public:
+  static constexpr uint32_t WAIT_MS = 60000;
+
+  // 202: it waits from `nowMs`. 409: one waits already, and nothing is read. Else postSetup()'s 400
+  // or 413. Only a 202 leaves the fields in the reply.
+  SetupPosted offer(const char* body, size_t size, uint32_t nowMs);
+  bool waiting() const { return waiting_; }
+  uint32_t leftMs(uint32_t nowMs) const;  // 0 when nothing waits
+  // The Stick drew the question. Until then answer() does nothing: a press in the loop a setup
+  // arrives came before anyone could read it. Each new setup starts unshown.
+  void show() { shown_ = waiting_; }
+  bool shown() const { return shown_; }
+  // A or B: the setup to save on A, nothing on B. Nothing, and no change, when none waits or it
+  // hasn't shown.
+  std::optional<HomeSetup> answer(bool save);
+  bool expire(uint32_t nowMs);  // true once, when a setup's wait runs out and it is wiped
+
+ private:
+  void wipe();
+  HomeSetup setup_{};
+  bool waiting_ = false;
+  bool shown_ = false;
+  uint32_t sinceMs_ = 0;
+};
+
+// The web server (ARCHITECTURE.md section 15). net.cpp reads a request without waiting and writes
+// the reply. What it decides is here.
+constexpr char STICK_HOST[] = "192.168.4.1";
+constexpr char STICK_ORIGIN[] = "http://192.168.4.1";
+constexpr size_t HEAD_MAX = 1536;      // the request line and the headers, with the blank line
+constexpr uint32_t REQUEST_MS = 2000;  // a whole request, from its connection to the reply's last byte
+
+enum class Method : uint8_t { Get, Post, Other };
+enum class Path : uint8_t { Page, Script, Pet, Action, Setup, Unknown };
+enum class Origin : uint8_t { None, Ours, Other };
+constexpr long LENGTH_NONE = -1;  // no Content-Length
+constexpr long LENGTH_BAD = -2;   // not digits, more than 9 of them, sent twice, or a Transfer-Encoding
+
+struct RequestHead {
+  Method method;
+  Path path;      // the query string is dropped
+  bool hostOk;    // one Host, 192.168.4.1 (or with :80), so DNS rebinding can't read the pet
+  Origin origin;  // a POST from another page's script carries its Origin
+  bool json;      // Content-Type: application/json, parameters allowed
+  bool tama;      // X-Tama: 1. Another page can't send it without asking first, and the Stick never agrees
+  long length;    // Content-Length, LENGTH_NONE or LENGTH_BAD
+};
+// `head` is the request line and the headers, each ending in CRLF, without the blank line. Empty
+// when the request line isn't "<method> /<path> HTTP/1.x".
+std::optional<RequestHead> parseHead(const char* head, size_t size);
+
+// A reply. Json: `json` is the body. Page and Script: the page's files.
+enum class Body : uint8_t { Json, Page, Script };
+struct Reply {
+  int status;
+  Body body;
+  const char* allow;  // the Allow header of a 405, else nullptr
+  char json[PET_JSON_MAX];
+  char note[40];      // for serial, after the status: the action, or what is wrong
+};
+// The refusal the head alone decides, or nothing when every check passes. A POST that passes has
+// a Content-Length that fits its route. Nothing carries a CORS header, so a browser never lets
+// another page's script past its preflight.
+std::optional<Reply> checkHead(const RequestHead& h);
+// A request that passed checkHead(), with its whole body: `size` is h.length, or 0 for a GET.
+struct Stick {
+  ActionQueue& queue;
+  SetupPrompt& prompt;
+  const PetState& pet;
+  uint32_t nowMs;
+};
+Reply answer(const RequestHead& h, const char* body, size_t size, Stick& stick);
+// A refusal before any head: 400 for a request line that isn't HTTP, 431 for a head over HEAD_MAX.
+Reply refusal(int status, const char* error);
+const char* reasonPhrase(int status);
+// The status line and headers of `r` for a body of `bodySize` bytes. Returns the length written,
+// or 0 if it didn't fit in `cap`.
+constexpr size_t REPLY_HEAD_MAX = 192;
+size_t replyHead(const Reply& r, size_t bodySize, char* out, size_t cap);

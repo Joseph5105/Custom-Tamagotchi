@@ -22,6 +22,9 @@ PowerState powerUpdate(InputEvents& in, uint32_t nowMs, bool stayAwake);
 // Turns the screen off and deep sleeps until button A or the hourly timer. The wake runs setup().
 void powerSleep();
 
+// The screen stays lit and the Stick awake, as if a button were pressed now. The setup question
+// calls it each loop while it shows, so a screen that was off lights up for it.
+void powerKeepAwake(uint32_t nowMs);
 void powerApplyBrightness();  // the backlight follows the brightness setting while the screen is on
 PowerState powerState();
 bool powerOnUsb();            // USB power, so the Stick stays awake. Test hook u clears it
