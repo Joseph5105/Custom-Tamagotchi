@@ -11,7 +11,7 @@ This directory is the maintained source for verifying the pet's user-facing beha
 ## Driving conventions
 
 - Start every recipe with `--reset`, so it begins on the pet screen right after `Booted: kitty!`.
-- Buttons are serial chars: `a` A click, `A` A hold, `b` B press, `p` PWR click, `?` print state. `t` makes an hour pass for the pet, `m` a minute, and `n` starts a new pet. `f` shortens power's timers to seconds and `u` makes power act unplugged, both until the next reset. `w` posts a web Feed, as `POST /api/action` would. `h` saves the home Wi-Fi `tama-test-nonexistent` and the broker `broker.invalid`, as `POST /api/setup` would. `q` hands a Feed to the MQTT message handler, as the broker would. `s` prints the screen, which drive.py's `shot:<path.png>` step saves as a PNG.
+- Buttons are serial chars: `a` A click, `A` A hold, `b` B press, `p` PWR click, `?` print state. `t` makes an hour pass for the pet, `m` a minute, and `n` starts a new pet. `f` shortens power's timers to seconds and `u` makes power act unplugged, both until the next reset. `w` posts a web Feed, as `POST /api/action` would. `h` posts the home Wi-Fi `tama-test-nonexistent` and the broker `broker.invalid`, as `POST /api/setup` would, and from 11b it waits for A: `y` (or `a`) saves it, `n` (or `b`) throws it away. `q` hands a Feed to the MQTT message handler, as the broker would. `s` prints the screen, which drive.py's `shot:<path.png>` step saves as a PNG.
 - Read state with `?` and assert on the `[state]` line, not on timing.
 - Recipes that change brightness or volume put them back before they end.
 - The pet is saved (milestone 5), so `--reset` brings back the last pet. A recipe that needs a known pet sends `n` right after its `--reset`. That replaces the user's pet: `regress.py` copies the NVS first and writes it back at the end. By hand, do the same (SKILL.md, Cleanup).
@@ -38,6 +38,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Pet stats](./pet-stats.md): the stats decay with time, Feed, Clean, Sleep and Wake change them, neglect makes the pet sick, and Medicine cures it.
 - [Stats screen](./stats-screen.md): the bar's Stats item opens a screen of the pet's numbers. A, hold A, or PWR returns to the pet.
 - [Settings screen](./settings.md): open and close Settings, move between items, change brightness and volume, see the live info line.
+- [Setup confirmed on the Stick](./setup-confirm.md): a posted setup waits for A, the web server refuses another site's requests and slow clients, and New pass makes a new Wi-Fi password.
 - [Settings persistence](./settings-persistence.md): brightness and volume survive a reset.
 - [Save and catch-up](./save-catchup.md): the pet survives a reset and lives exactly the minutes the Stick was off. Saves happen on a change, a screen change, and every 5 minutes, and never for an unchanged pet.
 - [Set clock](./set-clock.md): Settings' Time item sets the clock without the pet living or losing that time.

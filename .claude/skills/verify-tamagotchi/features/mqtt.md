@@ -24,7 +24,7 @@ Preconditions:
 - `h` replaces the user's saved home Wi-Fi and broker. Copy the NVS first (SKILL.md, Cleanup), or use `regress.py --only mqtt-action,checkin-offline`, which copies and restores it.
 - For `online_check.py`, the venv from SKILL.md and `.claude/online.env`.
 
-- **Offline, by hand.** `DRIVE --reset --timeout 25 --log $LOG 'send:h' 'expect:Setup: saved tama-test-nonexistent' 'send:q' 'expect:MQTT: 202 feed' 'expect:Action: Feed' 'send:?' 'expect:mqtt=off'`. Exit `0`.
+- **Offline, by hand.** `DRIVE --reset --timeout 25 --log $LOG 'send:h' 'expect:Setup: 202 waiting for A' 'send:y' 'expect:Setup: saved tama-test-nonexistent' 'send:q' 'expect:MQTT: 202 feed' 'expect:Action: Feed' 'send:?' 'expect:mqtt=off'`. Exit `0`.
 - **Offline, as evidence.** `regress.py --only mqtt-action,checkin-offline`.
 - **Broker.** `.claude/mqtt-venv/bin/python .claude/skills/verify-tamagotchi/scripts/online_check.py`. Every line reads `== PASS`.
 - **Live.** With the operator's home Wi-Fi and the broker saved through the setup form, and Net on Online: `.claude/mqtt-venv/bin/python .claude/skills/verify-tamagotchi/scripts/online_check.py --stick`. It takes about 4 minutes and restores the NVS.

@@ -41,12 +41,14 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 🐱 Pet, bar shown | **A** | Do the selected action and hide the bar. On Stats, open 📊 Stats |
 | 🐱 Pet, bar shown | **PWR** | Hide the bar |
 | 📊 Stats | **A**, **hold A**, or **PWR** | Return to the kitten |
-| ⚙️ Settings | **B** | Move to the next item: Bright, Volume, Time, Wi-Fi |
-| ⚙️ Settings | **A** | Change the selected item (brightness 20–100%, volume Off/Low/Med/High, 📡 Wi-Fi On/Off). On Time, open 🕐 Set clock |
+| ⚙️ Settings | **B** | Move to the next item: Bright, Volume, Time, Net, New pass |
+| ⚙️ Settings | **A** | Change the selected item (brightness 20–100%, volume Off/Low/Med/High, 📡 Net Off/Local/Online). On Time, open 🕐 Set clock. On New pass, ask for a new Wi-Fi password |
+| 🔑 New pass | **Hold A** | In Local, make a new password for the Stick's Wi-Fi and show it. Every phone must join again. **B** or **PWR** backs out |
 | ⚙️ Settings | **Hold A** or click **PWR** | Save and return to the kitten |
 | 🕐 Set clock | **B** | Move to the next field: hour, minute, year, month, day |
 | 🕐 Set clock | **A** | Add 1 to the field (it wraps) |
 | 🕐 Set clock | **Hold A** or click **PWR** | Set the clock and return to Settings |
+| Any, "Save Wi-Fi setup?" showing | **A** / **B** | Save the setup the page just sent, or throw it away. With no answer it goes after 60 s |
 | Any, screen dim or dark | **Any button** | Light the screen. That press does nothing else |
 | Asleep (dark, on battery) | **A** | Wake the Stick. B and PWR don't wake it |
 | Any | **Hold PWR** ~6 s | Turn off |
@@ -273,7 +275,7 @@ To add a library, append it to `lib_deps`. PlatformIO downloads it on the next b
 | Save data | `loadPet()` / `savePet()` (`include/storage.h`), over `Preferences` |
 | Sleep | `powerSleep()` (`include/power.h`): button A (`ext0` on GPIO 37) and a timer wake, over `M5.Power.deepSleep(us, false)` |
 | USB present | `M5.Power.Axp192.isVBUS()` |
-| Wi-Fi | `netSet(on)` (`include/net.h`), over ESP-IDF's `esp_wifi_*` and Arduino's `WebServer`. `netUpdate()` answers a request each loop |
+| Wi-Fi | `netSet(on)` (`include/net.h`), over ESP-IDF's `esp_wifi_*` and a `NetworkServer` socket. `netUpdate()` moves one web request on each loop without waiting (11b) |
 
 ⚠️ Always call `M5.update()` once per `loop()`, or button presses won't register.
 

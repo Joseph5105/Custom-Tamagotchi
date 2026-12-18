@@ -12,7 +12,7 @@ Settings' fourth item, **Net**, steps Off, Local, and Online (10a, [wifi-modes.m
 - `http-api`, `phone-keeps-awake`: the HTTP side, which needs this Mac joined to the Stick's network. `web_check.py` checks it: `/api/pet` equals `[state]`, POST Feed changes both, bad requests get 400, 404, 405 or 413 and change nothing, the bob holds while a client polls, and a joined phone (`sta=1`) keeps the Stick awake on battery.
 - `page-look`: the page on a phone. **Needs a human.**
 
-`[state]` fields added in M8: `wifi=` (`off|local|online` since 10a, `0|1` before), `ip=<192.168.4.1|none>` (Online's address in Online), `sta=` (phones and laptops joined now), `heap=` and `heap_min=` (`ESP.getFreeHeap()` and the lowest it has been since boot). `sel=` gained `wifi`. `[settings]` ends in `| wifi=<off|local|online>`.
+`[state]` fields added in M8: `wifi=` (`off|local|online` since 10a, `0|1` before), `ip=<192.168.4.1|none>` (Online's address in Online), `sta=` (phones and laptops joined now), `heap=` and `heap_min=` (`ESP.getFreeHeap()` and the lowest it has been since boot). `sel=` gained `wifi`, and `newpass` in 11b. `[settings]` ends in `| wifi=<off|local|online>`.
 
 ## How to get to it (user POV)
 

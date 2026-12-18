@@ -93,6 +93,50 @@ const char* decode(const char* at, const char* end, char* out, size_t max, size_
   return nullptr;
 }
 
+bool sameText(const char* a, size_t n, const char* b) { return strlen(b) == n && memcmp(a, b, n) == 0; }
+
+bool sameName(const char* a, size_t n, const char* b) {
+  if (strlen(b) != n) return false;
+  for (size_t i = 0; i < n; i++) {
+    const char x = a[i] >= 'A' && a[i] <= 'Z' ? a[i] + 32 : a[i];
+    const char y = b[i] >= 'A' && b[i] <= 'Z' ? b[i] + 32 : b[i];
+    if (x != y) return false;
+  }
+  return true;
+}
+
+void trim(const char*& at, const char*& end) {
+  while (at < end && (*at == ' ' || *at == '\t')) at++;
+  while (end > at && (end[-1] == ' ' || end[-1] == '\t')) end--;
+}
+
+struct Route {
+  const char* path;
+  Path id;
+  Method method;
+  const char* allow;
+  size_t bodyMax;
+};
+constexpr Route ROUTES[] = {
+  {"/",           Path::Page,   Method::Get,  "GET",  0},
+  {"/app.js",     Path::Script, Method::Get,  "GET",  0},
+  {"/api/pet",    Path::Pet,    Method::Get,  "GET",  0},
+  {"/api/action", Path::Action, Method::Post, "POST", ACTION_BODY_MAX},
+  {"/api/setup",  Path::Setup,  Method::Post, "POST", SETUP_BODY_MAX},
+};
+
+Reply reply(int status, const char* note, const char* format, ...) {
+  Reply r{status, Body::Json, nullptr, {}, {}};
+  snprintf(r.note, sizeof(r.note), "%s", note);
+  va_list args;
+  va_start(args, format);
+  vsnprintf(r.json, sizeof(r.json), format, args);
+  va_end(args);
+  return r;
+}
+
+Reply error(int status, const char* what) { return reply(status, what, "{\"error\":\"%s\"}", what); }
+
 bool isLetter(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
 
 bool looksLikePosixTz(const char* tz) {
@@ -209,4 +253,197 @@ SetupPosted postSetup(const char* body, size_t size) {
   }
   if (!looksLikePosixTz(p.setup.tz)) return refuse(400, "tz", "not a time zone");
   return p;
+}
+
+SetupPosted SetupPrompt::offer(const char* body, size_t size, uint32_t nowMs) {
+  if (waiting_) return {409, "", "waiting", {}};
+  SetupPosted p = postSetup(body, size);
+  if (p.status != 200) return p;
+  setup_ = p.setup;
+  p.setup = {};
+  waiting_ = true;
+  sinceMs_ = nowMs;
+  p.status = 202;
+  return p;
+}
+
+uint32_t SetupPrompt::leftMs(uint32_t nowMs) const {
+  if (!waiting_) return 0;
+  const uint32_t waited = nowMs - sinceMs_;
+  return waited >= WAIT_MS ? 0 : WAIT_MS - waited;
+}
+
+std::optional<HomeSetup> SetupPrompt::answer(bool save) {
+  if (!shown_) return std::nullopt;
+  const std::optional<HomeSetup> saved = save ? std::optional<HomeSetup>(setup_) : std::nullopt;
+  wipe();
+  return saved;
+}
+
+bool SetupPrompt::expire(uint32_t nowMs) {
+  if (!waiting_ || nowMs - sinceMs_ < WAIT_MS) return false;
+  wipe();
+  return true;
+}
+
+void SetupPrompt::wipe() {
+  memset(&setup_, 0, sizeof(setup_));
+  waiting_ = shown_ = false;
+}
+
+std::optional<RequestHead> parseHead(const char* head, size_t size) {
+  const char* const end = head + size;
+  const char* eol = static_cast<const char*>(memmem(head, size, "\r\n", 2));
+  if (!eol) eol = end;
+
+  // The request line: <method> <target> HTTP/1.x
+  const char* sp1 = static_cast<const char*>(memchr(head, ' ', eol - head));
+  if (!sp1 || sp1 == head) return std::nullopt;
+  for (const char* c = head; c < sp1; c++) {
+    if (*c < 'A' || *c > 'Z') return std::nullopt;
+  }
+  const char* target = sp1 + 1;
+  const char* sp2 = static_cast<const char*>(memchr(target, ' ', eol - target));
+  if (!sp2 || *target != '/') return std::nullopt;
+  if (!sameText(sp2 + 1, eol - sp2 - 1, "HTTP/1.1") && !sameText(sp2 + 1, eol - sp2 - 1, "HTTP/1.0")) {
+    return std::nullopt;
+  }
+  RequestHead h{Method::Other, Path::Unknown, false, Origin::None, false, false, LENGTH_NONE};
+  if (sameText(head, sp1 - head, "GET")) h.method = Method::Get;
+  if (sameText(head, sp1 - head, "POST")) h.method = Method::Post;
+  const char* query = static_cast<const char*>(memchr(target, '?', sp2 - target));
+  const char* pathEnd = query ? query : sp2;
+  for (const Route& route : ROUTES) {
+    if (sameText(target, pathEnd - target, route.path)) h.path = route.id;
+  }
+
+  unsigned hosts = 0, origins = 0, types = 0, tamas = 0, lengths = 0;
+  bool chunked = false;
+  for (const char* at = eol; at < end;) {
+    at += 2;  // over the CRLF
+    const char* lineEnd = static_cast<const char*>(memmem(at, end - at, "\r\n", 2));
+    if (!lineEnd) lineEnd = end;
+    const char* colon = static_cast<const char*>(memchr(at, ':', lineEnd - at));
+    if (!colon || colon == at || *at == ' ' || *at == '\t') return std::nullopt;
+    const char* value = colon + 1;
+    const char* valueEnd = lineEnd;
+    if (memchr(value, '\r', valueEnd - value) || memchr(value, '\n', valueEnd - value)) return std::nullopt;
+    trim(value, valueEnd);
+    const size_t n = valueEnd - value;
+    if (sameName(at, colon - at, "Host")) {
+      hosts++;
+      h.hostOk = sameText(value, n, STICK_HOST) || (n > 3 && sameText(value, n - 3, STICK_HOST) &&
+                                                    sameText(valueEnd - 3, 3, ":80"));
+    } else if (sameName(at, colon - at, "Origin")) {
+      origins++;
+      h.origin = sameText(value, n, STICK_ORIGIN) ? Origin::Ours : Origin::Other;
+    } else if (sameName(at, colon - at, "Content-Type")) {
+      types++;
+      const char* semi = static_cast<const char*>(memchr(value, ';', n));
+      const char* typeEnd = semi ? semi : valueEnd;
+      trim(value, typeEnd);
+      h.json = sameName(value, typeEnd - value, "application/json");
+    } else if (sameName(at, colon - at, "X-Tama")) {
+      tamas++;
+      h.tama = sameText(value, n, "1");
+    } else if (sameName(at, colon - at, "Content-Length")) {
+      lengths++;
+      long length = n == 0 || n > 9 ? LENGTH_BAD : 0;
+      for (const char* c = value; length >= 0 && c < valueEnd; c++) {
+        length = *c >= '0' && *c <= '9' ? length * 10 + (*c - '0') : LENGTH_BAD;
+      }
+      h.length = length;
+    } else if (sameName(at, colon - at, "Transfer-Encoding")) {
+      chunked = true;
+    }
+    at = lineEnd;
+  }
+  if (hosts != 1) h.hostOk = false;
+  if (origins > 1) h.origin = Origin::Other;
+  if (types > 1) h.json = false;
+  if (tamas > 1) h.tama = false;
+  if (lengths > 1 || chunked) h.length = LENGTH_BAD;
+  return h;
+}
+
+std::optional<Reply> checkHead(const RequestHead& h) {
+  if (!h.hostOk) return error(421, "wrong host");
+  const Route* route = nullptr;
+  for (const Route& r : ROUTES) {
+    if (r.id == h.path) route = &r;
+  }
+  if (!route) return error(404, "not found");
+  if (h.method != route->method) {
+    Reply r = error(405, "method not allowed");
+    r.allow = route->allow;
+    return r;
+  }
+  if (h.method != Method::Post) return std::nullopt;
+  if (h.origin == Origin::Other) return error(403, "other origin");
+  if (h.path == Path::Action && !h.json) return error(415, "not json");
+  if (h.path == Path::Setup && !h.tama) return error(403, "no X-Tama");
+  if (h.length == LENGTH_NONE) return error(411, "no length");
+  if (h.length == LENGTH_BAD) return error(400, "bad length");
+  if (size_t(h.length) > route->bodyMax) return error(413, "too long");
+  return std::nullopt;
+}
+
+Reply answer(const RequestHead& h, const char* body, size_t size, Stick& stick) {
+  switch (h.path) {
+    case Path::Page:   return {200, Body::Page, nullptr, {}, {}};
+    case Path::Script: return {200, Body::Script, nullptr, {}, {}};
+    case Path::Pet: {
+      Reply r{200, Body::Json, nullptr, {}, {}};
+      petJson(stick.pet, r.json, sizeof(r.json));  // PET_JSON_MAX fits every pet
+      return r;
+    }
+    case Path::Action: {
+      const Posted p = postAction(stick.queue, body, size);
+      const char* key = p.action ? actionKey(*p.action) : "-";
+      if (p.status == 202) return reply(202, key, "{\"queued\":\"%s\"}", key);
+      return reply(p.status, key, "{\"error\":\"%s\"}", p.status == 503 ? "busy" : "unknown action");
+    }
+    case Path::Setup: {
+      const SetupPosted p = stick.prompt.offer(body, size, stick.nowMs);
+      if (p.status == 202) return reply(202, "waiting for A", "{\"ok\":true,\"confirm\":\"on the Stick\"}");
+      char note[sizeof(Reply::note)];
+      snprintf(note, sizeof(note), "%s%s%s", p.field, p.field[0] ? " " : "", p.error);
+      return reply(p.status, note, "{\"error\":\"%s\",\"field\":\"%s\"}", p.error, p.field);
+    }
+    case Path::Unknown: break;
+  }
+  return error(404, "not found");
+}
+
+Reply refusal(int status, const char* what) { return error(status, what); }
+
+const char* reasonPhrase(int status) {
+  switch (status) {
+    case 200: return "OK";
+    case 202: return "Accepted";
+    case 400: return "Bad Request";
+    case 403: return "Forbidden";
+    case 404: return "Not Found";
+    case 405: return "Method Not Allowed";
+    case 409: return "Conflict";
+    case 411: return "Length Required";
+    case 413: return "Content Too Large";
+    case 415: return "Unsupported Media Type";
+    case 421: return "Misdirected Request";
+    case 431: return "Request Header Fields Too Large";
+    case 503: return "Service Unavailable";
+    default:  return "Error";
+  }
+}
+
+size_t replyHead(const Reply& r, size_t bodySize, char* out, size_t cap) {
+  static constexpr const char* TYPES[] = {"application/json", "text/html; charset=utf-8",
+                                          "text/javascript; charset=utf-8"};  // in Body order
+  Writer w{out, cap};
+  w.add("HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %u\r\nCache-Control: no-store\r\n"
+        "Connection: close\r\n", r.status, reasonPhrase(r.status), TYPES[static_cast<uint8_t>(r.body)],
+        unsigned(bodySize));
+  if (r.allow) w.add("Allow: %s\r\n", r.allow);
+  w.add("\r\n");
+  return w.fits ? w.used : 0;
 }

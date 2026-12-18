@@ -6,8 +6,8 @@
 #include "settings.h"
 #include "web_api.h"
 
-// The radio (ARCHITECTURE.md sections 12 and 14). Local: the Stick runs its own WPA2 access point,
-// Tamagotchi-XXXX, and a web server at 192.168.4.1 that main runs from its loop. Online: the Stick
+// The radio (ARCHITECTURE.md sections 12, 14 and 15). Local: the Stick runs its own WPA2 access
+// point, Tamagotchi-XXXX, and a web server at 192.168.4.1 that main runs from its loop. Online: the Stick
 // joins the home Wi-Fi saved by the setup form, sets the clock over NTP, and links to the MQTT
 // broker saved with it: it publishes the pet and takes actions from tama/<id>/action. net reads the
 // pet and queues actions. It never changes the pet: main applies each queued action and NTP time.
@@ -15,13 +15,16 @@
 // Runs one mode and stops the others. Off stops the radio and frees its memory. Asking for the
 // mode that runs does nothing.
 void netSet(WifiMode mode);
-void netUpdate();                       // every loop: answer at most one web request, or move a join on
+void netUpdate();                       // every loop: move the web request on without waiting, or a join
 std::optional<Action>   netNextAction();  // the oldest queued web action, for main to apply
 std::optional<uint32_t> netNtpTime();     // a fresh NTP time in the clock's terms, once per sync
 
 WifiMode    netMode();      // the mode running. A Local that failed to start is Off
 const char* netName();      // the Stick's name, Tamagotchi-XXXX from the MAC address
 const char* netPassword();  // Local: the access point's WPA2 password, made once per Stick
+// Local only: a new access point password, saved, for New Wi-Fi password in Settings. The access
+// point starts again with it, so every phone must join again. Nothing in Off or Online.
+const char* netNewPassword();
 const char* netIp();        // the Stick's address, or "none"
 int         netStations();  // Local: phones and laptops joined right now
 const char* netHome();      // Online: the home Wi-Fi's name, "" when none is saved
@@ -39,6 +42,14 @@ bool netCheckingIn();
 int netPost(const char* body, size_t size);
 // POST /api/setup with this body, as if it came over Wi-Fi (the test hook's h). Returns the status.
 int netPostSetup(const char* body, size_t size);
+
+// A setup posted from the page waits for the Stick's A (ARCHITECTURE.md section 15). main shows the
+// question over any screen while one waits. netUpdate() throws it away after 60 s.
+bool     netSetupWaiting();
+uint32_t netSetupLeftMs();             // 0 when none waits
+void     netSetupShow();               // the question is on screen: from the next loop, A and B count
+bool     netSetupShown();              // false for each new setup until netSetupShow()
+void     netSetupAnswer(bool save);    // A saves it, B throws it away. Either way RAM forgets it
 // A message on tama/<id>/action with this payload, as if the broker sent it (the test hook's q).
 int netMqttMessage(const char* payload, size_t size);
 

@@ -2,7 +2,6 @@
 #include <Network.h>
 #include <NetworkClientSecure.h>
 #include <PubSubClient.h>
-#include <WebServer.h>
 #include <atomic>
 #include <esp_event.h>
 #include <esp_mac.h>
@@ -10,6 +9,7 @@
 #include <esp_random.h>
 #include <esp_sntp.h>
 #include <esp_wifi.h>
+#include <lwip/sockets.h>
 #include "broker_ca.h"
 #include "calendar.h"
 #include "clock.h"
@@ -47,10 +47,11 @@ enum class Radio : uint8_t {
   Waiting,
 };
 
-static WebServer server(80);
+static NetworkServer server(80);
 static Radio radio = Radio::Off;
 static esp_netif_t* netif = nullptr;
 static ActionQueue queue;
+static SetupPrompt prompt;
 static char name[20] = "";
 static char password[PASSWORD_LEN + 1] = "";
 static char ip[16] = "none";
@@ -80,118 +81,111 @@ static uint32_t upAtMs = 0;
 static uint32_t sentAtMs = 0;
 static PetState sent{};
 
-static char body[SETUP_BODY_MAX];
-static size_t bodySize = 0;
-static_assert(SETUP_BODY_MAX >= ACTION_BODY_MAX, "the buffer holds the longest body either route takes");
-
-static Posted post(const char* b, size_t size) {
-  const Posted p = postAction(queue, b, size);
-  Serial.printf("Web: %d %s\n", p.status, p.action ? actionKey(*p.action) : "-");
-  return p;
-}
-
-static SetupPosted setup(const char* b, size_t size) {
-  const SetupPosted p = postSetup(b, size);
-  if (p.status == 200) {
-    saveHomeSetup(p.setup);
-    Serial.printf("Setup: saved %s, tz %s\n", p.setup.ssid, p.setup.tz);
-  } else {
-    Serial.printf("Setup: %d %s%s%s\n", p.status, p.field, p.field[0] ? " " : "", p.error);
-  }
-  return p;
-}
-
-static void sendJson(int status, const char* json) {
-  server.sendHeader("Cache-Control", "no-store");
-  server.send(status, "application/json", json);
-}
-
-static void getPage() {
-  server.send_P(200, "text/html; charset=utf-8", INDEX_HTML, INDEX_HTML_END - INDEX_HTML);
-}
-
-static void getScript() {
-  server.send_P(200, "text/javascript; charset=utf-8", APP_JS, APP_JS_END - APP_JS);
-}
-
-static void getPet() {
-  char json[PET_JSON_MAX];
-  petJson(pet, json, sizeof(json));  // PET_JSON_MAX fits every pet (test/test_web)
-  sendJson(200, json);
-}
-
-static void postPetAction() {
-  const Posted p = post(body, bodySize);
-  char json[40];
-  if (p.status == 202) {
-    snprintf(json, sizeof(json), "{\"queued\":\"%s\"}", actionKey(*p.action));
-  } else {
-    snprintf(json, sizeof(json), "{\"error\":\"%s\"}",
-             p.status == 413 ? "too long" : p.status == 503 ? "busy" : "unknown action");
-  }
-  sendJson(p.status, json);
-}
-
-static void postHomeSetup() {
-  const SetupPosted p = setup(body, bodySize);
-  char json[64];
-  if (p.status == 200) {
-    snprintf(json, sizeof(json), "{\"saved\":true}");
-  } else {
-    snprintf(json, sizeof(json), "{\"error\":\"%s\",\"field\":\"%s\"}", p.error, p.field);
-  }
-  sendJson(p.status, json);
-}
-
-struct Route {
-  const char* path;
-  HTTPMethod method;
-  const char* allow;  // the Allow header of a 405
-  void (*serve)();
+// One web connection at a time. Each loop moves it on without waiting: it reads what has arrived,
+// or writes what the socket takes. REQUEST_MS after it opened, it closes, done or not, so no client
+// can hold the loop or the server.
+enum class Conn : uint8_t { Idle, Reading, Writing };
+static NetworkClient client;
+static Conn conn = Conn::Idle;
+static uint32_t openedMs = 0;
+static char request[HEAD_MAX + SETUP_BODY_MAX];  // the longest head, then the longest body
+static_assert(ACTION_BODY_MAX <= SETUP_BODY_MAX, "a setup is the longest body any route takes");
+static size_t got = 0;      // bytes of `request` read
+static size_t bodyAt = 0;   // where the body starts, 0 until the head's blank line has arrived
+static RequestHead head{};
+static Reply reply{};
+static char replyHeadText[REPLY_HEAD_MAX];
+struct Chunk {
+  const char* at;
+  size_t left;
 };
+static Chunk out[2];  // the reply's head, then its body
 
-static const Route ROUTES[] = {
-  {"/",           HTTP_GET,  "GET",  getPage},
-  {"/app.js",     HTTP_GET,  "GET",  getScript},
-  {"/api/pet",    HTTP_GET,  "GET",  getPet},
-  {"/api/action", HTTP_POST, "POST", postPetAction},
-  {"/api/setup",  HTTP_POST, "POST", postHomeSetup},
-};
+static void logReply(Path path, const Reply& r) {
+  if (r.status != 200) Serial.printf("%s: %d %s\n", path == Path::Setup ? "Setup" : "Web", r.status, r.note);
+}
 
-// Every request comes here. The server reads a body in chunks into raw(), which keeps only its
-// first bytes, so no request can make the server hold a long body in the heap.
-class Api : public RequestHandler {
-  bool canHandle(WebServer&, HTTPMethod, const String&) override { return true; }
-  bool canRaw(WebServer&, const String&) override { return true; }
+static Reply serve(const RequestHead& h, const char* body, size_t size) {
+  Stick stick{queue, prompt, pet, millis()};
+  const Reply r = answer(h, body, size, stick);
+  logReply(h.path, r);
+  return r;
+}
 
-  void raw(WebServer&, const String&, HTTPRaw& r) override {
-    if (r.status == RAW_START) {
-      bodySize = 0;
-    } else if (r.status == RAW_WRITE) {
-      if (bodySize < sizeof(body)) memcpy(body + bodySize, r.buf, std::min(r.currentSize, sizeof(body) - bodySize));
-      bodySize += r.currentSize;
+static void closeConn() {
+  client.stop();
+  conn = Conn::Idle;
+}
+
+static void startReply(const Reply& r) {
+  reply = r;
+  Chunk body{reply.json, strlen(reply.json)};
+  if (reply.body == Body::Page) body = {INDEX_HTML, size_t(INDEX_HTML_END - INDEX_HTML)};
+  if (reply.body == Body::Script) body = {APP_JS, size_t(APP_JS_END - APP_JS)};
+  out[0] = {replyHeadText, replyHead(reply, body.left, replyHeadText, sizeof(replyHeadText))};
+  out[1] = body;
+  conn = Conn::Writing;
+}
+
+static void refuse(Path path, const Reply& r) {
+  logReply(path, r);
+  startReply(r);
+}
+
+// Reads what has arrived, without waiting. Once the head is in, the checks run. A refused request
+// gets its reply at once and never has its body read: a Content-Length over the route's limit
+// closes the connection after the 413.
+static void readRequest() {
+  const size_t want = bodyAt ? bodyAt + head.length : sizeof(request);
+  const int n = recv(client.fd(), request + got, want - got, MSG_DONTWAIT);
+  if (n > 0) got += n;
+  if (!bodyAt) {
+    const char* blank = static_cast<const char*>(memmem(request, std::min(got, HEAD_MAX), "\r\n\r\n", 4));
+    if (!blank && got >= HEAD_MAX) return refuse(Path::Unknown, refusal(431, "head too long"));
+    if (blank) {
+      const std::optional<RequestHead> parsed = parseHead(request, blank - request);
+      if (!parsed) return refuse(Path::Unknown, refusal(400, "not http"));
+      head = *parsed;
+      if (const std::optional<Reply> refused = checkHead(head)) return refuse(head.path, *refused);
+      bodyAt = blank + 4 - request;
+      if (head.method != Method::Post) head.length = 0;
     }
   }
+  if (bodyAt && got >= bodyAt + head.length) return startReply(serve(head, request + bodyAt, head.length));
+  if (n == 0 || (n < 0 && errno != EWOULDBLOCK && errno != EAGAIN)) closeConn();  // gone before it finished
+}
 
-  bool handle(WebServer& s, HTTPMethod method, const String& uri) override {
-    for (const Route& route : ROUTES) {
-      if (uri != route.path) continue;
-      if (method == route.method) {
-        route.serve();
-      } else {
-        Serial.printf("Web: 405 %s\n", uri.c_str());
-        s.sendHeader("Allow", route.allow);
-        sendJson(405, "{\"error\":\"method not allowed\"}");
-      }
-      bodySize = 0;
-      return true;
+// Writes what the socket takes now. The reply's last byte closes the connection.
+static void writeReply() {
+  for (Chunk& c : out) {
+    if (!c.left) continue;
+    const int n = send(client.fd(), c.at, c.left, MSG_DONTWAIT);
+    if (n < 0 && errno != EWOULDBLOCK && errno != EAGAIN) return closeConn();
+    if (n > 0) {
+      c.at += n;
+      c.left -= n;
     }
-    Serial.printf("Web: 404 %s\n", uri.c_str());
-    sendJson(404, "{\"error\":\"not found\"}");
-    bodySize = 0;
-    return true;
+    if (c.left) return;  // the socket is full: the rest goes next loop
   }
-};
+  closeConn();
+}
+
+static void webUpdate() {
+  if (conn == Conn::Idle) {
+    client = server.accept();
+    if (!client) return;
+    conn = Conn::Reading;
+    openedMs = millis();
+    got = bodyAt = 0;
+  }
+  if (millis() - openedMs >= REQUEST_MS) {
+    Serial.printf("Web: closed after %lu ms, %s\n", (unsigned long)REQUEST_MS,
+                  conn == Conn::Reading ? "still reading" : "still writing");
+    return closeConn();
+  }
+  if (conn == Conn::Reading) readRequest();
+  if (conn == Conn::Writing) writeReply();
+}
 
 // Runs in ESP-IDF's event task, so it only hands the reason over. The loop reads it.
 static void onDisconnect(void*, esp_event_base_t, int32_t, void* data) {
@@ -337,7 +331,10 @@ static void linkOff(bool wifiUp) {
 }
 
 static void radioOff() {
-  if (radio == Radio::Local) server.stop();
+  if (radio == Radio::Local) {
+    closeConn();
+    server.end();
+  }
   if (radio == Radio::Joined) {
     linkOff(true);
     esp_sntp_stop();
@@ -354,8 +351,6 @@ static esp_err_t driverOn(wifi_mode_t mode) {
   static bool once = false;
   if (!Network.begin()) return ESP_FAIL;
   if (!once) {
-    server.addHandler(new Api);
-    server.enableDelay(false);  // handleClient() never waits 1 ms when no one is connecting
     tls.setCACert(BROKER_CA);
     tls.setHandshakeTimeout(BROKER_TIMEOUT_S);
     mqtt.setCallback(onMessage);
@@ -499,8 +494,9 @@ void netSet(WifiMode wanted) {
 }
 
 void netUpdate() {
+  if (prompt.expire(millis())) Serial.println("Setup: not saved, no answer in 60 s");
   switch (radio) {
-    case Radio::Local:   server.handleClient(); break;
+    case Radio::Local:   webUpdate(); break;
     case Radio::Joining: joining(); break;
     case Radio::Joined:  joined(); break;
     case Radio::Waiting:
@@ -542,6 +538,18 @@ const char* netName() {
 
 const char* netPassword() { return password; }
 
+// The radio runs, so esp_random() draws on its noise. The access point starts again with the new
+// password, so every phone must join again.
+const char* netNewPassword() {
+  if (radio != Radio::Local) return nullptr;
+  randomText(password, PASSWORD_LEN);
+  saveText("wifipass", password);
+  Serial.println("Wi-Fi: new password");
+  radioOff();
+  startLocal();
+  return password;
+}
+
 const char* netIp() { return ip; }
 
 int netStations() {
@@ -581,9 +589,33 @@ bool netCheckingIn() {
   return false;
 }
 
-int netPost(const char* b, size_t size) { return post(b, size).status; }
+// The test hook's posts skip the HTTP checks, which test/test_web covers, and take the same path
+// from there.
+int netPost(const char* b, size_t size) {
+  return serve({Method::Post, Path::Action, true, Origin::None, true, false, long(size)}, b, size).status;
+}
 
-int netPostSetup(const char* b, size_t size) { return setup(b, size).status; }
+int netPostSetup(const char* b, size_t size) {
+  return serve({Method::Post, Path::Setup, true, Origin::None, false, true, long(size)}, b, size).status;
+}
+
+bool netSetupWaiting() { return prompt.waiting(); }
+
+uint32_t netSetupLeftMs() { return prompt.leftMs(millis()); }
+
+void netSetupShow() { prompt.show(); }
+
+bool netSetupShown() { return prompt.shown(); }
+
+void netSetupAnswer(bool save) {
+  const std::optional<HomeSetup> setup = prompt.answer(save);
+  if (!setup) {
+    Serial.println("Setup: not saved, B");
+    return;
+  }
+  saveHomeSetup(*setup);
+  Serial.printf("Setup: saved %s, tz %s\n", setup->ssid, setup->tz);
+}
 
 int netMqttMessage(const char* payload, size_t size) {
   return message(topics.action, reinterpret_cast<const uint8_t*>(payload), size);
