@@ -876,7 +876,7 @@ There is no route that takes an unsigned image, no HTTP upload on the Stick's ow
  "sha256": "<64 hex>", "sig": "<base64 DER ECDSA over the line below>"}
 ```
 
-The signed bytes are one line, `tama-fw <version> <size> <sha256>\n`, so the Stick checks exactly what it parsed and never has to put JSON back together. `version` is `major * 10000 + minor * 100 + patch`. A new file, `version.txt`, holds the current version name. Local builds read it through an `extra_scripts` hook into `-DFW_VERSION`, and the release workflow refuses a tag that doesn't match it.
+The signed bytes are one line, `tama-fw <version> <size> <sha256>\n`, so the Stick checks exactly what it parsed and never has to put JSON back together. `version` is `major * 10000 + minor * 100 + patch`. A new file, `version.txt`, holds the current version name. Local builds read it through an `extra_scripts` hook into `-DFW_VERSION`, and the release workflow refuses a tag that doesn't match it. `name` isn't signed, so the Stick accepts it only when it spells `version` (10300 must say `1.3.0`). Keys the Stick doesn't know are skipped when their value is a string or a number, so a later manifest can add a field without locking out older firmware.
 
 **The Stick's side.** A new module, `update`, is a state machine: Idle → Checking → Available(version) → Downloading(bytes) → Verifying → Rebooting, plus Failed(reason), which returns to Idle.
 - **Checking** happens at most once a day during an Online check-in, and whenever the page sends `{"cmd":"check"}`. It is one HTTPS GET of `manifest.json` from `joseph5105.github.io`. The chain ends at ISRG Root X1 (checked 2026-12-17: leaf, then Let's Encrypt, then Root YR, then cross-signed by ISRG Root X1). `include/pages_ca.h` holds X1 and Root YR, so the Stick keeps working when Let's Encrypt drops the cross-signature.
@@ -894,7 +894,7 @@ The signed bytes are one line, `tama-fw <version> <size> <sha256>\n`, so the Sti
 
 `pages.yml` also runs when a release is published. It copies the newest release's two files into `_site/fw/`, so the page and the firmware publish together from one site. Pages allows 1 GB, and each image is about 1.4 MB.
 
-**Space.** The two 1.875 MB app slots that M8's `min_spiffs` table made are exactly OTA's slots, so nothing moves. The firmware is 1.35 MB (68 %). The update code adds an estimated 25 KB (a guess: HTTPClient, `Update`, and the PSA ECDSA verify).
+**Space.** The two 1.875 MB app slots that M8's `min_spiffs` table made are exactly OTA's slots, so nothing moves. The firmware is 1.35 MB (68 %). The update code adds an estimated 25 KB (a guess: HTTPClient, `Update`, and the PSA ECDSA verify). 12a measured the parser and the PSA check together at about 3.5 KB in the test build, so the guess is mostly HTTPClient and `Update`.
 
 ## 17. 💌 Messages from the Phone (milestone 13, planned; voice in milestone 15)
 
@@ -1403,12 +1403,33 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 #### 12a. Versions and signed manifests
 
-- [ ] Depends on: 11c.
-- [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
-- [ ] Edits: new `src/update.cpp` and `include/update.h` (the manifest parser and the signature check, pure, so they build native), new `version.txt`, an `extra_scripts` hook, new `include/update_key.h`, new `.github/workflows/release.yml`.
-- [ ] You do: make the signing key and put it in the `FW_SIGNING_KEY` secret (§ 19, risk 13).
-- [ ] Unit: the manifest tests in the Done-when row, against a test key.
-- [ ] CI: a dry run of the release workflow signs a build, and the native verifier accepts it.
+- [x] Depends on: 11c.
+- [x] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
+- [x] Edits: new `src/update.cpp` and `include/update.h` (the manifest parser and the signature check, pure, so they build native), new `version.txt`, an `extra_scripts` hook, new `include/update_key.h`, new `.github/workflows/release.yml`. As built, also `src/update_crypto_psa.cpp` (the Stick's check) and `src/update_crypto_native.cpp` (the Mac's and CI's), `tools/fw_version.py` and `tools/version_hook.py` (the hook), `tools/make-manifest.py` (the signer), `tools/update-key-header.py` (writes and checks the key header), `tools/signing-key.sh` (the secret's guard), `test/test_update/`, and in `ci.yml` libssl-dev for the native tests.
+- [ ] You do: make the signing key and put it in the `FW_SIGNING_KEY` secret (§ 19, risk 13). Steps below, under "Your signing key".
+- [x] Unit: the manifest tests in the Done-when row, against a test key.
+- [x] CI: a dry run of the release workflow signs a build, and the native verifier accepts it.
+
+**Notes from 12a.**
+
+- **The data.** `updateParseManifest()` turns at most 512 bytes into a `Manifest` (`version`, `size`, `sha256[32]`, and the signature as raw `r` and `s`) or `Malformed`. It takes one spelling per field: decimal with no leading zero, lower-case hex, canonical base64, and minimal DER. So a manifest and its signed line match one to one. `updateVerifyManifest()` rebuilds the line, checks the signature, and only then compares the version with the running one and the floor. `updateCheckImage()` compares a download's length and SHA-256. Each refusal is an `UpdateCheck` (`Malformed`, `BadSignature`, `NotNewer`, `SizeMismatch`, `HashMismatch`), ready for 12b's Failed(reason).
+- **The crypto.** On the Stick, mbedTLS 4.1.1 through PSA (`psa_import_key`, then `psa_verify_message` with `PSA_ALG_ECDSA(PSA_ALG_SHA_256)`), since ESP-IDF 6.1's mbedTLS has no other ECDSA API. On the Mac and in CI, OpenSSL's libcrypto: Homebrew's on the Mac, `libssl-dev` on Ubuntu. Building mbedTLS 4 natively means building TF-PSA-Crypto from source with CMake. OpenSSL is already on both machines, it is the library the release signs with, and a second implementation means the tests can't share a mistake with the Stick's code. The test build runs the same signed vectors through mbedTLS at boot (`[update] selftest`), so both paths are checked against one set of answers.
+- **Tests.** `test_update` has 20 cases under AddressSanitizer: every byte of a good manifest flipped three ways, every truncation, 512 bytes and one over (and 1 MB), 46 malformed manifests, 13 malformed DER signatures and 2 well formed but out of range, a wrong key both ways, another release's signature, each field changed but still well formed, a version at, below, or under the floor, size and SHA-256 mismatches, trailing garbage, a key off the curve, and 20,000 random edits where whatever still verifies must mean exactly what was signed. The 20th case checks the release workflow's output and is skipped without it. Fifteen planted bugs each failed the suite (PR comment), one of them only through AddressSanitizer.
+- **Test vectors.** `test/test_update/make_vectors.py` signed them with two throwaway keys through `tools/make-manifest.py`, and the keys were deleted. Only the public halves and the signed manifests are committed. The tests use their own copy of the test key, so swapping `include/update_key.h` doesn't touch them.
+- **The release.** A `v*` tag runs `release.yml`: the tag must match `version.txt`, `FW_SIGNING_KEY` must be set, P-256, and the key in `include/update_key.h` (a test key there is refused), then it builds, runs `check-firmware.sh`, signs, and verifies the output with the Stick's parser and image check built natively. A second job, the only one with `contents: write`, attaches `firmware.bin` and `manifest.json` to a GitHub Release. The signing job never holds a write token. A pull request that touches the release path runs a dry run instead, with a throwaway key: the missing-key and wrong-key checks must refuse, the output must verify, and a copy with its size changed must not.
+- **CI.** On PR #29 the dry run passed: the missing-key and test-key checks refused, `make-manifest` signed a 1,358,800-byte build, `test_release_artifacts_verify` passed on it, and failed with `bad signature` on the copy whose size was changed.
+- **On the Stick** (test build, `.claude/verify-evidence/m12a-boot-*.log`): `Firmware: 1.2.0 (10200)`, then `[update] selftest good=ok other_key=bad signature old=not newer verify_ms=387`. So mbedTLS gives the same answers as OpenSSL. One verify holds the loop for 387 ms, so 12b runs it on the Updating screen, not during play. Free heap fell 1,096 B across the three checks. The pet loaded and `MQTT: up` came after.
+- **Cost.** The normal build grew 64 B (the version line). The update code isn't linked into it until 12b calls it. Static RAM is unchanged (60,524 B). The test build grew 3,536 B with the parser, the PSA check, and the vectors.
+- The operator's pet. Before the flash, the NVS was copied. At the end the normal build of `fix/heap-floor` (7f550a8) went back on, the copy was written back and read back with the same sha1 before any boot, and the Stick booted with `Pet: loaded, caught up 6 min` and `MQTT: up`. The copies were deleted.
+- **The version.** `version.txt` says 1.2.0, the firmware the Stick runs today. `tools/version_hook.py` turns it into `FW_VERSION` (10200) and `FW_VERSION_NAME`, and the Stick prints `Firmware: 1.2.0 (10200)` at boot. 12c's first release bumps it to 1.3.0.
+
+**Your signing key.** Do this once, before 12b's build goes on the Stick. The Stick trusts only the key it was built with, so a Stick on the test key can never take a real update.
+
+1. Make the key outside the repo: `openssl ecparam -genkey -name prime256v1 -noout -out ~/tama-fw-key.pem`, then `chmod 600 ~/tama-fw-key.pem`.
+2. Keep an offline copy (a password manager or a USB stick in a drawer). Losing it means no more updates until a USB flash brings a new key. Leaking it means anyone can sign an update.
+3. Set the secret: `gh secret set FW_SIGNING_KEY < ~/tama-fw-key.pem`, or in the repo's Settings > Secrets and variables > Actions > New repository secret, named `FW_SIGNING_KEY`, with the whole file pasted, BEGIN and END lines included.
+4. Put the public half in the firmware: `python3 tools/update-key-header.py write ~/tama-fw-key.pem`. It rewrites `include/update_key.h` with the public point and `UPDATE_KEY_IS_TEST = false`, and nothing else. `python3 tools/update-key-header.py check ~/tama-fw-key.pem` should print "the key matches".
+5. Commit only `include/update_key.h` in a PR (`git status` shows nothing else). Never commit the `.pem`: `security-check.py` fails on one.
 
 #### 12b. Download, install, and roll back
 

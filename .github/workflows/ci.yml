@@ -70,8 +70,10 @@ jobs:
             ~/.cache/pip
           key: pio-native-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
 
-      - name: Install PlatformIO
-        run: pip install platformio==6.2.0
+      - name: Install PlatformIO and libcrypto
+        run: |
+          pip install platformio==6.2.0
+          sudo apt-get install -y libssl-dev
 
       - name: Run the pet model tests
         run: pio test -e native

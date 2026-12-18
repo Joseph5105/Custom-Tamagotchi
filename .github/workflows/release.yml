@@ -1,0 +1,151 @@
+name: Release
+
+# Builds, signs, and publishes a firmware release (ARCHITECTURE.md section 16).
+# A pushed v* tag makes a real release, signed with the FW_SIGNING_KEY secret.
+# A pull request that touches the release path runs a dry run: the same build and checks with a
+# throwaway key, and nothing is published.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - version.txt
+      - platformio.ini
+      - src/update*.cpp
+      - include/update*.h
+      - test/test_update/**
+      - tools/fw_version.py
+      - tools/version_hook.py
+      - tools/make-manifest.py
+      - tools/update-key-header.py
+      - tools/signing-key.sh
+      - tools/check-firmware.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PLATFORMIO_SETTING_ENABLE_TELEMETRY: "no"
+  DRY_RUN: ${{ github.event_name != 'push' }}
+
+jobs:
+  build:
+    name: build and sign${{ github.event_name != 'push' && ' (dry run)' || '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-release-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO and libcrypto
+        run: |
+          pip install platformio==6.2.0
+          sudo apt-get install -y libssl-dev
+
+      - name: Check the tag against version.txt
+        run: |
+          name=$(python3 -c 'import sys; sys.path.insert(0, "tools"); import fw_version; print(fw_version.read()[0])')
+          echo "version.txt: $name"
+          if [[ "$DRY_RUN" == false && "$GITHUB_REF_NAME" != "v$name" ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match version.txt ($name). Tag v$name, or change version.txt first."
+            exit 1
+          fi
+
+      - name: Check the signing key
+        if: env.DRY_RUN == 'false'
+        env:
+          FW_SIGNING_KEY: ${{ secrets.FW_SIGNING_KEY }}
+        run: |
+          tools/signing-key.sh "$RUNNER_TEMP/key.pem"
+          python3 tools/update-key-header.py check "$RUNNER_TEMP/key.pem"
+
+      - name: "Dry run: make a throwaway key, and prove the key checks refuse"
+        if: env.DRY_RUN == 'true'
+        run: |
+          # Captured, so the expected refusal doesn't show as an error on the run.
+          if refusal=$(FW_SIGNING_KEY= tools/signing-key.sh "$RUNNER_TEMP/none.pem"); then
+            echo "::error::signing-key.sh passed with no FW_SIGNING_KEY"; exit 1
+          fi
+          grep -q "FW_SIGNING_KEY secret is not set" <<< "$refusal"
+          echo "refused as expected: no FW_SIGNING_KEY"
+          FW_SIGNING_KEY="$(openssl ecparam -genkey -name prime256v1 -noout)" tools/signing-key.sh "$RUNNER_TEMP/key.pem"
+          if python3 tools/update-key-header.py check "$RUNNER_TEMP/key.pem"; then
+            echo "::error::update-key-header.py accepted a key that is not in include/update_key.h"; exit 1
+          fi
+          echo "TAMA_PUBKEY=$(python3 tools/update-key-header.py point "$RUNNER_TEMP/key.pem")" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: pio run -e m5stick-c
+
+      - name: Check flash budget and test hook
+        run: tools/check-firmware.sh m5stick-c
+
+      - name: Sign
+        run: |
+          mkdir dist
+          cp .pio/build/m5stick-c/firmware.bin dist/firmware.bin
+          python3 tools/make-manifest.py dist/firmware.bin "$RUNNER_TEMP/key.pem" dist/manifest.json
+          rm -f "$RUNNER_TEMP/key.pem"
+          cat dist/manifest.json
+
+      # The Stick's own parser and check, built natively: the signature against the key in
+      # include/update_key.h (the throwaway key's in a dry run), then the image's size and SHA-256.
+      - name: Verify as the Stick will
+        run: |
+          check() {
+            TAMA_MANIFEST="$1" TAMA_FIRMWARE=dist/firmware.bin pio test -e native -f test_update | tee "$RUNNER_TEMP/verify.log"
+            grep -Eq 'test_release_artifacts_verify[[:space:]]+\[PASSED\]' "$RUNNER_TEMP/verify.log"
+          }
+          check dist/manifest.json
+          python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); m["size"] += 1; print(json.dumps(m))' \
+            dist/manifest.json > "$RUNNER_TEMP/tampered.json"
+          if check "$RUNNER_TEMP/tampered.json"; then
+            echo "::error::the verifier accepted a manifest with a changed size"; exit 1
+          fi
+
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/key.pem"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-${{ github.sha }}
+          path: dist/
+          retention-days: 30
+
+  publish:
+    name: publish the release
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release-${{ github.sha }}
+          path: dist
+
+      - name: Attach firmware.bin and manifest.json to a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/firmware.bin dist/manifest.json --verify-tag \
+            --title "Firmware ${GITHUB_REF_NAME#v}" \
+            --notes "Signed firmware for the Stick. The Stick installs it only if manifest.json verifies against include/update_key.h."
