@@ -120,6 +120,10 @@ The recipes overwrite the user's pet, so `regress.py` saves it first. Before any
 ~/.platformio/packages/tool-esptool/esptool --port /dev/cu.usbserial-<id> write-flash 0x9000 .claude/verify-evidence/regress-<timestamp>-nvs.bin
 ```
 
+## Security check
+
+Every change also passes [`features/security.md`](features/security.md): run `python3 tools/security-check.py --secrets`, and answer its seven questions with evidence in the PR. A change isn't verified until both are done.
+
 ## Evidence
 
 - Save each run's transcript with `--log .claude/verify-evidence/<feature-id>-$(date +%Y%m%d-%H%M%S).log`. The directory is gitignored with the rest of `.claude/`. Create it if missing.
