@@ -62,7 +62,7 @@ Run everything from the repo root. `drive.py` finds the first `/dev/cu.usbserial
    The test build plays sound at the saved volume, like the normal build. `sound=` reads 1 while a melody plays.
 3. Wait for boot: `DRIVE --reset 'send:?' 'expect:[state] mode=pet'`.
 
-For a compile-only check without the device, use `ALLOW_TEST_KEY=1 pio run -e m5stick-c -e m5stick-c-test`. It proves the code builds and nothing more.
+For a compile-only check without the device, use `pio run -e m5stick-c -e m5stick-c-test`. It proves the code builds and nothing more.
 
 ## Doctor
 
@@ -139,9 +139,9 @@ Every change also passes [`features/security.md`](features/security.md): run `py
 2. A hand-driven recipe that sends `n` replaces the user's pet. Copy the NVS first (`esptool --port <port> --after no-reset read-flash 0x9000 0x5000 <file>`) and write it back afterward, as `regress.py` does. `regress.py` needs no extra step.
 3. Flash the normal build back so the Stick ignores stray serial input:
    ```bash
-   ALLOW_TEST_KEY=1 PLATFORMIO_SETTING_ENABLE_TELEMETRY=no ~/.platformio/penv/bin/pio run -e m5stick-c -t upload
+   PLATFORMIO_SETTING_ENABLE_TELEMETRY=no ~/.platformio/penv/bin/pio run -e m5stick-c -t upload
    ```
-   `ALLOW_TEST_KEY=1` is needed until the real signing key is in `include/update_key.h`: until then `tools/test_key_guard.py` fails the normal build, so a Stick on the test key isn't given away by mistake. The boot line `Update key: TEST` and `upkey=test` in `[state]` show which key a Stick holds.
+   `include/update_key.h` holds the real signing key's public half (since 2026-12-17). If it ever holds a test key again, `tools/test_key_guard.py` fails the normal build unless `ALLOW_TEST_KEY=1`, so a Stick on a test key isn't given away by mistake. The boot line `Update key: TEST` and `upkey=test` in `[state]` show which key a Stick holds.
 4. Keep everything in `.claude/verify-evidence/`. `drive.py` closes the port when it exits, so no processes are left behind.
 
 ## Gotchas

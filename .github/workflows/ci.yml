@@ -41,11 +41,7 @@ jobs:
       - name: Install PlatformIO
         run: pip install platformio==6.2.0
 
-      # Until the real key is in include/update_key.h, tools/test_key_guard.py fails the normal
-      # build. CI builds it anyway to check it compiles. Delete this line once the real key lands.
       - name: Build
-        env:
-          ALLOW_TEST_KEY: "1"
         run: pio run -e ${{ matrix.env }}
 
       - name: Check flash budget and test hook
