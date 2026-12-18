@@ -4,6 +4,7 @@
 #include <PubSubClient.h>
 #include <atomic>
 #include <esp_event.h>
+#include <esp_heap_caps.h>
 #include <esp_mac.h>
 #include <esp_netif.h>
 #include <esp_random.h>
@@ -30,6 +31,13 @@ static_assert(sizeof(PASSWORD_CHARS) - 1 == 32, "32 characters: 5 random bits ea
 
 constexpr char NTP_SERVER[] = "pool.ntp.org";
 constexpr uint32_t JOIN_TIMEOUT_MS = 20000;
+// The Wi-Fi driver's heap, sized for a pet's few small requests, not ESP-IDF's throughput defaults.
+// Frames held at once, each way, about 1.7 KB each: the default 32 let a burst from any joined
+// device take 47 KB in a moment, under the 60 KB floor. 8 holds a 4 s UDP flood to about 17 KB, and
+// a GET still answers through it. Receive buffers kept for the radio from start to stop: the
+// default 8 cost 9 KB more than 4, which left Online's TLS handshake at 60.3 to 61.4 KB.
+constexpr int WIFI_FRAME_BUFFERS = 8;
+constexpr int WIFI_RX_BUFFERS = 4;
 
 constexpr uint16_t BROKER_PORT = 8883;         // MQTT over TLS
 constexpr uint16_t KEEPALIVE_S = 60;           // the broker sends the Last Will 1.5 keepalives after a drop
@@ -362,6 +370,9 @@ static esp_err_t driverOn(wifi_mode_t mode) {
   }
   netif = mode == WIFI_MODE_AP ? esp_netif_create_default_wifi_ap() : esp_netif_create_default_wifi_sta();
   wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+  init.dynamic_rx_buf_num = WIFI_FRAME_BUFFERS;
+  init.dynamic_tx_buf_num = WIFI_FRAME_BUFFERS;
+  init.static_rx_buf_num = WIFI_RX_BUFFERS;
   esp_err_t err = netif ? esp_wifi_init(&init) : ESP_FAIL;
   if (!err) err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
   if (!err) err = esp_wifi_set_mode(mode);
@@ -489,9 +500,20 @@ static void joined() {
   linkUpdate();
 }
 
+// heap_min in [state] counts from the last mode change, so a Local after Online isn't charged with
+// Online's TLS handshake. The line keeps each mode's lowest, for the checks that hold it to the floor.
+static void heapWindow(WifiMode leaving) {
+  Serial.printf("Heap: %s lowest %lu\n", WIFI_MODE_NAMES[static_cast<uint8_t>(leaving)],
+                (unsigned long)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+  heap_caps_monitor_local_minimum_free_size_stop();  // fails harmlessly the first time
+  heap_caps_monitor_local_minimum_free_size_start();
+}
+
 void netSet(WifiMode wanted) {
   const RadioPlan plan = wifiPlan(netMode(), wanted);
-  if (plan.stop) radioOff();
+  const WifiMode leaving = netMode();
+  if (plan.stop) radioOff();  // the mode's teardown counts as its own
+  if (plan.stop || plan.start != WifiMode::Off) heapWindow(leaving);
   switch (plan.start) {
     case WifiMode::Off:    if (plan.stop) Serial.println("Wi-Fi: off"); break;
     case WifiMode::Local:  startLocal(); break;

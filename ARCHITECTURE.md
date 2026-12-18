@@ -837,6 +837,8 @@ If the page or the Stick stops working after step 4, delete the All Users rule. 
 
 **The setup confirmation.** A POST that parses returns `202 {"ok":true,"confirm":"on the Stick"}` and opens a prompt on the Stick for 60 s, over whatever screen is up. A saves, B or the timeout throws it away. Only one setup can wait at a time: a second POST while one waits gets `409`. The page says "Press A on the Stick to save". The parsed setup waits in RAM only and is cleared after either answer.
 
+**Keeping it fixed.** From 2026-12-17 every change passes a security check: `tools/security-check.py` runs in CI (the `security` job), and each PR answers the seven questions in verify-tamagotchi's `features/security.md` with evidence. Every milestone block from 12a on has a box for it.
+
 ## 16. 📦 Updates Over the Internet (milestone 12, planned)
 
 Milestone 12 lets a new firmware reach the Stick without a USB cable. GitHub builds and signs it, GitHub Pages hosts it next to the page, and the Stick downloads it when you tap **Install** on the page. USB flashing still works and stays the way back from anything.
@@ -1390,6 +1392,15 @@ The two chains branch from M8 and touch different files, except for small edits 
 - **Pinned actions.** Each of the 7 actions is pinned to the commit its major tag pointed to on 2026-12-17 (`gh api`), with the release in a comment. Dependabot bumps them weekly in one grouped PR.
 - The operator's pet. Before any flash, the NVS was copied (sha1 `8beecd0178fae1ef3fa928b501d21d69d4c4ada1`). Each script restored its own copy, and that first copy went back with the same sha1 before the Stick was freed for the rebase. After rebasing onto 11b's review fixes (`46a3afe`), it was copied again (sha1 `1670643b0cfcf8718f43def8fef49d3b851bea4d`), the normal build flashed, and the copy written back and read back with the same sha1 before any boot. The Stick booted with `Pet: loaded, caught up 4 min` and `MQTT: up` in 1,147 ms. Every NVS copy was deleted. On the rebased head, native passed 137 of 137, `page_check.py` 14 of 14, and `online_check.py` 16 PASS with 9 NOT SET. `web_check.py --join` ran before the rebase.
 
+
+**Notes from the heap-floor fix.** `web_check.py --join` failed its three 60 KB heap checks whenever the Stick booted Online first (56,384 to 57,468 B, on 11b's and 11c's builds alike). Three causes, each measured on the Stick:
+
+- **`heap_min` was a lifetime low.** It still held Online's TLS handshake after the switch to Local. It now counts from the last Wi-Fi mode change (`heap_caps_monitor_local_minimum_free_size_start()`), and each change prints `Heap: <mode> lowest <bytes>` for the mode it leaves, teardown included. `web_check.py`'s `online-heap` holds that Online line to the floor, and `online_check.py`'s `heap_min` covers the whole Online window. `[state]` gained `heap_block=`, the largest free block.
+- **TLS is freed at the switch.** Off right after an Online with MQTT up read 157,756 B, and Off after a failed Online 157,888 B in the same run, so nothing of the 37 KB TLS session stays.
+- **Local's dips were the Wi-Fi driver's frame buffers.** A 1 ms sampler walked the heap at each new low: at a 44,108 B low, 28 blocks of about 1.67 KB (46,656 B) were frames held by the driver, against 2 at rest. A 4 s UDP flood from the joined Mac reproduces it: the lowest was 43,872 B with ESP-IDF's 32 dynamic buffers each way, 60,056 B with 16, and 75,520 B with 8 (one run each, diagnostic build). `WIFI_FRAME_BUFFERS` is 8.
+- **Online's low was the handshake with the speaker allocated.** The first beep after a boot keeps about 13.8 KB for the speaker (93,296 to 79,500 B, still there after Settings closes), and web_check's first press beeps before the connect. With 8 frame buffers the handshake still went to 60,296 to 61,420 B (3 runs). Four static receive buffers in place of 8 (`WIFI_RX_BUFFERS`) give back 9.2 KB in both modes: 70,888 to 71,472 B (3 runs), and the connect took 1.29 to 1.58 s against 1.18 to 1.42 s.
+- After the fix, booted Online: Online lowest 69,024 B, Local with the Mac joined 91,336 B (bad requests and the burst), 84,600 B through the flood, GET 200 after it. `web_check.py --join` passed all 19 checks, `web-flood-heap` and `online-heap` new. The floor stays 60 KB.
+
 #### 12a. Versions and signed manifests
 
 - [x] Depends on: 11c.
@@ -1423,6 +1434,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 #### 12b. Download, install, and roll back
 
 - [ ] Depends on: 12a.
+- [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
 - [ ] Edits: `update` (the state machine and the download), `main` (the health mark after boot), `net` (drop MQTT for the download), new `screens/update_screen`, `include/pages_ca.h`. Test build only: a test CA and a test public key, and a `u` hook that points the check at the Mac's rig.
 - [ ] Device: new `ota_check.py` serves manifests and images over HTTPS from the Mac and runs each case in the Done-when row. It backs up and restores the pet like `regress.py`.
 - [ ] Perf: the download takes under 60 s on the home Wi-Fi. `heap_min` > 60 KB. Flash under 75 % of the slot.
@@ -1430,6 +1442,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 #### 12c. Install from the page
 
 - [ ] Depends on: 12b.
+- [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
 - [ ] Edits: `data/app.js` (the Firmware row), `pages.yml` (copy the newest release into `_site/fw/`).
 - [ ] You do: push the first tag (`v1.3.0`). That publishes a release, which is a deploy, so it's yours to start.
 - [ ] Live: the Done-when row, with no USB cable.
@@ -1443,6 +1456,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 #### 13b. The message trip and its storage
 
 - [ ] Depends on: 11a.
+- [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
 - [ ] Edits: new `src/messages.cpp` and `include/messages.h` (the chunk header parser and reassembly, pure so they build native, plus the slots in the partition), `net` (the `msg` topic, the bigger buffer, the longer check-in), `web_api` (`notes` and `read` in the state).
 - [ ] Unit: the reassembly cases in the Done-when row.
 - [ ] Device: new `msg_check.py` sends a note as the page would, with the `phone` login, to the real Stick.
@@ -1450,6 +1464,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 #### 13c. The composer, the bubble, read receipts
 
 - [ ] Depends on: 13b.
+- [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
 - [ ] Edits: `data/app.js` and `data/index.html` (the composer, the sticker tray, custom stickers, the sent list with receipts), new `web/stickers/` (also copied to Pages by `pages.yml`), `anim` (the Talk beat), `pet_screen` (💌 and the Read action), new `screens/note_screen`.
 - [ ] Unit: the page's renderer turns a known note into a known picture (a golden file), in `page_check.py`.
 - [ ] Live: the Done-when row. `[state]` gains `notes=` and `read=`. The test hook gets `m`, a built-in note.
@@ -1459,6 +1474,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 #### 14a. Quiet hours and `at` in UTC
 
 - [ ] Depends on: 11c.
+- [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
 - [ ] Edits: `settings` (quiet start and end, saved), `screens/settings_screen` (the item), `main` (no care beep or jingle in quiet hours), `sound` (a `soundPlay()` that says whether it may play by itself), `web_api` (`at` in UTC, plus `tz`), `data/app.js` ("last seen" in UTC, her local time beside it).
 - [ ] Unit: `quietNow(hour, start, end)`, including 22 to 8 across midnight, and start equal to end meaning off. `stateJson()` with a UTC `at`.
 - [ ] Device: the `t` hook warps into and out of quiet hours. `[state]` gains `quiet=0|1`.
@@ -1467,6 +1483,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 #### 14b. Setup with only her Wi-Fi
 
 - [ ] Depends on: 14a.
+- [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
 - [ ] Edits: `web_api` (empty broker fields keep the saved ones), `net`, `data/index.html` and `data/app.js` (the setup form's wording, the first-run card), `screens/settings_screen` (New egg, held 3 s), `pet` (`petNew()` reachable from Settings), `README.md` (the handoff checklist).
 - [ ] You do: add the user `her` and its rules in the EMQX console.
 - [ ] Device: `web_check.py` sends a setup with only `ssid`, `pass`, and `tz`, and the Stick reaches the broker with the saved login. New egg is held, and the `[state]` after it shows `stage=Egg` with the same `wifi=`.
@@ -1475,6 +1492,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 #### 14c. The dress rehearsal
 
 - [ ] Depends on: 12c, 13c, 14b.
+- [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
 - [ ] You do: the handoff checklist, played by the giver on a phone hotspot that stands in for her home. One night on battery with quiet hours on.
 - [ ] Live: every step works with no USB cable. A note sent from the giver's login shows, and the page shows "Read ✓". A new release installs. Nothing sounds during quiet hours, and the battery level the next morning is recorded.
 - [ ] Review: the giver signs off. Then it's ready to wrap.
@@ -1483,6 +1501,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 #### 15a. Sound through the SPK2 Hat
 
 - [ ] Depends on: the Hat arriving, and 14b.
+- [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
 - [ ] Edits: `sound` (pick the Hat when it answers, the buzzer otherwise), `settings`.
 - [ ] Device: the Done-when row. The test build stays silent on both.
 - [ ] Review: the operator listens to a jingle and a clip through the Hat.
@@ -1490,6 +1509,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 #### 15b. Voice messages
 
 - [ ] Depends on: 13c and 15a.
+- [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
 - [ ] Edits: `messages` (`kind` 2 and the voice slot), `data/app.js` (record, resample, preview, send), `anim` (Talk with the clip's loudness), `pet_screen` (the Listen action).
 - [ ] Live: the Done-when row.
 - [ ] Review: the operator records a message and hears it on the Stick.
