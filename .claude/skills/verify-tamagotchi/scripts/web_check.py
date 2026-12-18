@@ -10,7 +10,9 @@ after hatching, fullness 65). Then curl, against http://192.168.4.1, checks that
   - GET /api/pet returns the same pet as the [state] line
   - POST {"action":"feed"} is queued (202) and changes both, through "Action: Feed" and a save
   - bad requests get 400, 404, 405 or 413, queue nothing, and never restart the Stick
-  - free heap stays above 60 KB with Wi-Fi on, through a burst of requests
+  - free heap stays above 60 KB with Wi-Fi on, through a burst of requests and a 4 s UDP flood
+    from this Mac. heap_min counts from the last Wi-Fi mode change. When the Stick booted Online,
+    its "Heap: online lowest" line, Online's own lowest with the TLS handshake, is held to 60 KB too
   - with a client polling /api/pet and web actions playing their jingles, the bob keeps its
     500 ms and no loop stalls
   - a joined phone keeps the Stick out of deep sleep, even on battery (the hook's u)
@@ -54,6 +56,8 @@ FIELDS = ("stage", "form", "full", "happy", "hyg", "energy", "poops", "asleep", 
           "mistakes", "last")  # the pet fields /api/pet and [state] share
 ONLINE_URL = "http://captive.apple.com/hotspot-detect.html"  # what macOS itself checks
 BURST = 20
+FLOOD_S = 4
+ONLINE_LOWEST = re.compile(r"Heap: online lowest (\d+)")
 POLL_S = 0.5  # the page polls every 3 s. The timing check polls six times as often
 FAKE_PASS = "fake-pass-for-10a"
 SETUP = {"ssid": TEST_SSID, "pass": FAKE_PASS, "host": "", "user": "", "key": "",
@@ -238,6 +242,27 @@ def checks(s, results):
         check(st["sta"] >= 1, f"no station joined: {st}")
         return (f"{BURST} GETs, longest loop {st['loop_ms']} ms, heap {st['heap']} min {st['heap_min']},"
                 f" stations {st['sta']}")
+
+    def flood():
+        """Any device on the Stick's network can send faster than the Stick reads. The Wi-Fi driver
+        holds at most 8 frames each way, so a flood can't take the heap under the floor."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sent, end = 0, time.time() + FLOOD_S
+        while time.time() < end:
+            try:
+                sock.sendto(b"x" * 1400, (AP_IP, 9))
+                sent += 1
+            except OSError:
+                time.sleep(0.001)
+        sock.close()
+        status = curl(s, "-m", "3", URL + "/api/pet")[0]
+        lines = serial_lines(s)
+        st = state(s)
+        check(status == 200, f"GET /api/pet after the flood: {status}")
+        check(not any("Booted" in line or "Wake:" in line for line in lines), f"the flood restarted the Stick: {lines}")
+        check(st["heap_min"] > HEAP_FLOOR, f"heap_min {st['heap_min']} after the flood")
+        return (f"{sent} UDP datagrams of 1400 B in {FLOOD_S} s, GET 200 after, heap {st['heap']}"
+                f" min {st['heap_min']} block {st['heap_block']}")
 
     def poll_timing():
         wake(s)  # the setup checks before this one can take the screen past 30 s idle
@@ -449,6 +474,7 @@ def checks(s, results):
     run("web-confirm-timeout", confirm_timeout)
     run("web-bad-requests", bad_requests)
     run("web-burst-heap", burst)
+    run("web-flood-heap", flood)
     run("web-poll-timing", poll_timing)
     run("web-phone-keeps-awake", phone_keeps_awake)
 
@@ -562,7 +588,13 @@ def main():
         start_lines = first_boot(s)
         start = state(s)
         s.note("--", f"start {start}")
-        name, password = access_point(start_lines if start["wifi"] == "local" else set_wifi(s, "local"))
+        switch_lines = start_lines if start["wifi"] == "local" else set_wifi(s, "local")
+        name, password = access_point(switch_lines)
+        online_low = [int(m[1]) for line in switch_lines for m in [ONLINE_LOWEST.search(line)] if m]
+        if online_low:
+            mqtt = "after MQTT: up" if any("MQTT: up" in line for line in RAW_LINES) else "before MQTT came up"
+            results.append(("online-heap", "PASS" if online_low[0] > HEAP_FLOOR else "FAIL",
+                            f"booted Online, lowest {online_low[0]} until the switch to Local, {mqtt}"))
         press(s, "n", "Pet: new")
         hatch(s)
         press(s, "t", "[hook] t")

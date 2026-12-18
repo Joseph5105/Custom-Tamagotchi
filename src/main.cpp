@@ -51,7 +51,7 @@ static void printState() {
   Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s stage=%s full=%u happy=%u"
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
-                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s"
+                " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s heap_block=%lu"
 #ifdef TAMA_TEST_HOOK
                 " scene=%s fps=%u"
 #endif
@@ -66,7 +66,8 @@ static void printState() {
                 (int)M5.Power.Axp192.getVBUSCurrent(), (long)M5.Power.getBatteryCurrent(),
                 formName(pet.form), soundPlaying(), (unsigned long)petBobGapMs(),
                 (unsigned long)loopGapMs, WIFI_MODE_NAMES[static_cast<uint8_t>(netMode())], netIp(), netStations(),
-                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink()
+                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink(),
+                (unsigned long)ESP.getMaxAllocHeap()
 #ifdef TAMA_TEST_HOOK
                 , scene ? scene->name : "none", displayFps()
 #endif

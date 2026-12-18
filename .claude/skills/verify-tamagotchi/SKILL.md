@@ -37,6 +37,8 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 
 `[state]` fields added in 9a: `scene=<feed|none>` (the action scene playing, from 9b) and `fps=` (canvas pushes in the last second, about 2 on the idle pet screen, 20 or more in a scene). A scene drops short presses of A, B and PWR, so wait it out (1.5 s for Feed) before the next press. See [`features/scenes.md`](features/scenes.md).
 
+`heap_min=` changed, and `heap_block=` added, in the heap-floor fix: `heap_min=` is the lowest free heap since the last Wi-Fi mode change (boot counts as one), not since boot. Each change prints `Heap: <off|local|online> lowest <bytes>`, the mode it leaves and its lowest, teardown included, so a check can still hold Online's TLS handshake to the floor after the Stick moves on. `heap_block=` is the largest free block now. Both builds print both.
+
 `[state]` field added in 10b: `mqtt=<off|wait|up>`, the broker link. `off` when Online isn't joined or no broker is saved, `wait` until the next connect, `up` while connected. Neither build prints the broker's host, user, or password: the host's first label is the cluster's id. Both builds print it, so it comes before the test build's `scene=` and `fps=`.
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
