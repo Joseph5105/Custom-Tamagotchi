@@ -26,7 +26,7 @@ struct Settings {
   WifiMode wifi;
 };
 
-static constexpr Settings DEFAULT_SETTINGS = {3, 2, WifiMode::Off};  // 80% brightness, Med volume
+static constexpr Settings DEFAULT_SETTINGS = {3, 1, WifiMode::Off};  // 80% brightness, Low volume
 
 constexpr WifiMode savedWifiMode(std::optional<uint8_t> wifimodeKey, std::optional<bool> m8WifiKey) {
   if (wifimodeKey) return *wifimodeKey < NUM_WIFI_MODES ? static_cast<WifiMode>(*wifimodeKey) : DEFAULT_SETTINGS.wifi;
