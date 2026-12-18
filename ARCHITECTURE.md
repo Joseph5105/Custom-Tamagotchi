@@ -1406,7 +1406,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 - [x] Depends on: 11c.
 - [x] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
 - [x] Edits: new `src/update.cpp` and `include/update.h` (the manifest parser and the signature check, pure, so they build native), new `version.txt`, an `extra_scripts` hook, new `include/update_key.h`, new `.github/workflows/release.yml`. As built, also `src/update_crypto_psa.cpp` (the Stick's check) and `src/update_crypto_native.cpp` (the Mac's and CI's), `tools/fw_version.py` and `tools/version_hook.py` (the hook), `tools/make-manifest.py` (the signer), `tools/update-key-header.py` (writes and checks the key header), `tools/signing-key.sh` (the secret's guard), `test/test_update/`, and in `ci.yml` libssl-dev for the native tests.
-- [ ] You do: make the signing key and put it in the `FW_SIGNING_KEY` secret (§ 19, risk 13). Steps below, under "Your signing key".
+- [x] You do: make the signing key and put it in the `FW_SIGNING_KEY` secret (done 2026-12-17; its public half is in `include/update_key.h`, and `ALLOW_TEST_KEY` is gone from `ci.yml`) (§ 19, risk 13). Steps below, under "Your signing key".
 - [x] Unit: the manifest tests in the Done-when row, against a test key.
 - [x] CI: a dry run of the release workflow signs a build, and the native verifier accepts it.
 
