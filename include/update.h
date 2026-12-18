@@ -5,8 +5,10 @@
 // Signed firmware manifests (ARCHITECTURE.md section 16). Plain C++, so it is tested on the Mac.
 // manifest.json comes from the internet, so every byte is untrusted until the signature checks
 // out. The signature covers one line, "tama-fw <version> <size> <sha256>\n", which is rebuilt
-// from the parsed fields. The parser accepts exactly one spelling of each field, so a manifest
-// and its line match one to one.
+// from the parsed fields. The parser accepts exactly one spelling of each signed field, so a
+// manifest and its line match one to one. The signature has two valid forms, (r, s) and
+// (r, n - s), which is harmless: both sign the same line. Unknown keys are not signed, so
+// nothing may act on one.
 
 constexpr size_t   UPDATE_MANIFEST_MAX = 512;       // manifest.json is about 230 bytes
 constexpr uint32_t UPDATE_IMAGE_MAX = 0x1E0000;     // one app slot of min_spiffs.csv

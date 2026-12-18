@@ -12,6 +12,7 @@
 #include "settings.h"
 #include "sound.h"
 #include "storage.h"
+#include "update_key.h"
 #ifdef TAMA_TEST_HOOK
 #include "update.h"
 #include "../test/test_update/vectors.h"
@@ -56,6 +57,7 @@ static void printState() {
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
                 " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s heap_block=%lu"
+                " upkey=%s"
 #ifdef TAMA_TEST_HOOK
                 " scene=%s fps=%u"
 #endif
@@ -71,7 +73,7 @@ static void printState() {
                 formName(pet.form), soundPlaying(), (unsigned long)petBobGapMs(),
                 (unsigned long)loopGapMs, WIFI_MODE_NAMES[static_cast<uint8_t>(netMode())], netIp(), netStations(),
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink(),
-                (unsigned long)ESP.getMaxAllocHeap()
+                (unsigned long)ESP.getMaxAllocHeap(), UPDATE_KEY_IS_TEST ? "test" : "real"
 #ifdef TAMA_TEST_HOOK
                 , scene ? scene->name : "none", displayFps()
 #endif
@@ -122,6 +124,7 @@ void setup() {
   M5.begin(cfg);
   Serial.begin(115200);
   Serial.printf("Firmware: %s (%u)\n", FW_VERSION_NAME, FW_VERSION);
+  Serial.printf("Update key: %s\n", UPDATE_KEY_IS_TEST ? "TEST" : "real");
   Serial.printf("Wake: %s\n", WAKE_NAMES[static_cast<uint8_t>(wake)]);
 
   loadSettings();                               // saved brightness + volume
