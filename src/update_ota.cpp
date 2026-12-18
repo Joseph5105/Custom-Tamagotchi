@@ -1,0 +1,348 @@
+#include <M5Unified.h>
+#include <HTTPClient.h>
+#include <NetworkClientSecure.h>
+#include <esp_heap_caps.h>
+#include <esp_ota_ops.h>
+#include <psa/crypto.h>
+#include <memory>
+#include "net.h"
+#include "pages_ca.h"
+#include "power.h"
+#include "screen.h"
+#include "storage.h"
+#include "update.h"
+#include "update_key.h"
+#include "update_ota.h"
+
+// Where updates come from. The normal build has one source, GitHub Pages, pinned to its roots and
+// checked against the key in update_key.h. The test build can be pointed at the Mac's HTTPS rig
+// (ota_check.py), with the rig's own CA and a throwaway key, and only the test build.
+struct Source {
+  const char* host;
+  uint16_t port;
+  const char* dir;  // manifest.json and tama-<version>.bin sit here
+  const char* ca;
+  const uint8_t* key;
+};
+#ifdef TAMA_OTA_RIG
+#ifndef TAMA_TEST_HOOK
+#error "the rig's CA and key are for the test build only"
+#endif
+#include "ota_rig.h"  // made by ota_check.py: RIG_HOST, RIG_PORT, RIG_CA, RIG_KEY
+static const Source SOURCE = {RIG_HOST, RIG_PORT, "/fw/", RIG_CA, RIG_KEY};
+#else
+static const Source SOURCE = {"joseph5105.github.io", 443, "/Custom-Tamagotchi/fw/", PAGES_CA, UPDATE_PUBLIC_KEY};
+#endif
+
+constexpr uint32_t CHECK_EVERY_MS = 60000;  // a check at most this often, whoever asks
+constexpr uint32_t CONNECT_MS = 5000;       // the TCP connect, and the TLS handshake
+constexpr uint32_t STALL_MS = 10000;        // no byte for this long ends a download
+constexpr uint32_t DOWNLOAD_MS = 120000;    // nor may a whole download take longer
+constexpr int BATTERY_MIN = 50;             // percent, unless on USB power
+constexpr int PROGRESS_STEP = 5;            // the Updating screen redraws every 5 %
+
+static UpdatePhase phase = UpdatePhase::Idle;
+static const char* problem = "";
+static bool checkWanted = false;
+static uint32_t installWanted = 0;  // the version to install, 0 for none
+static uint32_t lastCheckMs = 0;
+static bool checkedOnce = false;
+static uint32_t available = 0;      // a newer signed version the last check found
+static uint32_t failed = 0;         // "fwfail": installed, but didn't start
+static uint32_t floorVersion = 0;   // "fwfloor": the highest version this Stick has run
+static bool pendingVerify = false;  // this boot runs a new image the bootloader will roll back
+static bool healthy = false;
+
+// What the last download measured
+struct Measured {
+  uint32_t ms, heapMin, blockMin;
+};
+static Measured measured{};
+
+static void fail(const char* why) {
+  phase = UpdatePhase::Fail;
+  problem = why;
+  Serial.printf("Update: failed, %s\n", why);
+}
+
+static bool online() {
+  if (netJoined()) return true;
+  fail("offline");
+  return false;
+}
+
+static const char* httpProblem(int code) {
+  static char text[16];
+  if (code < 0) return "no answer";
+  snprintf(text, sizeof(text), "http %d", code);
+  return text;
+}
+
+// One HTTPS GET of host:port/path through the pinned roots `ca`. Hands each piece of the body to
+// take(data, size, offset) and stops after `cap` bytes. A Content-Length other than `length`
+// refuses it unread (-1 skips that). Returns the bytes taken, or -1 with the reason given.
+// The lowest heap and largest block during it go to `measured`. Its buffer comes from the heap for
+// the download only, since Online with MQTT up has no room to spare.
+template <typename Take>
+static int32_t httpsGet(const char* host, uint16_t port, const char* ca, const char* path, uint32_t cap,
+                        int32_t length, Take take) {
+  constexpr size_t BUF = 2048;
+  heap_caps_monitor_local_minimum_free_size_stop();
+  heap_caps_monitor_local_minimum_free_size_start();
+  const uint32_t startMs = millis();
+  uint32_t blockMin = ESP.getMaxAllocHeap();
+  NetworkClientSecure tls;
+  tls.setCACert(ca);
+  tls.setHandshakeTimeout(CONNECT_MS / 1000);
+  HTTPClient http;
+  http.setReuse(false);
+  http.useHTTP10(true);  // no chunked body: the Content-Length, or the connection's end
+  http.setConnectTimeout(CONNECT_MS);
+  http.setTimeout(STALL_MS);
+  int32_t got = -1;
+  std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[BUF]);
+  const int code = !buf ? -1 : http.begin(tls, host, port, path, true) ? http.GET() : -1;
+  if (code != 200) {
+    fail(httpProblem(code));
+  } else if (length >= 0 && http.getSize() >= 0 && http.getSize() != length) {
+    fail(updateCheckName(UpdateCheck::SizeMismatch));
+  } else {
+    NetworkClient* stream = http.getStreamPtr();
+    got = 0;
+    uint32_t lastMs = millis();
+    while (uint32_t(got) < cap) {
+      const int ready = stream->available();
+      if (ready > 0) {
+        const int n = stream->read(buf.get(), std::min<size_t>({size_t(ready), BUF, size_t(cap - got)}));
+        if (n > 0) {
+          blockMin = std::min<uint32_t>(blockMin, ESP.getMaxAllocHeap());
+          if (!take(buf.get(), size_t(n), uint32_t(got))) {
+            got = -1;
+            break;
+          }
+          got += n;
+          lastMs = millis();
+          continue;
+        }
+      }
+      if (!stream->connected()) break;  // the server closed: the whole body, or less
+      if (millis() - lastMs >= STALL_MS || millis() - startMs >= DOWNLOAD_MS) {
+        Serial.printf("Update: stalled at %ld B\n", (long)got);
+        break;
+      }
+      delay(2);
+    }
+  }
+  http.end();
+  measured = {millis() - startMs, (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), blockMin};
+  return got;
+}
+
+// Fetches manifest.json and checks it: the signature against SOURCE.key, then a version above the
+// running one and the floor. `m` holds only what the signature covers.
+static bool fetchManifest(Manifest& m) {
+  constexpr size_t TEXT = UPDATE_MANIFEST_MAX + 1;  // a byte more than the limit shows one too long
+  std::unique_ptr<char[]> text(new (std::nothrow) char[TEXT]);
+  if (!text) {
+    fail("no memory");
+    return false;
+  }
+  char* const into = text.get();
+  char path[48];
+  snprintf(path, sizeof(path), "%smanifest.json", SOURCE.dir);
+  const int32_t n = httpsGet(SOURCE.host, SOURCE.port, SOURCE.ca, path, TEXT, -1,
+                             [into](const uint8_t* data, size_t size, uint32_t at) {
+                               memcpy(into + at, data, size);
+                               return true;
+                             });
+  if (n < 0) return false;
+  const uint32_t startMs = millis();
+  const UpdateCheck c = updateVerifyManifest(into, size_t(n), SOURCE.key, FW_VERSION, floorVersion, m);
+  Serial.printf("Update: manifest %ld B, %s, verify %lu ms\n", (long)n, updateCheckName(c),
+                (unsigned long)(millis() - startMs));
+  if (c != UpdateCheck::Ok) fail(updateCheckName(c));
+  return c == UpdateCheck::Ok;
+}
+
+void updateBoot() {
+  floorVersion = loadNumber("fwfloor");
+  failed = loadNumber("fwfail");
+  const uint32_t tried = loadNumber("fwtry");
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  esp_ota_img_states_t state;
+  pendingVerify = esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY;
+  // The install wrote fwtry, then pointed the bootloader at the new slot. Running something else
+  // now, with the bootloader holding an invalid slot, means it rolled back.
+  if (tried && tried != FW_VERSION && esp_ota_get_last_invalid_partition()) {
+    failed = tried;
+    saveNumber("fwfail", failed);
+    saveNumber("fwtry", 0);
+    Serial.printf("Update: %lu didn't start, back on %u\n", (unsigned long)failed, FW_VERSION);
+  }
+  Serial.printf("Update: slot %s%s, floor %lu, from %s\n", running->label, pendingVerify ? " pending verify" : "",
+                (unsigned long)floorVersion, SOURCE.host);
+}
+
+void updateHealthy() {
+  if (healthy) return;
+  healthy = true;
+  if (pendingVerify && esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+    pendingVerify = false;
+    Serial.printf("Update: %u marked valid\n", FW_VERSION);
+  }
+  if (loadNumber("fwtry") == FW_VERSION) {
+    saveNumber("fwtry", 0);
+    failed = 0;
+    saveNumber("fwfail", 0);
+  }
+  if (FW_VERSION > floorVersion) {  // only ever upward
+    floorVersion = FW_VERSION;
+    saveNumber("fwfloor", floorVersion);
+    Serial.printf("Update: floor %lu\n", (unsigned long)floorVersion);
+  }
+}
+
+bool updateHealthyDone() { return healthy; }
+
+void updateCommand(const UpdateCommand& c) {
+  if (c.kind == UpdateCommand::Install) {
+    installWanted = c.version;
+  } else if (checkedOnce && millis() - lastCheckMs < CHECK_EVERY_MS) {
+    Serial.println("Update: check skipped, one ran under a minute ago");
+  } else {
+    checkWanted = true;
+  }
+}
+
+bool updateCheckWanted() { return checkWanted; }
+
+bool updateInstallWanted() { return installWanted != 0; }
+
+void updateCheck() {
+  checkWanted = false;
+  checkedOnce = true;
+  lastCheckMs = millis();
+  problem = "";
+  if (!online()) return;
+  phase = UpdatePhase::Check;
+  netPauseLink(false);
+  Manifest m;
+  available = fetchManifest(m) ? m.version : 0;
+  if (available) {
+    phase = UpdatePhase::Avail;
+    Serial.printf("Update: available %lu\n", (unsigned long)available);
+  }
+}
+
+void updateInstall() {
+  const uint32_t want = installWanted;
+  installWanted = 0;
+  problem = "";
+  if (!online()) return;
+  if (!powerOnUsb() && M5.Power.getBatteryLevel() < BATTERY_MIN) return fail("battery low");
+  Serial.printf("Update: installing %lu\n", (unsigned long)want);
+  phase = UpdatePhase::Check;
+  updateScreenDraw("Checking", -1);
+  netPauseLink(true);
+  failed = 0;
+  saveNumber("fwfail", 0);
+
+  Manifest m;
+  if (!fetchManifest(m)) return;
+  if (m.version != want) return fail("manifest changed");
+  const esp_partition_t* slot = esp_ota_get_next_update_partition(nullptr);
+  if (!slot || m.size > slot->size) return fail("no slot");
+  esp_ota_handle_t ota;
+  if (esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) return fail("flash");
+  psa_hash_operation_t hash = PSA_HASH_OPERATION_INIT;
+  if (psa_crypto_init() != PSA_SUCCESS || psa_hash_setup(&hash, PSA_ALG_SHA_256) != PSA_SUCCESS) {
+    esp_ota_abort(ota);
+    return fail("hash");
+  }
+
+  phase = UpdatePhase::Down;
+  updateScreenDraw("Updating", 0);
+  char path[48];
+  snprintf(path, sizeof(path), "%stama-%lu.bin", SOURCE.dir, (unsigned long)m.version);
+  int shown = 0;
+  const int32_t got = httpsGet(SOURCE.host, SOURCE.port, SOURCE.ca, path, m.size, int32_t(m.size),
+                               [&](const uint8_t* data, size_t size, uint32_t at) {
+                                 if (esp_ota_write(ota, data, size) != ESP_OK) {
+                                   fail("flash");
+                                   return false;
+                                 }
+                                 psa_hash_update(&hash, data, size);
+                                 const int percent = int(uint64_t(at + size) * 100 / m.size);
+                                 if (percent >= shown + PROGRESS_STEP) {
+                                   shown = percent - percent % PROGRESS_STEP;
+                                   updateScreenDraw("Updating", shown);
+                                 }
+                                 return true;
+                               });
+  uint8_t digest[32] = {};
+  size_t digestLen = 0;
+  psa_hash_finish(&hash, digest, sizeof(digest), &digestLen);
+  if (got < 0) {
+    esp_ota_abort(ota);
+    return;
+  }
+  Serial.printf("Update: downloaded %ld of %lu B in %lu ms, heap_min %lu, block %lu\n", (long)got,
+                (unsigned long)m.size, (unsigned long)measured.ms, (unsigned long)measured.heapMin,
+                (unsigned long)measured.blockMin);
+
+  phase = UpdatePhase::Verify;
+  const UpdateCheck c = updateCheckImage(m, uint32_t(got), digest);
+  if (c != UpdateCheck::Ok) {
+    esp_ota_abort(ota);
+    return fail(updateCheckName(c));
+  }
+  if (esp_ota_end(ota) != ESP_OK) return fail("not an app image");  // ends the handle either way
+  // fwtry first: if the power goes now, the old slot still boots, and the rollback check at the
+  // next boot also needs an invalid slot before it reports a failure.
+  saveNumber("fwtry", m.version);
+  if (esp_ota_set_boot_partition(slot) != ESP_OK) {
+    saveNumber("fwtry", 0);
+    return fail("flash");
+  }
+  savePet(pet);
+  updateScreenDraw("Restarting", 100);
+  Serial.printf("Update: %lu in %s, restarting\n", (unsigned long)m.version, slot->label);
+  Serial.flush();
+  delay(300);
+  esp_restart();
+}
+
+UpdatePhase updatePhase() { return phase; }
+
+const char* updateProblem() { return problem; }
+
+Firmware updateFirmware() { return {FW_VERSION, available, failed}; }
+
+#ifdef TAMA_TEST_HOOK
+void updateTiming() {
+  constexpr uint32_t BYTES = 1371328;  // the size section 16 gives for an image
+  if (!online()) return;
+  netPauseLink(false);
+  const esp_partition_t* slot = esp_ota_get_next_update_partition(nullptr);
+  esp_ota_handle_t ota;
+  if (!slot || esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) return fail("flash");
+  psa_hash_operation_t hash = PSA_HASH_OPERATION_INIT;
+  psa_crypto_init();
+  psa_hash_setup(&hash, PSA_ALG_SHA_256);
+  // esp_ota_write() wants an app image's first byte, so the first piece starts with one. The
+  // rest goes to flash as it came.
+  const int32_t got = httpsGet("mozilla.github.io", 443, PAGES_CA, "/pdf.js/build/pdf.worker.mjs", BYTES, -1,
+                               [&](const uint8_t* data, size_t size, uint32_t at) {
+                                 if (at == 0) const_cast<uint8_t*>(data)[0] = 0xE9;
+                                 psa_hash_update(&hash, data, size);
+                                 return esp_ota_write(ota, data, size) == ESP_OK;
+                               });
+  uint8_t digest[32];
+  size_t digestLen;
+  psa_hash_finish(&hash, digest, sizeof(digest), &digestLen);
+  esp_ota_abort(ota);
+  Serial.printf("Update: timing %ld of %lu B from mozilla.github.io in %lu ms, heap_min %lu, block %lu\n", (long)got,
+                (unsigned long)BYTES, (unsigned long)measured.ms, (unsigned long)measured.heapMin,
+                (unsigned long)measured.blockMin);
+}
+#endif

@@ -21,6 +21,12 @@ void saveHomeSetup(const HomeSetup& setup);
 size_t loadText(const char* key, char* out, size_t cap);
 void   saveText(const char* key, const char* text);
 
+// The update's numbers (ARCHITECTURE.md section 16): "fwfloor", the highest version this Stick has
+// run, written only upward, "fwtry", the version installed and not yet started, and "fwfail", one
+// that was installed but didn't start. load returns 0 for a missing key. Saving 0 removes the key.
+uint32_t loadNumber(const char* key);
+void     saveNumber(const char* key, uint32_t value);
+
 enum class SaveResult : uint8_t { Unchanged, Written, Failed };
 
 std::optional<PetState> loadPet();          // empty: no save, or one that is damaged or unknown

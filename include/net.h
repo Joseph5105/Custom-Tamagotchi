@@ -18,6 +18,11 @@ void netSet(WifiMode mode);
 void netUpdate();                       // every loop: move the web request on without waiting, or a join
 std::optional<Action>   netNextAction();  // the oldest queued web action, for main to apply
 std::optional<uint32_t> netNtpTime();     // a fresh NTP time in the clock's terms, once per sync
+std::optional<UpdateCommand> netNextCommand();  // the last firmware command from the broker, once
+// Online: drops the broker link so the update's TLS session runs alone (ARCHITECTURE.md section 16).
+// `sayOffline` publishes "0" first, as leaving Online does. It connects again at the next loop.
+void netPauseLink(bool sayOffline);
+bool netJoined();           // Online, and joined to the home Wi-Fi
 
 WifiMode    netMode();      // the mode running. A Local that failed to start is Off
 const char* netName();      // the Stick's name, Tamagotchi-XXXX from the MAC address

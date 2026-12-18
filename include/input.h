@@ -17,6 +17,9 @@ struct InputEvents {
   bool webFeed;   // test hook only: POST /api/action {"action":"feed"}, without the radio
   bool webSetup;  // test hook only: POST /api/setup with a home Wi-Fi that doesn't exist
   bool mqttFeed;  // test hook only: {"action":"feed"} on tama/<id>/action, without the broker
+  bool updateCheck;   // test hook only: {"cmd":"check"} on tama/<id>/action, without the broker
+  bool updateInstall; // test hook only: {"cmd":"install"} for the version the last check found
+  bool updateTiming;  // test hook only: time a real github.io download (updateTiming())
   bool yes;       // test hook only: A at the setup question
   bool no;        // test hook only: B at the setup question
 };

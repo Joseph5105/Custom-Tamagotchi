@@ -75,6 +75,20 @@ void saveText(const char* key, const char* text) {
   prefs.end();
 }
 
+uint32_t loadNumber(const char* key) {
+  prefs.begin(NAMESPACE, true);
+  const uint32_t value = prefs.isKey(key) ? prefs.getULong(key, 0) : 0;
+  prefs.end();
+  return value;
+}
+
+void saveNumber(const char* key, uint32_t value) {
+  prefs.begin(NAMESPACE, false);
+  if (value) prefs.putULong(key, value);
+  else if (prefs.isKey(key)) prefs.remove(key);
+  prefs.end();
+}
+
 std::optional<PetState> loadPet() {
   uint8_t data[SAVE_SIZE] = {};
   prefs.begin(NAMESPACE, true);
