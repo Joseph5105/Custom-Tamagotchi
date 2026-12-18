@@ -43,9 +43,21 @@ std::optional<Action> parseAction(const char* body, size_t size);
 
 // What POST /api/action answers. `size` is the body's whole length. `body` holds its first
 // min(size, ACTION_BODY_MAX) bytes. 202: queued. 400: not an action. 413: too long. 503: queue full.
+// A firmware command on tama/<id>/action (ARCHITECTURE.md section 16): {"cmd":"check"} fetches the
+// signed manifest, {"cmd":"install","version":10300} installs that version. Only the version comes
+// from the message, and an install goes ahead only if the signed manifest names the same one.
+struct UpdateCommand {
+  enum Kind : uint8_t { Check, Install } kind;
+  uint32_t version;  // 1 to 999999 for Install, 0 for Check
+};
+// Exactly {"cmd":"check"} or {"cmd":"install","version":<decimal, no leading zero>}, with spaces
+// allowed between the tokens. Empty for anything else.
+std::optional<UpdateCommand> parseUpdateCommand(const char* body, size_t size);
+
 struct Posted {
   int status;
   std::optional<Action> action;  // the action queued (202) or refused for a full queue (503)
+  std::optional<UpdateCommand> command = std::nullopt;  // MQTT only: a firmware command (202)
 };
 Posted postAction(ActionQueue& queue, const char* body, size_t size);
 
@@ -65,13 +77,23 @@ struct Topics {
 };
 Topics topicsFor(const char* id);
 
-// What the Stick publishes on tama/<id>/state: petJson() with "at", the Stick's clock, added at the
-// end. Returns the length written, or 0 if it didn't fit in `cap`.
-constexpr size_t STATE_JSON_MAX = PET_JSON_MAX + 16;
-size_t stateJson(const PetState& s, uint32_t at, char* out, size_t cap);
+// The firmware in the state (ARCHITECTURE.md section 16): the version running, a newer signed one
+// a check found, and one that was installed but didn't start. 0 for none.
+struct Firmware {
+  uint32_t running, available, failed;
+  bool operator==(const Firmware&) const = default;
+};
 
-// A message from the broker. Only tama/<id>/action carries actions, and its payload goes through
-// postAction(), the parser POST /api/action uses. Another topic gets 404 and queues nothing.
+// What the Stick publishes on tama/<id>/state: petJson() with "fw", then "fwnew" and "fwfail" when
+// set, and "at", the Stick's clock, added at the end. Returns the length written, or 0 if it didn't
+// fit in `cap`.
+constexpr size_t STATE_JSON_MAX = PET_JSON_MAX + 64;
+size_t stateJson(const PetState& s, const Firmware& fw, uint32_t at, char* out, size_t cap);
+
+// A message from the broker. Only tama/<id>/action carries actions and firmware commands. A
+// payload over ACTION_BODY_MAX gets 413, a firmware command 202 with `command`, and anything else
+// goes through postAction(), the parser POST /api/action uses. Another topic gets 404 and queues
+// nothing.
 Posted mqttAction(ActionQueue& queue, const Topics& topics, const char* topic, const uint8_t* payload,
                   size_t size);
 
