@@ -20,6 +20,7 @@ struct InputEvents {
   bool updateCheck;   // test hook only: {"cmd":"check"} on tama/<id>/action, without the broker
   bool updateInstall; // test hook only: {"cmd":"install"} for the version the last check found
   bool updateTiming;  // test hook only: time a real github.io download (updateTiming())
+  bool readNote;  // test hook only: mark the newest unread note read
   bool yes;       // test hook only: A at the setup question
   bool no;        // test hook only: B at the setup question
 };

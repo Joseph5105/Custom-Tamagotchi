@@ -1,0 +1,134 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <variant>
+
+// Notes from the phone (ARCHITECTURE.md section 17): the chunk parser, the reassembly, and the note
+// slots in the first 64 KB of the spiffs partition. Plain C++ with no M5 or Arduino include, so
+// pio test -e native tests it. src/note_store.cpp gives it the partition on the Stick.
+
+// One MQTT message on tama/<id>/msg: a 12-byte header, little-endian, then the chunk's bytes.
+//   0 kind u8 | 1 count u8 | 2 index u16 | 4 id u32 | 8 crc32 u32
+// crc32 is the IEEE CRC-32 (zlib's) of the whole message, the same in every chunk. Every chunk but
+// the last carries CHUNK_DATA_MAX bytes, and the last the rest.
+constexpr size_t CHUNK_HEADER = 12;
+constexpr size_t CHUNK_DATA_MAX = 1024;
+constexpr size_t CHUNK_MAX = CHUNK_HEADER + CHUNK_DATA_MAX;
+
+enum class MsgKind : uint8_t { Note = 1, Voice = 2 };  // only notes until M15
+
+// A note: a 127 x 96 picture, 8-bit indexed. 256 colors in RGB565 (512 B), then a byte per pixel.
+constexpr size_t NOTE_W = 127, NOTE_H = 96;
+constexpr size_t NOTE_BYTES = 256 * 2 + NOTE_W * NOTE_H;  // 12,704
+constexpr uint8_t NOTE_CHUNKS = (NOTE_BYTES + CHUNK_DATA_MAX - 1) / CHUNK_DATA_MAX;  // 13
+
+uint32_t crc32(const uint8_t* bytes, size_t n, uint32_t crc = 0);  // zlib's: crc32(b, n, crc32(a, m)) chains
+
+struct MsgChunk {
+  MsgKind kind;
+  uint8_t count;
+  uint16_t index;
+  uint32_t id;
+  uint32_t crc;
+  const uint8_t* data;  // inside the bytes parsed
+  size_t size;
+};
+
+// What became of a chunk. Every refusal leaves the flash as it was.
+enum class Took : uint8_t {
+  Stored,       // written into its slot, with more to come
+  Complete,     // the last one missing, and the CRC read back from flash matched: the note is kept
+  Duplicate,    // a chunk already written, or one of a note already kept
+  TooShort,     // under CHUNK_HEADER bytes
+  TooLong,      // over CHUNK_MAX bytes
+  BadKind,      // not a note
+  BadCount,     // not NOTE_CHUNKS
+  BadIndex,     // not under count
+  BadSize,      // not the size its index must have
+  Conflict,     // the id of a note in progress, with another CRC
+  BadCrc,       // every chunk in, and the CRC differs: dropped, and its slot stays free
+  FlashFailed,  // the partition refused an erase, a write or a read: the note in progress is dropped
+};
+const char* tookName(Took t);  // "stored", "complete", "duplicate", "too short", ...
+
+// One chunk on its own: the header and its size. TooShort to BadSize, or the chunk.
+std::variant<MsgChunk, Took> parseChunk(const uint8_t* bytes, size_t n);
+
+// The notes' part of the spiffs partition. NOR flash: an erase sets whole 4 KB sectors to 0xFF,
+// and a write can only clear bits.
+constexpr size_t SECTOR = 4096;
+constexpr uint8_t SLOTS = 4;
+constexpr size_t SLOT_BYTES = 16 * 1024;
+constexpr size_t NOTES_BYTES = SLOTS * SLOT_BYTES;  // 64 KB. M15's voice takes the next 64 KB
+class NoteFlash {
+ public:
+  virtual bool read(uint32_t at, void* out, size_t n) = 0;
+  virtual bool write(uint32_t at, const void* in, size_t n) = 0;
+  virtual bool erase(uint32_t at, size_t n) = 0;  // at and n are whole sectors
+
+ protected:
+  ~NoteFlash() = default;
+};
+
+// A slot: a 32-byte header, then the note's bytes. Little-endian.
+//   0 magic u32 | 4 seq u32 | 8 id u32 | 12 crc u32 | 16 length u32 | 20 at u32 | 24 kind u8 |
+//   25 read u8 | 26..31 0xFF
+// magic is written last, on its own, once every other byte of the slot is in, so a slot cut off
+// at any point reads as free. seq counts kept notes, so the lowest is the oldest. read is 0xFF
+// until the note is read, then 0x00, a write that only clears bits. at is the Stick's clock when
+// the note came in.
+constexpr size_t SLOT_HEADER = 32;
+constexpr uint32_t NOTE_MAGIC = 0x45544F4E;  // "NOTE"
+static_assert(SLOT_HEADER + NOTE_BYTES <= SLOT_BYTES, "a note fits its slot");
+
+// The slots and the notes coming in. One writer: net's MQTT callback and main, both in the loop.
+class Notes {
+ public:
+  static constexpr uint8_t ASSEMBLIES = 2;  // notes coming in at once; a third drops the least heard
+
+  explicit Notes(NoteFlash& flash) : flash_(flash) {}
+  // Reads each slot. A slot is kept only when its header is whole and its bytes match its CRC.
+  void load();
+  // A chunk from tama/<id>/msg. `at`: the Stick's clock, kept with a note that completes.
+  // A new note takes a free slot, else the oldest kept one, never one another note is coming into.
+  Took take(const uint8_t* bytes, size_t n, uint32_t at);
+  uint8_t kept() const;
+  uint8_t unread() const;
+  uint32_t readId() const;  // the newest read note's id, 0 when none is read
+  bool assembling() const;  // a note has chunks in and some still missing
+  bool readNewest();        // marks the newest unread note read. False when none is, or the write failed
+
+ private:
+  struct Slot {
+    bool kept;
+    bool read;
+    uint32_t seq;
+    uint32_t id;
+    uint32_t crc;
+  };
+  struct Assembly {
+    bool active;
+    uint8_t slot;
+    uint32_t id;
+    uint32_t crc;
+    uint32_t got;      // bit i: chunk i is written
+    uint8_t erased;    // bit s: the slot's sector s is erased for this note
+    uint32_t heardAt;  // take()'s count when a chunk last came, to find the least heard
+  };
+  static_assert(NOTE_CHUNKS <= 32, "Assembly::got holds a bit per chunk");
+  static_assert(SLOT_BYTES / SECTOR <= 8, "Assembly::erased holds a bit per sector");
+
+  NoteFlash& flash_;
+  Slot slots_[SLOTS]{};
+  Assembly assemblies_[ASSEMBLIES]{};
+  uint32_t takes_ = 0;
+};
+
+// On the Stick (src/note_store.cpp): one Notes on the spiffs partition, which must start at
+// 0x3D0000 (min_spiffs.csv), so nothing else in flash is ever written. Each call logs to serial.
+void notesBegin();                                 // finds the partition and loads. Off if it isn't there
+Took notesTake(const uint8_t* bytes, size_t n);    // with clockNow(), and the time the flash took
+uint8_t notesUnread();
+uint32_t notesReadId();
+bool notesAssembling();
+bool notesReadNewest();

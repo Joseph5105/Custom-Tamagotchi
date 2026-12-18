@@ -1,0 +1,800 @@
+// Native unit tests for notes from the phone (ARCHITECTURE.md section 17): pio test -e native
+// Run under AddressSanitizer, so a read past any buffer fails the run.
+#include <stdio.h>
+#include <string.h>
+#include <unity.h>
+#include <algorithm>
+#include <random>
+#include <vector>
+#include "messages.h"
+
+void setUp() {}
+void tearDown() {}
+
+using Bytes = std::vector<uint8_t>;
+
+static uint32_t xorshift(uint32_t& x) {
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  return x;
+}
+
+// NOR flash over an array: an erase sets whole sectors to 0xFF, and a write can only clear bits.
+// A write that needs a 0 bit to become 1 is a write into a sector not erased, and fails the test.
+// It starts full of old bytes, as the spiffs partition may be after M8.
+struct FakeFlash : NoteFlash {
+  Bytes mem = Bytes(NOTES_BYTES);
+  long ops = 0;
+  long cutAt = -1;           // the power goes off during this op: it lands part way, and every later op fails
+  bool tornAllButLast = false;  // a cut write lands all but its last byte, else its first half
+  long failAt = -1;          // this op fails and changes nothing, and later ones work
+  long rotAt = -1;           // this write reports success with a bit of it wrong
+  int erases = 0, writes = 0;
+  bool off = false;
+
+  FakeFlash() {
+    uint32_t x = 0xC0FFEE;
+    for (uint8_t& b : mem) b = static_cast<uint8_t>(xorshift(x) >> 24);
+  }
+
+  void powerBack() {
+    off = false;
+    cutAt = failAt = rotAt = -1;
+  }
+
+  static void inBounds(uint32_t at, size_t n) {
+    if (at > NOTES_BYTES || n > NOTES_BYTES - at) TEST_FAIL_MESSAGE("flash access outside the notes' 64 KB");
+  }
+
+  bool read(uint32_t at, void* out, size_t n) override {
+    inBounds(at, n);
+    const long op = ops++;
+    if (off || op == failAt) return false;
+    if (op == cutAt) {
+      off = true;
+      return false;
+    }
+    memcpy(out, &mem[at], n);
+    return true;
+  }
+
+  bool write(uint32_t at, const void* in, size_t n) override {
+    inBounds(at, n);
+    const long op = ops++;
+    if (off || op == failAt) return false;
+    const uint8_t* p = static_cast<const uint8_t*>(in);
+    for (size_t i = 0; i < n; ++i) {
+      if ((mem[at + i] & p[i]) != p[i]) {
+        TEST_FAIL_MESSAGE("a write needs a 0 bit to become 1: its sector was not erased");
+      }
+    }
+    ++writes;
+    size_t lands = n;
+    if (op == cutAt) {
+      off = true;
+      lands = tornAllButLast ? n - 1 : n / 2;
+      if (lands < n) mem[at + lands] &= p[lands] | 0x0F;  // the next byte half programmed
+    }
+    for (size_t i = 0; i < lands; ++i) mem[at + i] &= p[i];
+    if (op == rotAt) mem[at] ^= 0x01;
+    return op != cutAt;
+  }
+
+  bool erase(uint32_t at, size_t n) override {
+    if (at % SECTOR != 0 || n % SECTOR != 0 || n == 0) TEST_FAIL_MESSAGE("erase of part of a sector");
+    inBounds(at, n);
+    const long op = ops++;
+    if (off || op == failAt) return false;
+    ++erases;
+    memset(&mem[at], 0xFF, op == cutAt ? n / 2 : n);
+    if (op == cutAt) off = true;
+    return op != cutAt;
+  }
+};
+
+struct Note {
+  uint32_t id;
+  uint32_t crc;
+  Bytes bytes;
+};
+
+// A note of bytes from a seed. Note 1's CRC is checked against zlib's in test_crc32_is_zlibs.
+static Note makeNote(uint32_t seed) {
+  Note note{0xA5000000u | seed, 0, Bytes(NOTE_BYTES)};
+  uint32_t x = seed * 2654435761u + 1;
+  for (uint8_t& b : note.bytes) b = static_cast<uint8_t>(xorshift(x) >> 24);
+  note.crc = crc32(note.bytes.data(), note.bytes.size());
+  return note;
+}
+
+static Bytes rawChunk(uint8_t kind, uint8_t count, uint16_t index, uint32_t id, uint32_t crc, const uint8_t* data,
+                      size_t size) {
+  Bytes m = {kind,
+             count,
+             static_cast<uint8_t>(index),
+             static_cast<uint8_t>(index >> 8),
+             static_cast<uint8_t>(id),
+             static_cast<uint8_t>(id >> 8),
+             static_cast<uint8_t>(id >> 16),
+             static_cast<uint8_t>(id >> 24),
+             static_cast<uint8_t>(crc),
+             static_cast<uint8_t>(crc >> 8),
+             static_cast<uint8_t>(crc >> 16),
+             static_cast<uint8_t>(crc >> 24)};
+  m.insert(m.end(), data, data + size);
+  return m;
+}
+
+static size_t chunkSize(uint16_t index) {
+  return index + 1 < NOTE_CHUNKS ? CHUNK_DATA_MAX : NOTE_BYTES - (NOTE_CHUNKS - 1) * CHUNK_DATA_MAX;
+}
+
+static Bytes chunk(const Note& note, uint16_t index) {
+  return rawChunk(1, NOTE_CHUNKS, index, note.id, note.crc, note.bytes.data() + index * CHUNK_DATA_MAX,
+                  chunkSize(index));
+}
+
+static Took send(Notes& notes, const Bytes& m, uint32_t at = 1797195600) { return notes.take(m.data(), m.size(), at); }
+
+static void assertTook(Took want, Took got, const char* what) {
+  if (want != got) {
+    char msg[200];
+    snprintf(msg, sizeof msg, "want %s, got %s: %s", tookName(want), tookName(got), what);
+    TEST_FAIL_MESSAGE(msg);
+  }
+}
+
+static std::vector<uint16_t> inOrder() {
+  std::vector<uint16_t> order(NOTE_CHUNKS);
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) order[i] = i;
+  return order;
+}
+
+// Sends a note's chunks in the given order: Stored for each but the last, which is Complete.
+static void sendNote(Notes& notes, const Note& note, const std::vector<uint16_t>& order = inOrder()) {
+  for (size_t i = 0; i < order.size(); ++i) {
+    char what[60];
+    snprintf(what, sizeof what, "note %08x, chunk %u, %zu of %zu", static_cast<unsigned>(note.id),
+             static_cast<unsigned>(order[i]), i + 1, order.size());
+    assertTook(i + 1 < order.size() ? Took::Stored : Took::Complete, send(notes, chunk(note, order[i])), what);
+  }
+}
+
+static uint32_t get32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | static_cast<uint32_t>(p[3]) << 24; }
+
+// The slot whose header and bytes are this note's, or -1.
+static int slotHolding(const FakeFlash& f, const Note& note) {
+  for (int s = 0; s < SLOTS; ++s) {
+    const uint8_t* h = &f.mem[s * SLOT_BYTES];
+    if (get32(h) == NOTE_MAGIC && get32(h + 8) == note.id &&
+        memcmp(h + SLOT_HEADER, note.bytes.data(), NOTE_BYTES) == 0) {
+      return s;
+    }
+  }
+  return -1;
+}
+
+static bool sameSlot(const Bytes& a, const Bytes& b, int slot) {
+  return memcmp(&a[slot * SLOT_BYTES], &b[slot * SLOT_BYTES], SLOT_BYTES) == 0;
+}
+
+// --- crc32 and the chunk parser -------------------------------------------------------------
+
+void test_crc32_is_zlibs() {
+  const char* nine = "123456789";
+  const char* fox = "The quick brown fox jumps over the lazy dog";
+  TEST_ASSERT_EQUAL_HEX32(0x00000000, crc32(nullptr, 0));
+  TEST_ASSERT_EQUAL_HEX32(0xE8B7BE43, crc32(reinterpret_cast<const uint8_t*>("a"), 1));
+  TEST_ASSERT_EQUAL_HEX32(0xCBF43926, crc32(reinterpret_cast<const uint8_t*>(nine), 9));
+  TEST_ASSERT_EQUAL_HEX32(0x414FA339, crc32(reinterpret_cast<const uint8_t*>(fox), strlen(fox)));
+  // Chained, as zlib: crc32(b, n, crc32(a, m)) is the CRC of a then b.
+  TEST_ASSERT_EQUAL_HEX32(0xCBF43926, crc32(reinterpret_cast<const uint8_t*>(nine) + 4, 5,
+                                            crc32(reinterpret_cast<const uint8_t*>(nine), 4)));
+  // Python's zlib.crc32 of the same generator's bytes.
+  TEST_ASSERT_EQUAL_HEX32(0x29FC72BA, makeNote(1).crc);
+  TEST_ASSERT_EQUAL_HEX32(0x74ACAE3A, makeNote(2).crc);
+}
+
+void test_every_good_chunk_parses_to_its_fields() {
+  const Note note = makeNote(1);
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
+    const Bytes m = chunk(note, i);
+    const auto got = parseChunk(m.data(), m.size());
+    TEST_ASSERT_TRUE(std::holds_alternative<MsgChunk>(got));
+    const MsgChunk& c = std::get<MsgChunk>(got);
+    TEST_ASSERT_EQUAL(MsgKind::Note, c.kind);
+    TEST_ASSERT_EQUAL_UINT8(NOTE_CHUNKS, c.count);
+    TEST_ASSERT_EQUAL_UINT16(i, c.index);
+    TEST_ASSERT_EQUAL_HEX32(note.id, c.id);
+    TEST_ASSERT_EQUAL_HEX32(note.crc, c.crc);
+    TEST_ASSERT_EQUAL_PTR(m.data() + CHUNK_HEADER, c.data);
+    TEST_ASSERT_EQUAL_size_t(i < 12 ? 1024 : 416, c.size);
+  }
+  // Little-endian, written out by hand.
+  Bytes m = {1, 13, 12, 0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+  m.resize(CHUNK_HEADER + 416);
+  const MsgChunk c = std::get<MsgChunk>(parseChunk(m.data(), m.size()));
+  TEST_ASSERT_EQUAL_UINT16(12, c.index);
+  TEST_ASSERT_EQUAL_HEX32(0x44332211, c.id);
+  TEST_ASSERT_EQUAL_HEX32(0x88776655, c.crc);
+}
+
+void test_took_names() {
+  TEST_ASSERT_EQUAL_STRING("stored", tookName(Took::Stored));
+  TEST_ASSERT_EQUAL_STRING("complete", tookName(Took::Complete));
+  TEST_ASSERT_EQUAL_STRING("duplicate", tookName(Took::Duplicate));
+  TEST_ASSERT_EQUAL_STRING("too short", tookName(Took::TooShort));
+  for (int a = 0; a <= static_cast<int>(Took::FlashFailed); ++a) {
+    TEST_ASSERT_NOT_EQUAL(0, strcmp("?", tookName(static_cast<Took>(a))));
+    for (int b = 0; b < a; ++b) {
+      TEST_ASSERT_NOT_EQUAL(0, strcmp(tookName(static_cast<Took>(a)), tookName(static_cast<Took>(b))));
+    }
+  }
+}
+
+// Parses m on its own and through Notes, which must not touch the flash for a refusal.
+static void assertRefused(Took want, const Bytes& m, const char* what) {
+  const auto parsed = parseChunk(m.data(), m.size());
+  TEST_ASSERT_TRUE_MESSAGE(std::holds_alternative<Took>(parsed), what);
+  assertTook(want, std::get<Took>(parsed), what);
+  FakeFlash f;
+  Notes notes(f);
+  assertTook(want, send(notes, m), what);
+  TEST_ASSERT_EQUAL_MESSAGE(0, f.ops, what);
+  TEST_ASSERT_FALSE(notes.assembling());
+}
+
+void test_truncated_headers_are_too_short() {
+  const Bytes good = chunk(makeNote(1), 0);
+  TEST_ASSERT_TRUE(std::get<Took>(parseChunk(nullptr, 0)) == Took::TooShort);
+  for (size_t n = 0; n < CHUNK_HEADER; ++n) {
+    char what[30];
+    snprintf(what, sizeof what, "%zu bytes", n);
+    assertRefused(Took::TooShort, Bytes(good.begin(), good.begin() + n), what);  // exactly n on the heap
+  }
+}
+
+void test_oversized_chunks_are_too_long() {
+  const Note note = makeNote(1);
+  Bytes m = chunk(note, 3);
+  m.push_back(0);
+  assertRefused(Took::TooLong, m, "1037 bytes");
+  m.resize(64 * 1024, 0);
+  assertRefused(Took::TooLong, m, "64 KB");
+}
+
+void test_wrong_kind_count_or_index_is_refused() {
+  const Note note = makeNote(1);
+  const uint8_t* d = note.bytes.data();
+  for (uint8_t kind : {0, 2, 255}) {
+    assertRefused(Took::BadKind, rawChunk(kind, 13, 0, note.id, note.crc, d, 1024), "kind");
+  }
+  for (uint8_t count : {0, 12, 14, 255}) {
+    assertRefused(Took::BadCount, rawChunk(1, count, 0, note.id, note.crc, d, 1024), "count");
+  }
+  for (uint16_t index : {13, 255, 256, 65535}) {
+    assertRefused(Took::BadIndex, rawChunk(1, 13, index, note.id, note.crc, d, 416), "index");
+  }
+}
+
+void test_each_wrong_size_is_refused() {
+  const Note note = makeNote(1);
+  const uint8_t* d = note.bytes.data();
+  for (uint16_t index : {5, 12}) {
+    for (size_t size : {0, 415, 417, 1023, 1024, 1025}) {
+      if (size == chunkSize(index)) continue;
+      char what[40];
+      snprintf(what, sizeof what, "index %u, %zu bytes", static_cast<unsigned>(index), size);
+      // 1025 bytes is over CHUNK_MAX, which is checked first.
+      assertRefused(size > CHUNK_DATA_MAX ? Took::TooLong : Took::BadSize,
+                    rawChunk(1, 13, index, note.id, note.crc, d, size), what);
+    }
+  }
+}
+
+// --- reassembly -----------------------------------------------------------------------------
+
+void test_whole_note_in_order_is_kept_after_load() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  TEST_ASSERT_EQUAL_UINT8(0, notes.kept());  // old bytes are not a note
+  const Note note = makeNote(1);
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
+    TEST_ASSERT_EQUAL_UINT8(0, notes.kept());
+    assertTook(i < 12 ? Took::Stored : Took::Complete, send(notes, chunk(note, i)), "in order");
+    TEST_ASSERT_EQUAL(i < 12, notes.assembling());
+  }
+  TEST_ASSERT_EQUAL_UINT8(1, notes.kept());
+  TEST_ASSERT_EQUAL_UINT8(1, notes.unread());
+  TEST_ASSERT_EQUAL_UINT32(0, notes.readId());
+  TEST_ASSERT_TRUE(slotHolding(f, note) >= 0);
+
+  Notes after(f);
+  after.load();
+  TEST_ASSERT_EQUAL_UINT8(1, after.kept());
+  TEST_ASSERT_EQUAL_UINT8(1, after.unread());
+  TEST_ASSERT_FALSE(after.assembling());
+}
+
+void test_slot_header_layout() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  const Note note = makeNote(1);
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) send(notes, chunk(note, i), 1797195600);
+  const int s = slotHolding(f, note);
+  TEST_ASSERT_TRUE(s >= 0);
+  const uint8_t* h = &f.mem[s * SLOT_BYTES];
+  TEST_ASSERT_EQUAL_HEX32(NOTE_MAGIC, get32(h));
+  TEST_ASSERT_EQUAL_UINT32(1, get32(h + 4));
+  TEST_ASSERT_EQUAL_HEX32(note.id, get32(h + 8));
+  TEST_ASSERT_EQUAL_HEX32(note.crc, get32(h + 12));
+  TEST_ASSERT_EQUAL_UINT32(NOTE_BYTES, get32(h + 16));
+  TEST_ASSERT_EQUAL_UINT32(1797195600, get32(h + 20));
+  TEST_ASSERT_EQUAL_HEX8(1, h[24]);
+  for (int i = 25; i < 32; ++i) TEST_ASSERT_EQUAL_HEX8(0xFF, h[i]);
+}
+
+void test_every_order_completes_once_on_the_last_missing_chunk() {
+  std::vector<std::vector<uint16_t>> orders;
+  std::vector<uint16_t> order = inOrder();
+  std::reverse(order.begin(), order.end());
+  orders.push_back(order);
+  orders.push_back({3, 7, 11, 12, 0, 1, 2, 4, 5, 6, 8, 9, 10});  // the chunks across sectors first
+  std::mt19937 rng(13);
+  for (int i = 0; i < 30; ++i) {
+    std::shuffle(order.begin(), order.end(), rng);
+    orders.push_back(order);
+  }
+  for (const auto& o : orders) {
+    FakeFlash f;
+    Notes notes(f);
+    notes.load();
+    const Note note = makeNote(2);
+    sendNote(notes, note, o);
+    TEST_ASSERT_TRUE(slotHolding(f, note) >= 0);
+    Notes after(f);
+    after.load();
+    TEST_ASSERT_EQUAL_UINT8(1, after.kept());
+  }
+}
+
+void test_duplicate_chunk_mid_note_rewrites_nothing() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  const Note note = makeNote(1);
+  for (uint16_t i = 0; i < 6; ++i) send(notes, chunk(note, i));
+  const int writes = f.writes, erases = f.erases;
+  assertTook(Took::Duplicate, send(notes, chunk(note, 4)), "chunk 4 again");
+  Bytes other = chunk(note, 2);
+  other[CHUNK_HEADER + 10] ^= 0xFF;  // same header, other bytes
+  assertTook(Took::Duplicate, send(notes, other), "chunk 2 with other bytes");
+  TEST_ASSERT_EQUAL(writes, f.writes);
+  TEST_ASSERT_EQUAL(erases, f.erases);
+  for (uint16_t i = 6; i < NOTE_CHUNKS; ++i) send(notes, chunk(note, i));
+  TEST_ASSERT_EQUAL_UINT8(1, notes.kept());
+  TEST_ASSERT_TRUE(slotHolding(f, note) >= 0);
+}
+
+void test_redelivery_after_completion_is_a_duplicate_with_no_erase() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  const Note note = makeNote(1);
+  sendNote(notes, note);
+  const Bytes before = f.mem;
+  f.erases = f.writes = 0;
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) assertTook(Took::Duplicate, send(notes, chunk(note, i)), "again");
+  // And after a reset: the kept slot comes from flash.
+  Notes after(f);
+  after.load();
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) assertTook(Took::Duplicate, send(after, chunk(note, i)), "after load");
+  TEST_ASSERT_EQUAL(0, f.erases);
+  TEST_ASSERT_EQUAL(0, f.writes);
+  TEST_ASSERT_TRUE(before == f.mem);
+  TEST_ASSERT_FALSE(after.assembling());
+}
+
+// `sent` is note 3 with a fault, beside a kept note. Afterwards note 3 itself comes in whole.
+static void assertBadCrc(const Note& sent, int flipChunk) {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  const Note kept = makeNote(1);
+  sendNote(notes, kept);
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
+    Bytes m = chunk(sent, i);
+    if (i == flipChunk) m[CHUNK_HEADER + 100] ^= 0x20;
+    assertTook(i < 12 ? Took::Stored : Took::BadCrc, send(notes, m), "faulty note");
+  }
+  TEST_ASSERT_EQUAL_UINT8(1, notes.kept());
+  TEST_ASSERT_EQUAL_UINT8(1, notes.unread());
+  TEST_ASSERT_FALSE(notes.assembling());
+  Notes after(f);
+  after.load();
+  TEST_ASSERT_EQUAL_UINT8(1, after.kept());
+  // The slot is reused cleanly: the right note under the same id completes.
+  sendNote(notes, makeNote(3));
+  TEST_ASSERT_EQUAL_UINT8(2, notes.kept());
+  TEST_ASSERT_TRUE(slotHolding(f, kept) >= 0);
+  TEST_ASSERT_TRUE(slotHolding(f, makeNote(3)) >= 0);
+}
+
+void test_wrong_crc_in_the_header_is_bad_crc() {
+  Note wrong = makeNote(3);
+  wrong.crc ^= 1;
+  assertBadCrc(wrong, -1);
+}
+
+void test_one_data_byte_flipped_is_bad_crc() { assertBadCrc(makeNote(3), 6); }
+
+void test_crc_is_read_back_from_flash() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  const Note note = makeNote(1);
+  f.ops = 0;
+  f.rotAt = 1;  // after the erase of sector 0, chunk 0's write, which lands one bit wrong
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
+    assertTook(i < 12 ? Took::Stored : Took::BadCrc, send(notes, chunk(note, i)), "a write that landed wrong");
+  }
+  TEST_ASSERT_EQUAL_UINT8(0, notes.kept());
+}
+
+void test_same_id_with_another_crc_mid_note_is_a_conflict() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  const Note note = makeNote(1);
+  for (uint16_t i = 0; i < 6; ++i) send(notes, chunk(note, i));
+  Note other = makeNote(2);
+  other.id = note.id;
+  const long ops = f.ops;
+  assertTook(Took::Conflict, send(notes, chunk(other, 6)), "another crc");
+  assertTook(Took::Conflict, send(notes, chunk(other, 2)), "another crc, a chunk already in");
+  TEST_ASSERT_EQUAL(ops, f.ops);
+  for (uint16_t i = 6; i < NOTE_CHUNKS; ++i) send(notes, chunk(note, i));
+  TEST_ASSERT_EQUAL_UINT8(1, notes.kept());
+  TEST_ASSERT_TRUE(slotHolding(f, note) >= 0);
+}
+
+void test_missing_chunk_never_completes() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  const Note note = makeNote(1);
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
+    if (i != 7) assertTook(Took::Stored, send(notes, chunk(note, i)), "all but chunk 7");
+  }
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
+    if (i != 7) assertTook(Took::Duplicate, send(notes, chunk(note, i)), "again, all but chunk 7");
+  }
+  TEST_ASSERT_TRUE(notes.assembling());
+  TEST_ASSERT_EQUAL_UINT8(0, notes.kept());
+  Notes after(f);
+  after.load();
+  TEST_ASSERT_EQUAL_UINT8(0, after.kept());
+  TEST_ASSERT_FALSE(after.assembling());
+}
+
+void test_a_fifth_note_replaces_the_oldest_and_leaves_the_rest() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  std::vector<Note> n;
+  for (uint32_t s = 1; s <= 8; ++s) n.push_back(makeNote(s));
+  for (int i = 0; i < 4; ++i) sendNote(notes, n[i]);
+  TEST_ASSERT_EQUAL_UINT8(4, notes.kept());
+  TEST_ASSERT_TRUE(notes.readNewest());  // note 4
+  TEST_ASSERT_EQUAL_HEX32(n[3].id, notes.readId());
+
+  for (int i = 4; i < 8; ++i) {
+    const Bytes before = f.mem;
+    const int oldest = slotHolding(f, n[i - 4]);
+    sendNote(notes, n[i]);
+    TEST_ASSERT_EQUAL(-1, slotHolding(f, n[i - 4]));
+    TEST_ASSERT_EQUAL(oldest, slotHolding(f, n[i]));
+    for (int s = 0; s < SLOTS; ++s) {
+      if (s != oldest) TEST_ASSERT_TRUE_MESSAGE(sameSlot(before, f.mem, s), "another slot changed");
+    }
+    TEST_ASSERT_EQUAL_UINT8(4, notes.kept());
+    Notes after(f);
+    after.load();
+    TEST_ASSERT_EQUAL_UINT8(4, after.kept());
+    TEST_ASSERT_EQUAL_UINT8(notes.unread(), after.unread());
+    TEST_ASSERT_EQUAL_HEX32(notes.readId(), after.readId());
+  }
+  // Notes 5 to 8 are kept, all unread: the read note 4 went last.
+  TEST_ASSERT_EQUAL_UINT8(4, notes.unread());
+  TEST_ASSERT_EQUAL_UINT32(0, notes.readId());
+}
+
+void test_two_notes_interleaved_both_complete() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  const Note a = makeNote(1), b = makeNote(2);
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
+    assertTook(i < 12 ? Took::Stored : Took::Complete, send(notes, chunk(a, i)), "a");
+    assertTook(i < 12 ? Took::Stored : Took::Complete, send(notes, chunk(b, 12 - i)), "b, reversed");
+  }
+  const int sa = slotHolding(f, a), sb = slotHolding(f, b);
+  TEST_ASSERT_TRUE(sa >= 0 && sb >= 0 && sa != sb);
+  Notes after(f);
+  after.load();
+  TEST_ASSERT_EQUAL_UINT8(2, after.kept());
+}
+
+void test_a_third_note_drops_the_least_heard() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  // Four kept notes, so every slot a new note can take holds one.
+  for (uint32_t s = 11; s <= 14; ++s) sendNote(notes, makeNote(s));
+  const Note a = makeNote(1), b = makeNote(2), c = makeNote(3);
+  for (uint16_t i = 0; i < 4; ++i) send(notes, chunk(a, i));
+  for (uint16_t i = 0; i < 4; ++i) send(notes, chunk(b, i));
+  // A duplicate counts as heard, so b is now the least heard.
+  assertTook(Took::Duplicate, send(notes, chunk(a, 0)), "a again");
+  assertTook(Took::Stored, send(notes, chunk(c, 0)), "c drops b");
+  for (uint16_t i = 4; i < NOTE_CHUNKS; ++i) send(notes, chunk(a, i));
+  for (uint16_t i = 1; i < NOTE_CHUNKS; ++i) send(notes, chunk(c, i));
+  const int sa = slotHolding(f, a), sc = slotHolding(f, c);
+  TEST_ASSERT_TRUE(sa >= 0 && sc >= 0 && sa != sc);
+  TEST_ASSERT_EQUAL(-1, slotHolding(f, b));
+  TEST_ASSERT_EQUAL_UINT8(4, notes.kept());  // a, c, and the two newest of 11 to 14
+  TEST_ASSERT_TRUE(slotHolding(f, makeNote(13)) >= 0);
+  TEST_ASSERT_TRUE(slotHolding(f, makeNote(14)) >= 0);
+  // b's later chunks start over, which takes the oldest kept note's slot, and never complete.
+  for (uint16_t i = 4; i < NOTE_CHUNKS; ++i) assertTook(Took::Stored, send(notes, chunk(b, i)), "b's rest");
+  TEST_ASSERT_TRUE(notes.assembling());
+  TEST_ASSERT_EQUAL_UINT8(3, notes.kept());
+  TEST_ASSERT_EQUAL(-1, slotHolding(f, makeNote(13)));
+}
+
+void test_read_newest_marks_newest_first_and_survives_load() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  const Note n1 = makeNote(1), n2 = makeNote(2), n3 = makeNote(3);
+  sendNote(notes, n1);
+  sendNote(notes, n2);
+  sendNote(notes, n3);
+  TEST_ASSERT_EQUAL_UINT8(3, notes.unread());
+  TEST_ASSERT_TRUE(notes.readNewest());
+  TEST_ASSERT_EQUAL_UINT8(2, notes.unread());
+  TEST_ASSERT_EQUAL_HEX32(n3.id, notes.readId());
+
+  Notes after(f);
+  after.load();
+  TEST_ASSERT_EQUAL_UINT8(3, after.kept());
+  TEST_ASSERT_EQUAL_UINT8(2, after.unread());
+  TEST_ASSERT_EQUAL_HEX32(n3.id, after.readId());
+  TEST_ASSERT_TRUE(after.readNewest());
+  TEST_ASSERT_EQUAL_HEX8(0x00, f.mem[slotHolding(f, n2) * SLOT_BYTES + 25]);
+  TEST_ASSERT_EQUAL_HEX8(0xFF, f.mem[slotHolding(f, n1) * SLOT_BYTES + 25]);
+  TEST_ASSERT_EQUAL_HEX32(n3.id, after.readId());  // still the newest read note
+  TEST_ASSERT_TRUE(after.readNewest());
+  TEST_ASSERT_EQUAL_UINT8(0, after.unread());
+  TEST_ASSERT_FALSE(after.readNewest());
+  TEST_ASSERT_EQUAL_UINT8(3, after.kept());
+}
+
+void test_load_keeps_only_whole_slots() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  std::vector<Note> n;
+  for (uint32_t s = 1; s <= 4; ++s) {
+    n.push_back(makeNote(s));
+    sendNote(notes, n.back());
+  }
+  f.mem[slotHolding(f, n[0]) * SLOT_BYTES + 24] = 2;                           // kind: voice
+  f.mem[slotHolding(f, n[1]) * SLOT_BYTES + 16] ^= 1;                          // length
+  f.mem[slotHolding(f, n[2]) * SLOT_BYTES + SLOT_HEADER + NOTE_BYTES - 1] ^= 1;  // the last byte
+  Notes after(f);
+  after.load();
+  TEST_ASSERT_EQUAL_UINT8(1, after.kept());
+  f.mem[slotHolding(f, n[3]) * SLOT_BYTES + 3] ^= 0x80;  // magic
+  after.load();
+  TEST_ASSERT_EQUAL_UINT8(0, after.kept());
+}
+
+void test_random_header_flips_never_complete_a_wrong_note() {
+  std::mt19937 rng(42);
+  const Note note = makeNote(1);
+  FakeFlash blank;
+  for (int round = 0; round < 3000; ++round) {
+    FakeFlash f = blank;
+    Notes notes(f);
+    notes.load();
+    const uint16_t k = rng() % NOTE_CHUNKS;
+    Bytes bad = chunk(note, k);
+    const int flips = 1 + rng() % 3;
+    for (int i = 0; i < flips; ++i) {
+      const size_t at = rng() % CHUNK_HEADER;
+      bad[at] ^= static_cast<uint8_t>(1 + rng() % 255);
+    }
+    if (bad == chunk(note, k)) continue;
+    bool refused = true, completed = false;
+    for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
+      if (i == k) {
+        const Took t = send(notes, bad);
+        TEST_ASSERT_TRUE(t != Took::Complete && t != Took::FlashFailed);
+        refused &= t != Took::Stored;
+      }
+      const Took t = send(notes, chunk(note, i));
+      TEST_ASSERT_TRUE(t != Took::FlashFailed);
+      completed |= t == Took::Complete;
+    }
+    Notes after(f);
+    after.load();
+    TEST_ASSERT_EQUAL(completed, after.kept() == 1);
+    if (completed) TEST_ASSERT_TRUE(slotHolding(f, note) >= 0);
+    if (refused) TEST_ASSERT_TRUE_MESSAGE(completed, "a refused chunk kept the note from completing");
+  }
+}
+
+// --- power cuts and flash failures ----------------------------------------------------------
+
+// Four kept notes. The fifth goes over the oldest, note 1.
+static FakeFlash fourKept(std::vector<Note>& n) {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  for (uint32_t s = 1; s <= 5; ++s) n.push_back(makeNote(s));
+  for (int i = 0; i < 4; ++i) sendNote(notes, n[i]);
+  return f;
+}
+
+void test_power_cut_at_every_operation_keeps_the_other_notes() {
+  std::vector<Note> n;
+  const FakeFlash base = fourKept(n);
+  std::vector<uint16_t> reversed = inOrder();
+  std::reverse(reversed.begin(), reversed.end());
+  for (const auto& order : {inOrder(), reversed}) {
+    long total;
+    {
+      FakeFlash f = base;
+      Notes notes(f);
+      notes.load();
+      f.ops = 0;
+      sendNote(notes, n[4], order);
+      total = f.ops;
+    }
+    for (int torn = 0; torn < 2; ++torn) {
+      for (long k = 0; k <= total; ++k) {
+        char what[60];
+        snprintf(what, sizeof what, "cut at op %ld of %ld, torn %d", k, total, torn);
+        FakeFlash f = base;
+        Notes notes(f);
+        notes.load();
+        f.ops = 0;
+        f.cutAt = k;
+        f.tornAllButLast = torn;
+        for (uint16_t i : order) send(notes, chunk(n[4], i));
+        f.powerBack();
+        Notes after(f);
+        after.load();
+        TEST_ASSERT_EQUAL_MESSAGE(k == total, slotHolding(f, n[4]) >= 0, what);
+        int found = 0;
+        for (int i = 0; i < 5; ++i) {
+          const int s = slotHolding(f, n[i]);
+          if (s < 0) continue;
+          ++found;
+          if (i < 4) TEST_ASSERT_TRUE_MESSAGE(sameSlot(base.mem, f.mem, s), what);
+        }
+        for (int i = 1; i < 4; ++i) TEST_ASSERT_TRUE_MESSAGE(slotHolding(f, n[i]) >= 0, what);
+        TEST_ASSERT_EQUAL_MESSAGE(found, after.kept(), what);
+        TEST_ASSERT_EQUAL_MESSAGE(found, after.unread(), what);
+      }
+    }
+  }
+}
+
+void test_power_cut_during_read_newest_keeps_every_note() {
+  for (int torn = 0; torn < 2; ++torn) {
+    std::vector<Note> n;
+    FakeFlash f = fourKept(n);
+    const Bytes before = f.mem;
+    Notes notes(f);
+    notes.load();
+    f.ops = 0;
+    f.cutAt = 0;
+    f.tornAllButLast = torn;
+    TEST_ASSERT_FALSE(notes.readNewest());
+    f.powerBack();
+    Notes after(f);
+    after.load();
+    TEST_ASSERT_EQUAL_UINT8(4, after.kept());
+    TEST_ASSERT_TRUE(after.unread() >= 3);
+    for (int i = 0; i < 4; ++i) TEST_ASSERT_TRUE(slotHolding(f, n[i]) >= 0);
+  }
+}
+
+void test_flash_failure_drops_only_the_note_in_progress() {
+  std::vector<Note> n;
+  const FakeFlash base = fourKept(n);
+  long total;
+  {
+    FakeFlash f = base;
+    Notes notes(f);
+    notes.load();
+    f.ops = 0;
+    sendNote(notes, n[4]);
+    total = f.ops;
+  }
+  for (long k = 0; k < total; ++k) {
+    char what[40];
+    snprintf(what, sizeof what, "op %ld of %ld fails", k, total);
+    FakeFlash f = base;
+    Notes notes(f);
+    notes.load();
+    f.ops = 0;
+    f.failAt = k;
+    int failed = 0, completed = 0;
+    for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
+      const Took t = send(notes, chunk(n[4], i));
+      failed += t == Took::FlashFailed;
+      completed += t == Took::Complete;
+    }
+    TEST_ASSERT_EQUAL_MESSAGE(1, failed, what);
+    TEST_ASSERT_EQUAL_MESSAGE(0, completed, what);
+    for (int i = 1; i < 4; ++i) {
+      const int s = slotHolding(f, n[i]);
+      TEST_ASSERT_TRUE_MESSAGE(s >= 0 && sameSlot(base.mem, f.mem, s), what);
+    }
+    // The sender sends the note again, and it comes in.
+    for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) completed += send(notes, chunk(n[4], i)) == Took::Complete;
+    TEST_ASSERT_EQUAL_MESSAGE(1, completed, what);
+    Notes after(f);
+    after.load();
+    TEST_ASSERT_EQUAL_MESSAGE(4, after.kept(), what);
+    for (int i = 1; i < 5; ++i) TEST_ASSERT_TRUE_MESSAGE(slotHolding(f, n[i]) >= 0, what);
+  }
+}
+
+void test_failed_read_in_load_skips_only_that_slot() {
+  std::vector<Note> n;
+  FakeFlash f = fourKept(n);
+  Notes notes(f);
+  f.ops = 0;
+  f.failAt = 0;  // slot 0's header
+  notes.load();
+  TEST_ASSERT_EQUAL_UINT8(3, notes.kept());
+}
+
+int main() {
+  UNITY_BEGIN();
+  RUN_TEST(test_crc32_is_zlibs);
+  RUN_TEST(test_every_good_chunk_parses_to_its_fields);
+  RUN_TEST(test_took_names);
+  RUN_TEST(test_truncated_headers_are_too_short);
+  RUN_TEST(test_oversized_chunks_are_too_long);
+  RUN_TEST(test_wrong_kind_count_or_index_is_refused);
+  RUN_TEST(test_each_wrong_size_is_refused);
+  RUN_TEST(test_whole_note_in_order_is_kept_after_load);
+  RUN_TEST(test_slot_header_layout);
+  RUN_TEST(test_every_order_completes_once_on_the_last_missing_chunk);
+  RUN_TEST(test_duplicate_chunk_mid_note_rewrites_nothing);
+  RUN_TEST(test_redelivery_after_completion_is_a_duplicate_with_no_erase);
+  RUN_TEST(test_wrong_crc_in_the_header_is_bad_crc);
+  RUN_TEST(test_one_data_byte_flipped_is_bad_crc);
+  RUN_TEST(test_crc_is_read_back_from_flash);
+  RUN_TEST(test_same_id_with_another_crc_mid_note_is_a_conflict);
+  RUN_TEST(test_missing_chunk_never_completes);
+  RUN_TEST(test_a_fifth_note_replaces_the_oldest_and_leaves_the_rest);
+  RUN_TEST(test_two_notes_interleaved_both_complete);
+  RUN_TEST(test_a_third_note_drops_the_least_heard);
+  RUN_TEST(test_read_newest_marks_newest_first_and_survives_load);
+  RUN_TEST(test_load_keeps_only_whole_slots);
+  RUN_TEST(test_random_header_flips_never_complete_a_wrong_note);
+  RUN_TEST(test_power_cut_at_every_operation_keeps_the_other_notes);
+  RUN_TEST(test_power_cut_during_read_newest_keeps_every_note);
+  RUN_TEST(test_flash_failure_drops_only_the_note_in_progress);
+  RUN_TEST(test_failed_read_in_load_skips_only_that_slot);
+  return UNITY_END();
+}
