@@ -55,7 +55,7 @@ static bool healthy = false;
 
 // What the last download measured
 struct Measured {
-  uint32_t ms, heapMin, blockMin;
+  uint32_t ms, connectHeapMin, heapMin, blockMin;  // connectHeapMin: the TLS handshake and the reply's head
 };
 static Measured measured{};
 
@@ -100,9 +100,15 @@ static int32_t httpsGet(const char* host, uint16_t port, const char* ca, const c
   http.setConnectTimeout(CONNECT_MS);
   http.setTimeout(STALL_MS);
   int32_t got = -1;
-  std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[BUF]);
-  const int code = !buf ? -1 : http.begin(tls, host, port, path, true) ? http.GET() : -1;
-  if (code != 200) {
+  const int code = http.begin(tls, host, port, path, true) ? http.GET() : -1;
+  const uint32_t connectHeapMin = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+  heap_caps_monitor_local_minimum_free_size_stop();
+  heap_caps_monitor_local_minimum_free_size_start();
+  // The buffer comes after the handshake, the heap's lowest point
+  std::unique_ptr<uint8_t[]> buf(code == 200 ? new (std::nothrow) uint8_t[BUF] : nullptr);
+  if (code == 200 && !buf) {
+    fail("no memory");
+  } else if (code != 200) {
     fail(httpProblem(code));
   } else if (length >= 0 && http.getSize() >= 0 && http.getSize() != length) {
     fail(updateCheckName(UpdateCheck::SizeMismatch));
@@ -134,7 +140,8 @@ static int32_t httpsGet(const char* host, uint16_t port, const char* ca, const c
     }
   }
   http.end();
-  measured = {millis() - startMs, (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), blockMin};
+  measured = {millis() - startMs, connectHeapMin, (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+              blockMin};
   return got;
 }
 
@@ -163,6 +170,10 @@ static bool fetchManifest(Manifest& m) {
   if (c != UpdateCheck::Ok) fail(updateCheckName(c));
   return c == UpdateCheck::Ok;
 }
+
+// Arduino's initArduino() marks a pending image valid before setup() unless this says to wait,
+// which would make every new image valid before it ran a line of ours. updateHealthy() marks it.
+extern "C" bool verifyRollbackLater() { return true; }
 
 void updateBoot() {
   floorVersion = loadNumber("fwfloor");
@@ -286,9 +297,9 @@ void updateInstall() {
     esp_ota_abort(ota);
     return;
   }
-  Serial.printf("Update: downloaded %ld of %lu B in %lu ms, heap_min %lu, block %lu\n", (long)got,
-                (unsigned long)m.size, (unsigned long)measured.ms, (unsigned long)measured.heapMin,
-                (unsigned long)measured.blockMin);
+  Serial.printf("Update: downloaded %ld of %lu B in %lu ms, heap_min %lu connecting, %lu downloading, block %lu\n",
+                (long)got, (unsigned long)m.size, (unsigned long)measured.ms, (unsigned long)measured.connectHeapMin,
+                (unsigned long)measured.heapMin, (unsigned long)measured.blockMin);
 
   phase = UpdatePhase::Verify;
   const UpdateCheck c = updateCheckImage(m, uint32_t(got), digest);
@@ -341,8 +352,8 @@ void updateTiming() {
   size_t digestLen;
   psa_hash_finish(&hash, digest, sizeof(digest), &digestLen);
   esp_ota_abort(ota);
-  Serial.printf("Update: timing %ld of %lu B from mozilla.github.io in %lu ms, heap_min %lu, block %lu\n", (long)got,
-                (unsigned long)BYTES, (unsigned long)measured.ms, (unsigned long)measured.heapMin,
-                (unsigned long)measured.blockMin);
+  Serial.printf("Update: timing %ld of %lu B from mozilla.github.io in %lu ms, heap_min %lu connecting, %lu downloading,"
+                " block %lu\n", (long)got, (unsigned long)BYTES, (unsigned long)measured.ms,
+                (unsigned long)measured.connectHeapMin, (unsigned long)measured.heapMin, (unsigned long)measured.blockMin);
 }
 #endif
