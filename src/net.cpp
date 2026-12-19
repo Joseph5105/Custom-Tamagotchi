@@ -15,6 +15,7 @@
 #include "broker_ca.h"
 #include "calendar.h"
 #include "clock.h"
+#include "messages.h"
 #include "net.h"
 #include "screen.h"
 #include "storage.h"
@@ -44,7 +45,9 @@ constexpr int WIFI_RX_BUFFERS = 4;
 constexpr uint16_t BROKER_PORT = 8883;         // MQTT over TLS
 constexpr uint16_t KEEPALIVE_S = 60;           // EMQX sends the Last Will 90 to 120 s after the last packet
 constexpr uint16_t BROKER_TIMEOUT_S = 3;       // each of the TCP connect, the TLS handshake, and CONNACK
-constexpr uint16_t MQTT_BUFFER = 512;          // the longest packet: a state message, with room to spare
+// The longest packet: a note's chunk on tama/<id>/msg is 1,060 B with its MQTT header and topic.
+// PubSubClient reads a longer one through and drops it.
+constexpr uint16_t MQTT_BUFFER = 1100;
 constexpr uint32_t STATE_EVERY_MS = 60000;     // the state goes out on each change, and at least this often
 constexpr uint32_t QUEUED_GRACE_MS = 1000;     // a check-in waits this long after connecting for queued actions
 
@@ -93,6 +96,8 @@ static uint32_t sentAtMs = 0;
 static PetState sent{};
 static Firmware sentFw{};
 static std::optional<UpdateCommand> command;
+static uint8_t sentNotes = 0;
+static uint32_t sentRead = 0;
 
 // One web connection at a time. Each loop moves it on without waiting: it reads what has arrived,
 // or writes what the socket takes. REQUEST_MS after it opened, it closes, done or not, so no client
@@ -251,6 +256,7 @@ static void loadDeviceId() {
 }
 
 static int message(const char* topic, const uint8_t* payload, size_t size) {
+  if (strcmp(topic, topics.msg) == 0) return notesTake(payload, size) == Took::FlashFailed ? 500 : 202;
   const Posted p = mqttAction(queue, topics, topic, payload, size);
   if (p.command) {
     command = p.command;
@@ -267,7 +273,9 @@ static void onMessage(char* topic, uint8_t* payload, unsigned int size) { messag
 static void publishState() {
   char json[STATE_JSON_MAX];
   const Firmware fw = updateFirmware();
-  const size_t n = stateJson(pet, fw, clockNow(), json, sizeof(json));  // STATE_JSON_MAX fits every pet
+  sentNotes = notesUnread();
+  sentRead = notesReadId();
+  const size_t n = stateJson(pet, fw, clockNow(), sentNotes, sentRead, json, sizeof(json));  // STATE_JSON_MAX fits
   mqtt.publish(topics.state, reinterpret_cast<const uint8_t*>(json), n, true);
   sent = pet;
   sentFw = fw;
@@ -317,6 +325,7 @@ static void linkConnect() {
     return linkRetryLater("can't connect", brokerProblem(mqtt.state()));
   }
   mqtt.subscribe(topics.action, 1);
+  mqtt.subscribe(topics.msg, 1);
   mqtt.publish(topics.online, "1", true);
   broker = Link::Up;
   linkFailures = 0;
@@ -336,7 +345,8 @@ static void linkUpdate() {
       if (!mqtt.loop()) {  // reads at most one message, and keeps the session alive
         linkFailures = 0;
         linkRetryLater("lost", brokerProblem(mqtt.state()));
-      } else if (pet != sent || updateFirmware() != sentFw || millis() - sentAtMs >= STATE_EVERY_MS) {
+      } else if (pet != sent || updateFirmware() != sentFw || notesUnread() != sentNotes ||
+                 notesReadId() != sentRead || millis() - sentAtMs >= STATE_EVERY_MS) {
         publishState();
       }
       break;
@@ -683,7 +693,8 @@ bool netCheckingIn() {
     case Link::Off:     return false;  // no broker saved
     case Link::Waiting: return linkFailures == 0;
     case Link::Up:
-      return millis() - upAtMs < QUEUED_GRACE_MS || tls.available() > 0 || !queue.empty() || pet != sent;
+      return millis() - upAtMs < QUEUED_GRACE_MS || tls.available() > 0 || !queue.empty() || pet != sent ||
+             notesAssembling();
   }
   return false;
 }

@@ -6,6 +6,7 @@
 #include "clock.h"
 #include "display.h"
 #include "input.h"
+#include "messages.h"
 #include "net.h"
 #include "pet.h"
 #include "power.h"
@@ -22,8 +23,13 @@
 
 constexpr uint32_t SAVE_EVERY_MS = 5 * 60000;
 // A timer wake in Online checks in with the broker (ARCHITECTURE.md section 14), and sleeps again
-// by this time since boot at the latest, so Wake: timer to Power: sleep stays under 8 s.
+// by this time since boot at the latest, so Wake: timer to Power: sleep stays under 8 s. While a
+// note's chunks come in (ARCHITECTURE.md section 17) it waits up to the longer time.
 constexpr uint32_t CHECK_IN_MAX_MS = 7000;
+// A new firmware is healthy once the pet loaded and the screen drew, and in Online once MQTT came
+// up or this long passed without a crash (ARCHITECTURE.md section 16).
+constexpr uint32_t HEALTHY_AFTER_MS = 90000;
+constexpr uint32_t CHECK_IN_NOTE_MAX_MS = 20000;
 
 PetState pet;
 static uint32_t lastSaveMs = 0;  // when main last asked storage to save the pet
@@ -59,7 +65,7 @@ static void printState() {
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
                 " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s heap_block=%lu"
-                " upkey=%s fw=%u upd=%s"
+                " upkey=%s fw=%u upd=%s notes=%u read=%08lx"
 #ifdef TAMA_TEST_HOOK
                 " scene=%s fps=%u"
 #endif
@@ -76,7 +82,8 @@ static void printState() {
                 (unsigned long)loopGapMs, WIFI_MODE_NAMES[static_cast<uint8_t>(netMode())], netIp(), netStations(),
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink(),
                 (unsigned long)ESP.getMaxAllocHeap(), UPDATE_KEY_IS_TEST ? "test" : "real",
-                FW_VERSION, UPDATE_PHASE_NAMES[static_cast<uint8_t>(updatePhase())]
+                FW_VERSION, UPDATE_PHASE_NAMES[static_cast<uint8_t>(updatePhase())], notesUnread(),
+                (unsigned long)notesReadId()
 #ifdef TAMA_TEST_HOOK
                 , scene ? scene->name : "none", displayFps()
 #endif
@@ -157,6 +164,7 @@ void setup() {
   if (wake == Wake::Timer) Serial.printf("Care: %s\n", care ? "needed" : "none");
   const bool lit = wake != Wake::Timer || care;
   checkingIn = wake == Wake::Timer && settings.wifi == WifiMode::Online;
+  notesBegin();
   powerBegin(wake, lit);
   updateBootInstall();  // before the canvas and the speaker take their heap
   // A loop that stops for 30 s panics, and the Stick restarts: a valid image boots again and
@@ -218,7 +226,7 @@ void loop() {
   // until it ends.
   bool checkInHolds = false;
   if (checkingIn) {
-    checkInHolds = netCheckingIn() && now < CHECK_IN_MAX_MS;
+    checkInHolds = netCheckingIn() && (now < CHECK_IN_MAX_MS || (notesAssembling() && now < CHECK_IN_NOTE_MAX_MS));
     if (!checkInHolds) {
       checkingIn = false;
       Serial.printf("Check-in: ended at %lu ms, wifi %s, mqtt=%s\n", (unsigned long)now, netStatus(), netLink());
@@ -303,6 +311,7 @@ void loop() {
 #ifdef TAMA_TEST_HOOK
   if (in.updateTiming) updateTimingAtBoot();
 #endif
+  if (in.readNote) notesReadNewest();
   if (in.mqttFeed) {
     static const char FEED[] = "{\"action\":\"feed\"}";
     netMqttMessage(FEED, sizeof(FEED) - 1);
