@@ -21,8 +21,12 @@ InputEvents readInput() {
   //   h = the setup form posts the home Wi-Fi tama-test-nonexistent, as w does for an action
   //   q = the broker sends {"action":"feed"} on tama/<id>/action, through the same code as MQTT
   //   K = the broker sends {"cmd":"check"}, U = {"cmd":"install"} for the version K found,
-  //   T = time a 1.37 MB download from github.io into the other slot, then throw it away
+  //   V = {"cmd":"install"} for 100 above the version K found (or 100, before any check),
+  //   T = restart, then time a 1.37 MB download from github.io into the other slot, as an install
+  //   would, and throw it away, Z = deep sleep now, whatever keeps the Stick awake
   //   s = print the canvas as the last loop drew it (tools/shot.py makes it a PNG)
+  //   J = U, but the install's first Wi-Fi join at boot fails, as a router refusing it once does
+  //   H = the loop hangs, busy on its core, until something resets the Stick
   // One event per loop, so a burst like "bbb" acts as three separate presses.
   if (Serial.available()) {
     char c = Serial.read();
@@ -43,7 +47,11 @@ InputEvents readInput() {
       case 'q': in.mqttFeed = true; break;
       case 'K': in.updateCheck = true; break;
       case 'U': in.updateInstall = true; break;
+      case 'V': in.updateInstallOther = true; break;
       case 'T': in.updateTiming = true; break;
+      case 'Z': in.sleepNow = true; break;
+      case 'J': in.updateInstallJoinFails = true; break;
+      case 'H': in.hang = true;     break;
       case 's': break;
       default: return in;  // ignore newlines and anything else
     }

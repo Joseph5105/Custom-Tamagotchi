@@ -51,6 +51,25 @@ UpdateCheck updateVerifyManifest(const char* text, size_t len, const uint8_t pub
 // Compares a downloaded image's length and SHA-256 with a verified manifest's.
 UpdateCheck updateCheckImage(const Manifest& m, uint32_t size, const uint8_t sha256[32]);
 
+// Why an install command is refused before the Stick restarts for it, or nullptr to go ahead.
+// `available`: what the last check found, 0 for none. `failed`: "fwfail", a version that was installed
+// and didn't start. `sinceInstallMs`: since the last install failed, at boot or before the
+// restart, UINT32_MAX for none. `pending`: this image hasn't marked itself valid, so the other slot is its
+// way back and must not be written.
+constexpr uint32_t UPDATE_INSTALL_EVERY_MS = 60000;
+const char* updateInstallRefusal(uint32_t want, uint32_t available, uint32_t failed, uint32_t sinceInstallMs,
+                                 bool pending);
+
+// A new image marks itself valid once MQTT is up and has been for UPDATE_HEALTHY_AFTER_MS, with the
+// loop still running to ask, so a hang in its first minute online rolls it back as well. Each loop
+// tells it whether MQTT is up now. A link that drops and comes back keeps the first time it came up.
+constexpr uint32_t UPDATE_HEALTHY_AFTER_MS = 60000;
+struct HealthClock {
+  bool seen = false;
+  uint32_t upAtMs = 0;
+  bool healthy(bool mqttUp, uint32_t nowMs);
+};
+
 // The crypto, one backend per build: mbedTLS PSA on the Stick (update_crypto_psa.cpp),
 // OpenSSL's libcrypto on the Mac and in CI (update_crypto_native.cpp).
 bool updateEcdsaVerify(const uint8_t publicKey[65], const uint8_t* msg, size_t len, const uint8_t sig[64]);

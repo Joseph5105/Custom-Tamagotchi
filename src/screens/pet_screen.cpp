@@ -126,8 +126,9 @@ static int nextShown(int i) {
   return i;
 }
 
-// The pet in its form, dx right of center and standing on `bottom`, with its face drawn over the sprite
-static void drawPet(int dx, int bottom, bool eyesClosed, Face face) {
+// The pet in its form, dx right of center and standing on `bottom`, with its face drawn over the sprite,
+// into the canvas or straight onto the panel
+static void drawPet(int dx, int bottom, bool eyesClosed, Face face, lgfx::LovyanGFX& to = canvas) {
   const Look& look = LOOKS[static_cast<uint8_t>(pet.form)];
   const int left = (SCREEN_W - look.w * look.scale) / 2 + dx;
   const int top = bottom - look.h * look.scale;
@@ -139,19 +140,19 @@ static void drawPet(int dx, int bottom, bool eyesClosed, Face face) {
       if (eyesClosed && (idx == 7 || idx == 8)) {
         idx = (y == 13) ? 1 : 2;
       }
-      canvas.fillRect(left + x * look.scale, top + y * look.scale, look.scale, look.scale,
+      to.fillRect(left + x * look.scale, top + y * look.scale, look.scale, look.scale,
                       look.palette[idx]);
     }
   }
   const FaceSprite& f = FACES[static_cast<uint8_t>(face)];
   for (int i = 0; i < f.n; i++) {
     const FacePixel& p = f.pixels[i];
-    canvas.fillRect(left + p.x * look.scale, top + p.y * look.scale, look.scale, look.scale,
+    to.fillRect(left + p.x * look.scale, top + p.y * look.scale, look.scale, look.scale,
                     look.palette[p.index]);
   }
 }
 
-void petDrawAsleep(int bottom) { drawPet(0, bottom, true, Face::Shut); }
+void petDrawAsleep(lgfx::LovyanGFX& to, int bottom) { drawPet(0, bottom, true, Face::Shut, to); }
 
 // w x h palette indices, row by row, drawn at `scale` from (left, top). 0 = transparent
 static void drawPixels(const uint8_t* pixels, int w, int h, int scale, const uint16_t* palette, int left,
