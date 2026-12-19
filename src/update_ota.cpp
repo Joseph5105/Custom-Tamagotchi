@@ -71,7 +71,7 @@ static uint32_t floorVersion = 0;   // "fwfloor": the highest version this Stick
 static bool pendingVerify = false;  // this boot runs a new image the bootloader will roll back
 static esp_timer_handle_t deadline = nullptr;  // rolls a pending image back, see DEADLINE_S
 static bool healthy = false;
-static bool installedOnce = false;  // an install began this boot, or this boot ran one
+static bool installedOnce = false;  // this boot ran an install, which failed
 static uint32_t lastInstallMs = 0;
 
 // What the last download measured
@@ -401,9 +401,9 @@ void updateBootInstall() {
   const uint32_t want = loadNumber("fwget");
   if (!want) return;
   saveNumber("fwget", 0);  // once: a crash or a reset during it boots as usual
-  installedOnce = true;
-  lastInstallMs = millis();
   install(want);
+  installedOnce = true;  // the next may start a minute after this one failed
+  lastInstallMs = millis();
   netReleaseLink();
 }
 

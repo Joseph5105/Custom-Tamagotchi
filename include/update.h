@@ -53,8 +53,8 @@ UpdateCheck updateCheckImage(const Manifest& m, uint32_t size, const uint8_t sha
 
 // Why an install command is refused before the Stick restarts for it, or nullptr to go ahead.
 // `available`: what the last check found, 0 for none. `failed`: "fwfail", a version that was installed
-// and didn't start. `sinceInstallMs`: since the last install began, counting the boot that ran it,
-// UINT32_MAX for none. `pending`: this image hasn't marked itself valid, so the other slot is its
+// and didn't start. `sinceInstallMs`: since the last install failed, at boot or before the
+// restart, UINT32_MAX for none. `pending`: this image hasn't marked itself valid, so the other slot is its
 // way back and must not be written.
 constexpr uint32_t UPDATE_INSTALL_EVERY_MS = 60000;
 const char* updateInstallRefusal(uint32_t want, uint32_t available, uint32_t failed, uint32_t sinceInstallMs,

@@ -2,7 +2,7 @@
 """Check updates over the internet on the Stick (ARCHITECTURE.md section 16, Part C 12b).
 
   ~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/ota_check.py --final DIR
-      [--port P] [--only timing,bad-sig,...]
+      [--port P] [--only timing,bad-sha256,...] [--timing-runs N]
 
 The Stick downloads from an HTTPS server on this Mac instead of GitHub Pages. Every run makes a
 throwaway CA, a server certificate for this Mac's address, and two throwaway signing keys in
@@ -11,34 +11,48 @@ throwaway CA, a server certificate for this Mac's address, and two throwaway sig
 update_ota.cpp refuses TAMA_OTA_RIG without TAMA_TEST_HOOK.
 
   1. Copies the NVS (the pet, settings and the Wi-Fi setup) before anything is flashed.
-  2. Builds three test images: 1.2.0 (the one flashed), 1.3.0, and 1.4.0 that crashes at boot.
-  3. Runs the cases, with the Stick Online on the home Wi-Fi (the copy's own setup).
-  4. Flashes the normal build of --final (a checkout, built with `pio run -e m5stick-c`), which also
-     resets otadata to the first slot, writes the NVS copy back, reads it back, and compares sha1s
-     before any boot. Then a reset must print "Pet: loaded" and "MQTT: up". The copies and the
-     keys are deleted.
+  2. Builds the plain test build (pointed at Pages) and five rig images: 1.2.0 (the one flashed),
+     1.3.0, 1.4.0 that crashes at boot, 1.5.0 that never brings MQTT up, and 1.6.0 whose loop
+     hangs, with the deadline shortened to 120 s in that image alone.
+  3. With the plain build, times checks against Pages. With the rig's 1.2.0, runs the cases, with
+     the Stick Online on the home Wi-Fi (the copy's own setup).
+  4. Builds --final (a checkout of main) with `pio run -e m5stick-c` and writes it with esptool
+     and no reset, then writes boot_app0.bin to otadata and compares it, writes the NVS copy back,
+     reads it back, and compares sha1s, all before any boot. Then a reset must print
+     "Update key: real", "Pet: loaded" and "MQTT: up". The copies and the keys are deleted.
 
 Each case's evidence is in .claude/verify-evidence/ota-<timestamp>.log. Nothing here ever reaches
-GitHub Pages, a release, or a tag.
+GitHub Pages, a release, or a tag. The Stick's id is masked in the log.
 """
 import argparse, hashlib, http.server, ipaddress, os, pathlib, re, shutil, socket, ssl, subprocess, sys
 import threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from drive import RAW_LINES, Session, find_port  # noqa: E402
-from regress import NVS, Fail, esptool, git_version, parse_state, sha1, state  # noqa: E402
+import drive  # noqa: E402
+from drive import Session, find_port  # noqa: E402
+from regress import NVS, Fail, esptool, git_version, sha1, state  # noqa: E402
+
+_mask = drive.mask
+STICK_ID = re.compile(r"(tama[-/])[0-9A-Za-z]{4,}")
+drive.mask = lambda text: STICK_ID.sub(r"\1<id>", _mask(text))  # MQTT's client name holds the id
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 RIG = ROOT / ".claude/ota-rig"
 PIO = os.path.expanduser("~/.platformio/penv/bin/pio")
 PORT = 8443
-HEAP_FLOOR = 60 * 1024
-BASE, GOOD, CRASH = "1.2.0", "1.3.0", "1.4.0"
-NUM = {BASE: 10200, GOOD: 10300, CRASH: 10400, "1.1.0": 10100}
+HEAP_FLOOR = 61440  # 60 KB: every heap_min must stay above it
+BASE, GOOD, CRASH, NO_MQTT, HANG = "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"
+NUM = {BASE: 10200, GOOD: 10300, CRASH: 10400, NO_MQTT: 10500, HANG: 10600, "1.1.0": 10100}
+DEADLINE_S = 600       # update_ota.cpp's, in every build but the hang image
+HANG_DEADLINE_S = 120  # the hang image's, so the case takes 2 minutes and not 10
 BOOT_S = 12        # a reset to Booted: kitty!, including the update's boot line
 ONLINE_S = 40      # Booted to MQTT: up on the home Wi-Fi
 DIM_S = 3          # the test hook's f dims the screen 3 s after the last press
+INSTALL_S = 150    # U to the new image's restart: the restart, the join, and the download
 STOLEN_AT = 400_000  # the power-cut case resets the Stick once this much has gone out
+FAST_WAKE_S = 60   # the test hook's f makes a deep sleep's timer wake come after 60 s
+BOOT_APP0 = pathlib.Path(os.path.expanduser("~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"))
+OTADATA = ("0xe000", "0x2000")
 
 
 def run(cmd, **kw):
@@ -79,11 +93,19 @@ def make_rig(ip):
         f"static const char RIG_CA[] =\n{ca};\nstatic const uint8_t RIG_KEY[65] = {{{key}}};\n")
 
 
-def build(version, *flags):
+def build(version, *flags, rig=True):
     env = dict(os.environ, PLATFORMIO_SETTING_ENABLE_TELEMETRY="no", TAMA_FW_VERSION=version,
-               PLATFORMIO_BUILD_FLAGS=" ".join(["-DTAMA_OTA_RIG", f"-I{RIG}", *flags]))
+               PLATFORMIO_BUILD_FLAGS=" ".join((["-DTAMA_OTA_RIG", f"-I{RIG}"] if rig else []) + list(flags)))
     run([PIO, "run", "-e", "m5stick-c-test"], cwd=ROOT, env=env)
     return env
+
+
+def upload(env, log):
+    up = subprocess.run([PIO, "run", "-e", "m5stick-c-test", "-t", "upload", "-v"], cwd=ROOT, env=env,
+                        capture_output=True, text=True)
+    log.write("upload: " + " ".join(l for l in up.stdout.splitlines() if "write-flash" in l)[:600] + "\n")
+    if up.returncode:
+        raise Fail(f"upload failed: {up.stdout[-400:]}")
 
 
 def image_of(version, *flags):
@@ -254,22 +276,45 @@ class Cases:
 
     # --- the cases -------------------------------------------------------------------------------
 
+    @staticmethod
+    def heap_of(line):
+        m = re.search(r"heap_min (\d+) connecting(?:, (\d+) downloading)?, block (\d+)", line)
+        if not m:
+            raise Fail(f"no heap numbers in {line!r}")
+        lows = [int(g) for g in m.groups()[:2] if g]
+        if min(lows) <= HEAP_FLOOR:
+            raise Fail(f"heap_min at or under the floor: {line}")
+        return m
+
     def online_heap(self):
         st = self.same_pet()
         if st["heap_min"] <= HEAP_FLOOR:
             raise Fail(f"Online's heap_min {st['heap_min']} is at or under the floor")
         return f"fw={st['fw']} upd={st['upd']} heap={st['heap']} heap_min={st['heap_min']} block={st['heap_block']}"
 
+    def pages_check(self):
+        """The plain test build's K: the TLS handshake to Pages, then a 404 until 12c publishes."""
+        lines = self.check("Update: checked", 40)
+        self.heap_of(lines[-1])
+        got = [l for l in lines if "Update: failed" in l or "Update: manifest" in l]
+        self.lines_until("MQTT: up", ONLINE_S)
+        return f"{lines[-1].split('Update: ')[1]}; {got[0].split('Update: ')[1] if got else ''}"
+
     def timing(self):
+        """T restarts, then times the 1,371,328 B github.io download at boot, where an install runs."""
         self.s.pending.clear()
         self.s.send("T")
         lines = self.lines_until("Update: timing", 180)
-        m = re.search(r"timing (\d+) of (\d+) B .* in (\d+) ms, heap_min (\d+) connecting, (\d+) downloading", lines[-1])
+        if not any("Firmware:" in l for l in lines):
+            raise Fail("T didn't restart first")
+        m = re.search(r"timing (\d+) of (\d+) B .* in (\d+) ms", lines[-1])
         if not m or m.group(1) != m.group(2):
             raise Fail(f"the download didn't finish: {lines[-1]}")
-        if min(int(m.group(4)), int(m.group(5))) <= HEAP_FLOOR:
-            raise Fail(f"heap_min is at or under the floor: {lines[-1]}")
-        self.lines_until("MQTT: up", ONLINE_S)
+        self.heap_of(lines[-1])
+        rest = self.lines_until("MQTT: up", ONLINE_S)
+        if not any("Booted: kitty!" in l for l in rest):
+            raise Fail("the timing didn't come before the canvas and Booted")
+        self.s.send("f")
         return lines[-1].split("Update: ")[1]
 
     def refused_at_check(self, key, version, why):
@@ -282,20 +327,58 @@ class Cases:
             return f"refused: {why}; fw={st['fw']}"
         return case
 
+    def refused_install(self, hook, why, version=GOOD, check=True):
+        """An install refused before any restart: the hook's U or V, after a check that found `version`."""
+        def case():
+            if check:
+                self.serve("sign.key", version)
+                self.check(f"Update: available {NUM[version]}")
+            self.s.send(hook)
+            lines = self.lines_until(f"Update: failed, {why}", 10, fail_on=["after a restart", "Firmware:"])
+            st = self.same_pet()
+            sent = [l for l in lines if "MQTT: 202 install" in l]
+            return f"{sent[0].split('MQTT: ')[1] if sent else ''} refused: {why}; upd={st['upd']}, no restart"
+        return case
+
+    def install_failing_at_boot(self, why, mode="ok", swap=None):
+        """U restarts, and the install at boot fails: the old firmware boots on, from the old slot."""
+        self.serve("sign.key", GOOD)
+        self.check(f"Update: available {NUM[GOOD]}")
+        if swap:
+            self.serve(*swap)
+        RIG_STATE.mode = mode
+        lines = self.install(f"Update: failed, {why}", fail_on=["restarting"])
+        if not any(f"installing {NUM[GOOD]} after a restart" in l for l in lines) or \
+                not any("Firmware:" in l for l in lines):
+            raise Fail("the install didn't restart first")
+        rest = self.lines_until("MQTT: up", ONLINE_S)
+        if not any("Booted: kitty!" in l for l in rest):
+            raise Fail("the boot didn't go on after the failed install")
+        dl = [l for l in lines if "downloaded" in l]
+        if dl:
+            self.heap_of(dl[0])
+        return lines, dl
+
     def refused_at_install(self, why, mode="ok", swap=None):
         def case():
-            self.serve("sign.key", GOOD)
-            self.check(f"Update: available {NUM[GOOD]}")
-            if swap:
-                self.serve(*swap)
-            RIG_STATE.mode = mode
-            lines = self.install(f"Update: failed, {why}", fail_on=["restarting"])
-            self.lines_until("MQTT: up", ONLINE_S)
+            _, dl = self.install_failing_at_boot(why, mode, swap)
             self.boot(*self.where)  # a reset after the refusal: the old firmware, from the old slot
             self.same_pet()
-            dl = [l for l in lines if "downloaded" in l]
-            return f"refused: {why}{'; ' + dl[0].split('Update: ')[1] if dl else ''}; still {BASE} in app0"
+            return f"refused at boot: {why}{'; ' + dl[0].split('Update: ')[1] if dl else ''}; still {BASE} in app0"
         return case
+
+    def bad_sha256_then_too_soon(self):
+        """A flipped byte, then within the minute a second install of the version a new check found."""
+        _, dl = self.install_failing_at_boot("sha256 mismatch", mode="flip")
+        RIG_STATE.mode = "ok"
+        self.s.send("f")
+        self.check(f"Update: available {NUM[GOOD]}")
+        self.s.send("U")
+        self.lines_until("Update: failed, one install a minute", 10, fail_on=["after a restart", "Firmware:"])
+        self.boot(*self.where)
+        self.same_pet()
+        return (f"refused at boot: sha256 mismatch; {dl[0].split('Update: ')[1] if dl else ''}; then a second U "
+                f"inside the minute refused: one install a minute; still {BASE} in app0")
 
     def power_cut(self):
         self.serve("sign.key", GOOD, "ok")
@@ -306,52 +389,180 @@ class Cases:
         if not RIG_STATE.stolen.wait(90):
             raise Fail("the download never got far enough to cut")
         self.note(f"EN reset with {RIG_STATE.sent} B of {len(self.images[GOOD])} sent")
+        self.s.pending.clear()
         self.s.reset()
         time.sleep(1)
         RIG_STATE.mode = "ok"
         lines = self.boot(BASE, "app0", reset=False)
         if any("pending verify" in l for l in lines):
             raise Fail("the old firmware boots as pending verify")
+        if any("Update: installing" in l for l in lines):
+            raise Fail("the install ran again after the reset")
         self.same_pet()
-        return f"cut at {RIG_STATE.sent} B; {BASE} in app0 booted, not pending"
+        return f"cut at {RIG_STATE.sent} B; {BASE} in app0 booted, not pending, no second install"
+
+    def install_ok(self, version):
+        """U for `version`: the restart, the download at boot, and the restart into the new image."""
+        self.serve("sign.key", version)
+        self.check(f"Update: available {NUM[version]}")
+        lines = self.install("restarting", INSTALL_S, fail_on=["Update: failed"])
+        dl = next(l for l in lines if "downloaded" in l)
+        self.heap_of(dl)
+        return dl.split("Update: ")[1]
+
+    def pending_boot(self, version, slot, deadline_s):
+        lines = self.lines_until("Booted: kitty!", BOOT_S + 20)
+        text = "\n".join(lines)
+        if f"Firmware: {version} ({NUM[version]})" not in text or f"Update: slot {slot} pending verify" not in text:
+            raise Fail(f"expected {version} pending in {slot}: {[l for l in lines if 'Firmware' in l or 'slot' in l]}")
+        if f"back to the old firmware in {deadline_s} s unless MQTT comes up" not in text:
+            raise Fail(f"no {deadline_s} s deadline line")
+        return lines
 
     def good_install(self):
-        self.serve("sign.key", GOOD)
-        self.check(f"Update: available {NUM[GOOD]}")
-        lines = self.install("restarting", fail_on=["Update: failed"])
-        dl = next(l for l in lines if "downloaded" in l).split("Update: ")[1]
-        m = re.search(r"in (\d+) ms, heap_min (\d+) connecting, (\d+) downloading", dl)
-        if min(int(m.group(2)), int(m.group(3))) <= HEAP_FLOOR:
-            raise Fail(f"heap_min is at or under the floor: {dl}")
-        boot = self.boot(GOOD, "app1 pending verify", reset=False)
-        text = "\n".join(boot + self.lines_until(f"Update: floor {NUM[GOOD]}", 100))
-        if f"Update: {NUM[GOOD]} marked valid" not in text:
-            raise Fail("the new firmware never marked itself valid")
+        dl = self.install_ok(GOOD)
+        boot = self.pending_boot(GOOD, "app1", DEADLINE_S)
+        before = self.lines_until("MQTT: up", ONLINE_S)
+        if any("marked valid" in l for l in boot + before):
+            raise Fail("marked valid before MQTT came up")
+        after = self.lines_until(f"Update: {NUM[GOOD]} marked valid", 5)
+        floor = self.lines_until(f"Update: floor {NUM[GOOD]}, not saved by a test build", 5)
+        self.s.send("f")
         st = self.same_pet()
         if int(st["fw"]) != NUM[GOOD]:
             raise Fail(f"fw={st['fw']}")
-        self.where = (GOOD, "app1, floor 10300")
+        self.where = (GOOD, "app1, floor 10200")  # a test build never saves the floor
         self.boot(*self.where)  # valid: a reset stays on it
-        return f"{dl}; booted pending, marked valid after MQTT: up, floor {NUM[GOOD]}, a reset stays on app1"
+        return (f"{dl}; booted pending with a {DEADLINE_S} s deadline, marked valid only after MQTT: up, "
+                f"floor {NUM[GOOD]} not saved, a reset stays on app1 with floor 10200")
 
-    def rollback(self):
-        self.serve("sign.key", CRASH)
-        self.check(f"Update: available {NUM[CRASH]}")
-        self.install("restarting", fail_on=["Update: failed"])
-        self.lines_until("Crash: test image", BOOT_S + 20)
-        lines = self.boot(GOOD, "app1, floor 10300", reset=False)
+    def rolled_back(self, version):
+        """The bootloader went back to 1.3.0 in app1, which reports `version` didn't start."""
+        lines = self.boot(GOOD, "app1, floor 10200", reset=False)
         back = [l for l in lines if "didn't start" in l]
-        if not back or f"Update: {NUM[CRASH]} didn't start, back on {NUM[GOOD]}" not in back[0]:
+        want = f"Update: {NUM[version]} didn't start, back on {NUM[GOOD]}"
+        if not back or want not in back[0]:
             raise Fail(f"no rollback report: {back}")
         self.same_pet()
-        return f"1.4.0 crashed before it was healthy; the bootloader went back to 1.3.0 in app1: {back[0]}"
+        return back[0].split("Update: ")[1]
+
+    def rollback(self):
+        dl = self.install_ok(CRASH)
+        self.lines_until("Crash: test image", BOOT_S + 20)
+        back = self.rolled_back(CRASH)
+        return f"{dl}; 1.4.0 crashed before MQTT; the bootloader went back to 1.3.0 in app1: {back}"
+
+    def no_mqtt(self):
+        """1.5.0 never brings MQTT up. It stays awake, a deep sleep's wake keeps it pending or not
+        (the finding), and the 600 s deadline rolls it back."""
+        dl = self.install_ok(NO_MQTT)
+        self.pending_boot(NO_MQTT, "app0", DEADLINE_S)
+        self.s.send("fu")
+        quiet = list(self.s.read_lines(time.time() + 20))
+        self.s.pending.clear()
+        if not any("Power: off" in l for l in quiet) or any("Power: sleep" in l for l in quiet):
+            raise Fail(f"pending, on battery and idle past the sleep time: {[l for l in quiet if 'Power' in l]}")
+        if any("MQTT: up" in l for l in quiet):
+            raise Fail("the no-MQTT image brought MQTT up")
+        self.s.send("Z")
+        self.lines_until("Power: sleep", 10)
+        t_sleep = time.time()
+        wake = self.lines_until("Booted: kitty!", FAST_WAKE_S + 40)
+        t_wake = time.time()
+        keep = [l for l in wake if "rst:" in l or "Firmware:" in l or "Update:" in l or "Wake:" in l]
+        self.note("deep sleep wake: " + " | ".join(keep))
+        text = "\n".join(wake)
+        if "DEEPSLEEP_RESET" not in text:
+            raise Fail("that wasn't a deep sleep's wake")
+        still = f"Firmware: {NO_MQTT}" in text and "pending verify" in text
+        if not still:
+            return f"{dl}; a deep sleep's wake rolled it back: {keep}"
+        lines = self.lines_until(f"Update: no MQTT in {DEADLINE_S} s", DEADLINE_S + 60, fail_on=["MQTT: up", "rst:"])
+        took = time.time() - t_wake
+        if not DEADLINE_S - 15 <= took <= DEADLINE_S + 15:
+            raise Fail(f"the deadline came {took:.0f} s after the wake, not {DEADLINE_S}")
+        back = self.rolled_back(NO_MQTT)
+        return (f"{dl}; awake 20 s past the sleep time while pending, screen off, no sleep; the test hook's Z slept "
+                f"it {t_wake - t_sleep:.0f} s, and the wake booted 1.5.0 still pending verify (rollback skipped); "
+                f"no MQTT, so the deadline rolled it back {took:.0f} s after that wake: {back}")
+
+    def hang(self):
+        """1.6.0's loop hangs before MQTT, busy on its core. The deadline (120 s in this image) runs
+        from the timer task and rolls it back."""
+        dl = self.install_ok(HANG)
+        self.pending_boot(HANG, "app0", HANG_DEADLINE_S)
+        t0 = time.time()
+        self.lines_until("Hang: test image", 5)
+        self.lines_until(f"Update: no MQTT in {HANG_DEADLINE_S} s", HANG_DEADLINE_S + 40, fail_on=["rst:", "Firmware:"])
+        took = time.time() - t0
+        back = self.rolled_back(HANG)
+        return f"{dl}; hung in loop, nothing else reset it; the deadline rolled it back {took:.0f} s after Booted: {back}"
+
+
+def read_back(port, region, path, tries=3):
+    """A read without a reset. The stub sometimes misses the first sync, and a read changes nothing."""
+    for i in range(tries):
+        try:
+            return esptool(port, "--before", "no-reset", "read-flash", *region, path)
+        except Fail:
+            if i == tries - 1:
+                raise
+            time.sleep(1)
+
+
+def restore(port, final, backup, log, results):
+    """main's normal build, otadata back to app0, then the NVS copy, all before any boot."""
+    fenv = dict(os.environ, PLATFORMIO_SETTING_ENABLE_TELEMETRY="no")
+    b = subprocess.run([PIO, "run", "-e", "m5stick-c"], cwd=final, env=fenv, capture_output=True, text=True)
+    log.write(f"final build of {final}: exit {b.returncode}\n")
+    out = pathlib.Path(final) / ".pio/build/m5stick-c"
+    # The default baud throughout: the flasher stub stays at the baud it ran at, and every later step
+    # connects to it without a reset.
+    esptool(port, "--chip", "esp32", "--before", "default-reset", "write-flash", "-z",
+            "--flash-mode", "dio", "--flash-freq", "80m", "--flash-size", "4MB", "0x1000", str(out / "bootloader.bin"),
+            "0x8000", str(out / "partitions.bin"), OTADATA[0], str(BOOT_APP0), "0x10000", str(out / "firmware.bin"))
+    otadata = backup.replace("-nvs.bin", "-otadata.bin")
+    read_back(port, OTADATA, otadata)
+    ota_same = pathlib.Path(otadata).read_bytes() == BOOT_APP0.read_bytes()
+    os.remove(otadata)
+    log.write(f"otadata equals boot_app0.bin: {ota_same}\n")
+    readback = backup.replace("-nvs.bin", "-nvs-readback.bin")
+    wrote = esptool(port, "--before", "no-reset", "write-flash", NVS[0], backup)
+    read_back(port, NVS, readback)
+    same = sha1(backup) == sha1(readback)
+    log.write(f"nvs sha1: copy {sha1(backup)}, read back {sha1(readback)}, verified write "
+              f"{'Hash of data verified' in wrote}\n")
+    s = Session(port, log)
+    s.reset()
+    lines = []
+    try:
+        for line in s.read_lines(time.time() + BOOT_S + ONLINE_S):
+            lines.append(line)
+            if "MQTT: up" in line:
+                break
+    finally:
+        s.ser.close()
+    real = any("Update key: real" in l for l in lines)
+    loaded = any("Pet: loaded" in l for l in lines)
+    mqtt = any("MQTT: up" in l for l in lines)
+    ok = same and ota_same and real and loaded and mqtt and b.returncode == 0
+    results.append(("restore", "PASS" if ok else "FAIL",
+                    f"main normal build, otadata = boot_app0 {ota_same}, nvs sha1 {'match' if same else 'MISMATCH'} "
+                    f"{sha1(backup)[:12]}, Update key: real {real}, Pet: loaded {loaded}, MQTT: up {mqtt}"))
+    if same:
+        os.remove(backup)
+        os.remove(readback)
+        log.write("nvs copies deleted\n")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port")
-    ap.add_argument("--final", required=True, help="a checkout whose normal build goes back on at the end")
+    ap.add_argument("--final", required=True, help="a checkout of main, whose normal build goes back on at the end")
+    ap.add_argument("--only", default="", help="comma-separated case names; the default runs every case")
+    ap.add_argument("--timing-runs", type=int, default=5)
     args = ap.parse_args()
+    only = set(filter(None, args.only.split(",")))
     port = args.port or find_port()
     if not port:
         print("no Stick found", file=sys.stderr)
@@ -363,41 +574,56 @@ def main():
     stamp = time.strftime("%Y%m%d-%H%M%S")
     log_path = evidence / f"ota-{stamp}.log"
     backup = str(evidence / f"ota-{stamp}-nvs.bin")
-    readback = backup.replace("-nvs.bin", "-nvs-readback.bin")
     results = []
     with open(log_path, "a") as log:
         log.write(f"git {git_version()}\n")
-        esptool(port, "read-flash", *NVS, backup)  # before anything is flashed
-        log.write(f"nvs backup {backup} sha1 {sha1(backup)}\n")
+        esptool(port, "read-flash", *NVS, backup)  # before anything is flashed, at the default baud
+        log.write(f"nvs backup sha1 {sha1(backup)}\n")
         try:
             ip = mac_address()
             ipaddress.ip_address(ip)
             make_rig(ip)
-            images = {GOOD: image_of(GOOD), CRASH: image_of(CRASH, "-DTAMA_OTA_CRASH")}
-            env = build(BASE)
-            images[BASE] = (ROOT / ".pio/build/m5stick-c-test/firmware.bin").read_bytes()
+            images = {GOOD: image_of(GOOD), CRASH: image_of(CRASH, "-DTAMA_OTA_CRASH"),
+                      NO_MQTT: image_of(NO_MQTT, "-DTAMA_OTA_NO_MQTT"),
+                      HANG: image_of(HANG, "-DTAMA_OTA_HANG", f"-DTAMA_OTA_DEADLINE_S={HANG_DEADLINE_S}")}
             RIG_STATE.images = {NUM[v]: b for v, b in images.items()}
             log.write("images: " + ", ".join(f"{v} {len(b)} B" for v, b in images.items()) + "\n")
-            up = subprocess.run([PIO, "run", "-e", "m5stick-c-test", "-t", "upload", "-v"], cwd=ROOT, env=env,
-                                capture_output=True, text=True)
-            log.write("upload: " + " ".join(l for l in up.stdout.splitlines() if "write-flash" in l or "write_flash" in l)[:600] + "\n")
-            if up.returncode:
-                raise Fail(f"upload failed: {up.stdout[-400:]}")
+            want = lambda name: not only or name in only  # noqa: E731
+
+            if want("pages-check"):  # the plain test build, pointed at Pages
+                upload(build(BASE, rig=False), log)
+                s = Session(port, log)
+                c = Cases(s, images, results)
+                for i in range(1, 4):
+                    c.run(f"pages-check-{i}", c.pages_check)
+                s.ser.close()
+
+            upload(build(BASE), log)
             httpd = serve()
             s = Session(port, log)
             c = Cases(s, images, results)
+            plan = [("online-heap", c.online_heap)]
+            plan += [(f"timing-{i}", c.timing) for i in range(1, args.timing_runs + 1)]
+            plan += [
+                ("bad-signature", c.refused_at_check("other.key", GOOD, "bad signature")),
+                ("older", c.refused_at_check("sign.key", "1.1.0", "not newer")),
+                ("not-checked", c.refused_install("V", "not the version checked", check=False)),
+                ("not-the-checked-version", c.refused_install("V", "not the version checked")),
+                ("bad-sha256-then-too-soon", c.bad_sha256_then_too_soon),
+                ("truncated", c.refused_at_install("size mismatch", mode="truncate")),
+                ("bad-signature-at-install", c.refused_at_install("bad signature", swap=("other.key", GOOD))),
+                ("power-cut", c.power_cut),
+                ("good-install", c.good_install),
+                ("same-version", c.refused_at_check("sign.key", GOOD, "not newer")),
+                ("rollback", c.rollback),
+                ("already-failed", c.refused_install("U", "already failed", version=CRASH)),
+                ("no-mqtt", c.no_mqtt),
+                ("hang", c.hang),
+            ]
             c.boot(BASE, "app0")
-            c.run("online-heap", c.online_heap, fresh=False)
-            c.run("timing", c.timing)
-            c.run("bad-signature", c.refused_at_check("other.key", GOOD, "bad signature"))
-            c.run("older", c.refused_at_check("sign.key", "1.1.0", "not newer"))
-            c.run("bad-sha256", c.refused_at_install("sha256 mismatch", mode="flip"))
-            c.run("truncated", c.refused_at_install("size mismatch", mode="truncate"))
-            c.run("bad-signature-at-install", c.refused_at_install("bad signature", swap=("other.key", GOOD)))
-            c.run("power-cut", c.power_cut)
-            c.run("good-install", c.good_install)
-            c.run("same-version", c.refused_at_check("sign.key", GOOD, "not newer"))
-            c.run("rollback", c.rollback)
+            for name, fn in plan:
+                if want(name):
+                    c.run(name, fn, fresh=name != "online-heap")
             s.ser.close()
             httpd.shutdown()
         except Fail as e:
@@ -406,35 +632,7 @@ def main():
         finally:
             shutil.rmtree(RIG, ignore_errors=True)
             log.write(f"rig keys and certificates deleted: {not RIG.exists()}\n")
-            # The normal build, which resets otadata to app0, then the NVS copy, before any boot
-            fenv = dict(os.environ, PLATFORMIO_SETTING_ENABLE_TELEMETRY="no", ALLOW_TEST_KEY="1")
-            fl = subprocess.run([PIO, "run", "-e", "m5stick-c", "-t", "upload", "--upload-port", port],
-                                cwd=args.final, env=fenv, capture_output=True, text=True)
-            log.write(f"final flash of {args.final}: exit {fl.returncode}\n")
-            out = esptool(port, "--before", "default-reset", "write-flash", NVS[0], backup)
-            esptool(port, "--before", "no-reset", "read-flash", *NVS, readback)
-            same = sha1(backup) == sha1(readback)
-            log.write(f"nvs sha1: copy {sha1(backup)}, read back {sha1(readback)}, verified write "
-                      f"{'Hash of data verified' in out}\n")
-            s = Session(port, log)
-            s.reset()
-            lines = []
-            try:
-                for line in s.read_lines(time.time() + BOOT_S + ONLINE_S):
-                    lines.append(line)
-                    if "MQTT: up" in line:
-                        break
-            finally:
-                s.ser.close()
-            loaded = any("Pet: loaded" in l for l in lines)
-            mqtt = any("MQTT: up" in l for l in lines)
-            results.append(("restore", "PASS" if same and loaded and mqtt and fl.returncode == 0 else "FAIL",
-                            f"nvs sha1 {'match' if same else 'MISMATCH'} {sha1(backup)[:12]}, Pet: loaded {loaded}, "
-                            f"MQTT: up {mqtt}"))
-            if same:
-                os.remove(backup)
-                os.remove(readback)
-                log.write("nvs copies deleted\n")
+            restore(port, args.final, backup, log, results)
         for name, verdict, why in results:
             line = f"{verdict} {name}: {why}"
             print(line)
