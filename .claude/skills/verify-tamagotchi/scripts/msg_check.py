@@ -13,15 +13,18 @@ from .claude/online.env and never prints them, nor the Stick's id (online_check.
   - note-arrives: a note comes in, Msg: complete, [state] notes= goes up by 1, and the retained state
     on tama/<id>/state carries the same notes
   - note-cost: every chunk's flash time, and loop_ms, heap_min and heap_block in [state] after it.
-    loop_ms <= 400, heap_min >= 61,440
+    loop_ms <= 400, heap_min and heap_block >= 61,440
   - survives-reset: after a reset, Notes: loaded keeps it and [state] shows the same notes
-  - refused: a truncated chunk, a voice chunk, a wrong count, and a note whose CRC is wrong are each
-    dropped, and notes= doesn't change
+  - refused: a truncated chunk, a voice chunk, a wrong count, a wrong size, id 0, and a note whose CRC
+    is wrong are each dropped, and notes= doesn't change
   - cut-off: a reset while a note's chunks are still coming in. After the boot the note is not kept,
-    the notes kept before are, the pet loads, and the chunks the broker delivers again never complete
+    the notes kept before are, the pet loads, and each chunk the broker delivers again is an orphan
   - read: the hook's r marks the newest note read. [state] read= is its id, notes= goes down, the
     retained state says so, and both survive a reset
+  - idle: a note that stops after chunk 3 is dropped NOTE_IDLE_MS (120 s) later: chunk 4 is an orphan
   - ring: 4 more notes fill the slots, and the oldest goes
+  - orphans: with every slot full, chunks 5 to 12 of a note never started are orphans, and all 4
+    notes are still kept after a reset
   - checkin: on battery (u, f) the Stick sleeps, a note goes out, and the timer wake takes it in
     before it sleeps again, within 20 s of Wake: timer
 
@@ -43,6 +46,7 @@ LOOP_MAX_MS = 400
 HEAP_FLOOR = 61440
 CHECKIN_NOTE_S = 20
 WAKE_S = 75
+NOTE_IDLE_S = 120
 
 
 def note_bytes(seed):
@@ -140,6 +144,7 @@ def main():
             ms, after = note_arrives.cost
             check(int(after["loop_ms"]) <= LOOP_MAX_MS, f"loop_ms {after['loop_ms']}")
             check(int(after["heap_min"]) >= HEAP_FLOOR, f"heap_min {after['heap_min']}")
+            check(int(after["heap_block"]) >= HEAP_FLOOR, f"heap_block {after['heap_block']}")
             return (f"chunk flash ms min {min(ms)} max {max(ms)} sum {sum(ms)}; loop_ms {after['loop_ms']} (bar {LOOP_MAX_MS});"
                     f" heap {after['heap']} heap_min {after['heap_min']} (bar {HEAP_FLOOR}) heap_block {after['heap_block']}")
 
@@ -147,6 +152,7 @@ def main():
             before = state(s)
             lines = boot(s, new_pet=False)
             loaded = next((l for l in lines if l.startswith("Notes: ")), "")
+            survives_reset.kept = loaded.split(" kept")[0]
             check("Pet: loaded" in "\n".join(lines), "the pet didn't load")
             after = state(s)
             check(after["notes"] == before["notes"], f"notes {before['notes']} -> {after['notes']}")
@@ -159,7 +165,8 @@ def main():
             cases = [("too short", [good[0][:5]]),
                      ("bad kind", [chunks(note_bytes(2), 7, kind=2)[0]]),
                      ("bad count", [chunks(note_bytes(2), 8, count=14)[0]]),
-                     ("bad size", [good[3][:-1]])]
+                     ("bad size", [good[3][:-1]]),
+                     ("bad id", [chunks(note_bytes(2), 0)[0]])]
             seen = []
             for want, parts in cases:
                 lines = send(parts, "Msg: ", 8)
@@ -191,12 +198,13 @@ def main():
             lines += list(s.pending)
             text = "\n".join(lines)
             check("Pet: loaded" in text, "the pet didn't load after the cut")
-            check(not any("Msg: complete" in l for l in lines), "the cut note completed")
+            again = msg_lines(lines)
+            check(again and all(l.startswith("Msg: orphan") for l in again), f"want only orphans: {again}")
             after = state(s)
             check(after["notes"] == before["notes"], f"notes {before['notes']} -> {after['notes']}")
             loaded = next((l for l in lines if l.startswith("Notes: ")), "")
-            again = sum(l.startswith("Msg: ") for l in lines)
-            return f"reset after chunk 5; {loaded}; {again} chunk(s) delivered again, none complete; notes={after['notes']}"
+            check(loaded.split(" kept")[0] == survives_reset.kept, f"{loaded} vs {survives_reset.kept} kept before")
+            return f"reset after chunk 5; {loaded}; {len(again)} chunk(s) delivered again, each an orphan; notes={after['notes']}"
 
         def read():
             before = state(s)
@@ -212,6 +220,26 @@ def main():
             check((again["notes"], again["read"]) == (after["notes"], after["read"]), f"after a reset {again}")
             lines_until(s, "MQTT: up as", 40)
             return f"read={after['read']} notes {before['notes']} -> {after['notes']}; the state's read matches; kept after a reset"
+
+        def idle():
+            parts = chunks(note_bytes(5), random.getrandbits(32))
+            lines = send(parts[:4], "Msg: stored, chunk 3 ", 15)
+            check(len(msg_lines(lines)) == 4, f"want 4 stored: {msg_lines(lines)}")
+            time.sleep(NOTE_IDLE_S + 2)
+            lines = send(parts[4:5], "Msg: ", 10)
+            check(lines[-1].startswith("Msg: orphan, chunk 4 "), f"chunk 4 after {NOTE_IDLE_S + 2} s: {lines[-1]}")
+            return f"chunks 0 to 3 stored; {NOTE_IDLE_S + 2} s later chunk 4: {lines[-1]}"
+
+        def orphans():
+            parts = chunks(note_bytes(6), random.getrandbits(32))[5:]
+            lines = send(parts, "Msg: orphan, chunk 12 ", 15)
+            got = msg_lines(lines)
+            check(len(got) == len(parts) and all(l.startswith("Msg: orphan") for l in got), f"want orphans: {got}")
+            lines = boot(s, new_pet=False)
+            loaded = next((l for l in lines if l.startswith("Notes: ")), "")
+            check(loaded.startswith("Notes: 4 kept"), loaded)
+            lines_until(s, "MQTT: up as", 40)
+            return f"{len(got)} orphans; after a reset {loaded}"
 
         def ring():
             for seed in range(10, 14):
@@ -250,7 +278,9 @@ def main():
         run("refused", refused)
         run("cut-off", cut_off)
         run("read", read)
+        run("idle", idle)
         run("ring", ring)
+        run("orphans", orphans)
         run("checkin", checkin)
     except (Fail, RegressFail) as e:
         results.append(("stick", "NOT DONE", str(e)))

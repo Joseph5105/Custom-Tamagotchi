@@ -914,7 +914,7 @@ Milestone 13 lets the giver type a message on the page, with any emoji and stick
 The page draws the text with the system font, wraps it to the bubble, picks the largest size that fits (16 down to 10 px), lays the stickers on top, and turns the result into 256 colors.
 
 **How it travels.** The topic `tama/<id>/msg` carries every kind of message, notes now and voice in M15. QoS 1, not retained, so the broker holds it for a sleeping Stick.
-- Each MQTT message is a 12-byte header (`kind` u8: 1 note, 2 voice; `id` u32; `index` u16; `count` u16; `crc32` of the whole message, kept in the last chunk), plus up to 1,024 B. A note is 13 of them.
+- Each MQTT message is a 12-byte header, little-endian: `kind` u8 (1 note, 2 voice), `count` u8, `index` u16, `id` u32 (never 0), and `crc32` u32 of the whole message, the same in every chunk. Then up to 1,024 B. A note is 13 of them, and starts at chunk 0.
 - `PubSubClient`'s buffer grows from 512 B to 1,100 B, in the vendored copy from 11a.
 - The Stick writes each chunk into its slot and keeps a bitmap. When every chunk is in and the CRC matches, it writes the slot's header last, so a note cut off halfway never shows as complete.
 - A check-in stays awake while chunks arrive, up to 20 s instead of 7.

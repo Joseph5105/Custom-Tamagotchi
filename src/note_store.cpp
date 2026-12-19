@@ -44,7 +44,7 @@ void notesBegin() {
 Took notesTake(const uint8_t* bytes, size_t n) {
   if (!on) return Took::FlashFailed;
   const uint32_t t0 = millis();
-  const Took took = notes.take(bytes, n, clockNow());
+  const Took took = notes.take(bytes, n, clockNow(), t0);
   const uint32_t ms = millis() - t0;
   const bool header = n >= CHUNK_HEADER;
   const unsigned index = header ? bytes[2] | bytes[3] << 8 : 0;
@@ -58,7 +58,7 @@ uint8_t notesUnread() { return notes.unread(); }
 
 uint32_t notesReadId() { return notes.readId(); }
 
-bool notesAssembling() { return notes.assembling(); }
+bool notesAssembling() { return notes.assembling(millis()); }
 
 bool notesReadNewest() {
   const bool marked = on && notes.readNewest();

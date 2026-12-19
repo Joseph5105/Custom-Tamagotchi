@@ -8,10 +8,12 @@
 #include <vector>
 #include "messages.h"
 
-void setUp() {}
-void tearDown() {}
-
 using Bytes = std::vector<uint8_t>;
+
+static uint32_t nowMs;  // the millis() each take() gets
+
+void setUp() { nowMs = 1000; }
+void tearDown() {}
 
 static uint32_t xorshift(uint32_t& x) {
   x ^= x << 13;
@@ -135,7 +137,9 @@ static Bytes chunk(const Note& note, uint16_t index) {
                   chunkSize(index));
 }
 
-static Took send(Notes& notes, const Bytes& m, uint32_t at = 1797195600) { return notes.take(m.data(), m.size(), at); }
+static Took send(Notes& notes, const Bytes& m, uint32_t at = 1797195600) {
+  return notes.take(m.data(), m.size(), at, nowMs);
+}
 
 static void assertTook(Took want, Took got, const char* what) {
   if (want != got) {
@@ -148,6 +152,13 @@ static void assertTook(Took want, Took got, const char* what) {
 static std::vector<uint16_t> inOrder() {
   std::vector<uint16_t> order(NOTE_CHUNKS);
   for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) order[i] = i;
+  return order;
+}
+
+// Chunk 0, which starts a note, then the rest backwards.
+static std::vector<uint16_t> zeroThenReversed() {
+  std::vector<uint16_t> order = inOrder();
+  std::reverse(order.begin() + 1, order.end());
   return order;
 }
 
@@ -242,7 +253,7 @@ static void assertRefused(Took want, const Bytes& m, const char* what) {
   Notes notes(f);
   assertTook(want, send(notes, m), what);
   TEST_ASSERT_EQUAL_MESSAGE(0, f.ops, what);
-  TEST_ASSERT_FALSE(notes.assembling());
+  TEST_ASSERT_FALSE(notes.assembling(nowMs));
 }
 
 void test_truncated_headers_are_too_short() {
@@ -278,6 +289,22 @@ void test_wrong_kind_count_or_index_is_refused() {
   }
 }
 
+void test_id_0_is_refused() {
+  const Note note = makeNote(1);
+  const uint8_t* d = note.bytes.data();
+  assertRefused(Took::BadId, rawChunk(1, 13, 0, 0, note.crc, d, 1024), "chunk 0, id 0");
+  assertRefused(Took::BadId, rawChunk(1, 13, 12, 0, note.crc, d, 416), "chunk 12, id 0");
+  // The note under id 0 can't be kept, so `read` can never name it.
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  Note zero = makeNote(1);
+  zero.id = 0;
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) assertTook(Took::BadId, send(notes, chunk(zero, i)), "id 0");
+  TEST_ASSERT_EQUAL_UINT8(0, notes.kept());
+  TEST_ASSERT_EQUAL(0, f.erases);
+}
+
 void test_each_wrong_size_is_refused() {
   const Note note = makeNote(1);
   const uint8_t* d = note.bytes.data();
@@ -304,7 +331,7 @@ void test_whole_note_in_order_is_kept_after_load() {
   for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
     TEST_ASSERT_EQUAL_UINT8(0, notes.kept());
     assertTook(i < 12 ? Took::Stored : Took::Complete, send(notes, chunk(note, i)), "in order");
-    TEST_ASSERT_EQUAL(i < 12, notes.assembling());
+    TEST_ASSERT_EQUAL(i < 12, notes.assembling(nowMs));
   }
   TEST_ASSERT_EQUAL_UINT8(1, notes.kept());
   TEST_ASSERT_EQUAL_UINT8(1, notes.unread());
@@ -315,7 +342,7 @@ void test_whole_note_in_order_is_kept_after_load() {
   after.load();
   TEST_ASSERT_EQUAL_UINT8(1, after.kept());
   TEST_ASSERT_EQUAL_UINT8(1, after.unread());
-  TEST_ASSERT_FALSE(after.assembling());
+  TEST_ASSERT_FALSE(after.assembling(nowMs));
 }
 
 void test_slot_header_layout() {
@@ -337,15 +364,14 @@ void test_slot_header_layout() {
   for (int i = 25; i < 32; ++i) TEST_ASSERT_EQUAL_HEX8(0xFF, h[i]);
 }
 
-void test_every_order_completes_once_on_the_last_missing_chunk() {
+void test_every_order_after_chunk_0_completes_once_on_the_last_missing_chunk() {
   std::vector<std::vector<uint16_t>> orders;
-  std::vector<uint16_t> order = inOrder();
-  std::reverse(order.begin(), order.end());
+  std::vector<uint16_t> order = zeroThenReversed();
   orders.push_back(order);
-  orders.push_back({3, 7, 11, 12, 0, 1, 2, 4, 5, 6, 8, 9, 10});  // the chunks across sectors first
+  orders.push_back({0, 3, 7, 11, 12, 1, 2, 4, 5, 6, 8, 9, 10});  // the chunks across sectors next
   std::mt19937 rng(13);
   for (int i = 0; i < 30; ++i) {
-    std::shuffle(order.begin(), order.end(), rng);
+    std::shuffle(order.begin() + 1, order.end(), rng);
     orders.push_back(order);
   }
   for (const auto& o : orders) {
@@ -395,7 +421,7 @@ void test_redelivery_after_completion_is_a_duplicate_with_no_erase() {
   TEST_ASSERT_EQUAL(0, f.erases);
   TEST_ASSERT_EQUAL(0, f.writes);
   TEST_ASSERT_TRUE(before == f.mem);
-  TEST_ASSERT_FALSE(after.assembling());
+  TEST_ASSERT_FALSE(after.assembling(nowMs));
 }
 
 // `sent` is note 3 with a fault, beside a kept note. Afterwards note 3 itself comes in whole.
@@ -412,7 +438,7 @@ static void assertBadCrc(const Note& sent, int flipChunk) {
   }
   TEST_ASSERT_EQUAL_UINT8(1, notes.kept());
   TEST_ASSERT_EQUAL_UINT8(1, notes.unread());
-  TEST_ASSERT_FALSE(notes.assembling());
+  TEST_ASSERT_FALSE(notes.assembling(nowMs));
   Notes after(f);
   after.load();
   TEST_ASSERT_EQUAL_UINT8(1, after.kept());
@@ -472,12 +498,12 @@ void test_missing_chunk_never_completes() {
   for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
     if (i != 7) assertTook(Took::Duplicate, send(notes, chunk(note, i)), "again, all but chunk 7");
   }
-  TEST_ASSERT_TRUE(notes.assembling());
+  TEST_ASSERT_TRUE(notes.assembling(nowMs));
   TEST_ASSERT_EQUAL_UINT8(0, notes.kept());
   Notes after(f);
   after.load();
   TEST_ASSERT_EQUAL_UINT8(0, after.kept());
-  TEST_ASSERT_FALSE(after.assembling());
+  TEST_ASSERT_FALSE(after.assembling(nowMs));
 }
 
 void test_a_fifth_note_replaces_the_oldest_and_leaves_the_rest() {
@@ -519,7 +545,7 @@ void test_two_notes_interleaved_both_complete() {
   const Note a = makeNote(1), b = makeNote(2);
   for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
     assertTook(i < 12 ? Took::Stored : Took::Complete, send(notes, chunk(a, i)), "a");
-    assertTook(i < 12 ? Took::Stored : Took::Complete, send(notes, chunk(b, 12 - i)), "b, reversed");
+    assertTook(i < 12 ? Took::Stored : Took::Complete, send(notes, chunk(b, i == 0 ? 0 : 13 - i)), "b, 0 then reversed");
   }
   const int sa = slotHolding(f, a), sb = slotHolding(f, b);
   TEST_ASSERT_TRUE(sa >= 0 && sb >= 0 && sa != sb);
@@ -548,11 +574,12 @@ void test_a_third_note_drops_the_least_heard() {
   TEST_ASSERT_EQUAL_UINT8(4, notes.kept());  // a, c, and the two newest of 11 to 14
   TEST_ASSERT_TRUE(slotHolding(f, makeNote(13)) >= 0);
   TEST_ASSERT_TRUE(slotHolding(f, makeNote(14)) >= 0);
-  // b's later chunks start over, which takes the oldest kept note's slot, and never complete.
-  for (uint16_t i = 4; i < NOTE_CHUNKS; ++i) assertTook(Took::Stored, send(notes, chunk(b, i)), "b's rest");
-  TEST_ASSERT_TRUE(notes.assembling());
-  TEST_ASSERT_EQUAL_UINT8(3, notes.kept());
-  TEST_ASSERT_EQUAL(-1, slotHolding(f, makeNote(13)));
+  // b's later chunks are orphans: they could never complete, so they erase no kept note.
+  const Bytes before = f.mem;
+  for (uint16_t i = 4; i < NOTE_CHUNKS; ++i) assertTook(Took::Orphan, send(notes, chunk(b, i)), "b's rest");
+  TEST_ASSERT_FALSE(notes.assembling(nowMs));
+  TEST_ASSERT_EQUAL_UINT8(4, notes.kept());
+  TEST_ASSERT_TRUE(before == f.mem);
 }
 
 void test_read_newest_marks_newest_first_and_survives_load() {
@@ -638,9 +665,89 @@ void test_random_header_flips_never_complete_a_wrong_note() {
   }
 }
 
-// --- power cuts and flash failures ----------------------------------------------------------
+// --- notes that can't complete -------------------------------------------------------------
 
 // Four kept notes. The fifth goes over the oldest, note 1.
+static FakeFlash fourKept(std::vector<Note>& n);
+
+void test_chunks_after_a_reset_mid_note_erase_no_kept_note() {
+  std::vector<Note> n;
+  FakeFlash f = fourKept(n);
+  const Bytes before = f.mem;
+  // The reset came after the broker had chunks 0 to 4 acknowledged. It sends 5 to 12 again.
+  Notes notes(f);
+  notes.load();
+  f.erases = f.writes = 0;
+  for (uint16_t i = 5; i < NOTE_CHUNKS; ++i) assertTook(Took::Orphan, send(notes, chunk(n[4], i)), "after reset");
+  TEST_ASSERT_EQUAL(0, f.erases);
+  TEST_ASSERT_EQUAL(0, f.writes);
+  TEST_ASSERT_TRUE(before == f.mem);
+  TEST_ASSERT_EQUAL_UINT8(4, notes.kept());
+  TEST_ASSERT_FALSE(notes.assembling(nowMs));
+  // The sender sends it again, and it takes the oldest note's slot as usual.
+  sendNote(notes, n[4]);
+  TEST_ASSERT_EQUAL(-1, slotHolding(f, n[0]));
+  for (int i = 1; i < 5; ++i) TEST_ASSERT_TRUE(slotHolding(f, n[i]) >= 0);
+}
+
+void test_a_note_idle_for_NOTE_IDLE_MS_is_dropped() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  const Note note = makeNote(1);
+  for (uint16_t i = 0; i < 6; ++i) send(notes, chunk(note, i));
+  nowMs += NOTE_IDLE_MS - 1;
+  TEST_ASSERT_TRUE(notes.assembling(nowMs));
+  nowMs += 1;
+  TEST_ASSERT_FALSE(notes.assembling(nowMs));
+  assertTook(Took::Orphan, send(notes, chunk(note, 6)), "a chunk after the note was dropped");
+  TEST_ASSERT_FALSE(notes.assembling(nowMs));
+  // Sent again from chunk 0, it starts over and comes in.
+  sendNote(notes, note);
+  TEST_ASSERT_EQUAL_UINT8(1, notes.kept());
+}
+
+void test_each_chunk_restarts_the_idle_time() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  const Note note = makeNote(1);
+  nowMs = 0xFFFFFFFFu - 2;  // millis() wraps while it comes in: 1 ms apart, then as late as it can be
+  for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
+    char what[40];
+    snprintf(what, sizeof what, "chunk %u, just in time", static_cast<unsigned>(i));
+    assertTook(i < 12 ? Took::Stored : Took::Complete, send(notes, chunk(note, i)), what);
+    // A duplicate counts as heard too.
+    if (i == 3) {
+      nowMs += NOTE_IDLE_MS - 1;
+      assertTook(Took::Duplicate, send(notes, chunk(note, 3)), "chunk 3 again");
+    }
+    nowMs += i < 3 ? 1 : NOTE_IDLE_MS - 1;
+  }
+  TEST_ASSERT_EQUAL_UINT8(1, notes.kept());
+}
+
+void test_a_dropped_note_frees_its_slot_for_the_next() {
+  std::vector<Note> n;
+  FakeFlash f = fourKept(n);
+  Notes notes(f);
+  notes.load();
+  for (uint16_t i = 0; i < 6; ++i) send(notes, chunk(n[4], i));  // over note 1, the oldest
+  TEST_ASSERT_EQUAL(-1, slotHolding(f, n[0]));
+  nowMs += NOTE_IDLE_MS;
+  const Bytes before = f.mem;
+  const Note next = makeNote(6);
+  sendNote(notes, next);
+  // It goes where note 5 was left, and notes 2 to 4 stay.
+  for (int i = 1; i < 4; ++i) {
+    const int s = slotHolding(f, n[i]);
+    TEST_ASSERT_TRUE(s >= 0 && sameSlot(before, f.mem, s));
+  }
+  TEST_ASSERT_EQUAL_UINT8(4, notes.kept());
+}
+
+// --- power cuts and flash failures ----------------------------------------------------------
+
 static FakeFlash fourKept(std::vector<Note>& n) {
   FakeFlash f;
   Notes notes(f);
@@ -653,9 +760,7 @@ static FakeFlash fourKept(std::vector<Note>& n) {
 void test_power_cut_at_every_operation_keeps_the_other_notes() {
   std::vector<Note> n;
   const FakeFlash base = fourKept(n);
-  std::vector<uint16_t> reversed = inOrder();
-  std::reverse(reversed.begin(), reversed.end());
-  for (const auto& order : {inOrder(), reversed}) {
+  for (const auto& order : {inOrder(), zeroThenReversed()}) {
     long total;
     {
       FakeFlash f = base;
@@ -775,10 +880,11 @@ int main() {
   RUN_TEST(test_truncated_headers_are_too_short);
   RUN_TEST(test_oversized_chunks_are_too_long);
   RUN_TEST(test_wrong_kind_count_or_index_is_refused);
+  RUN_TEST(test_id_0_is_refused);
   RUN_TEST(test_each_wrong_size_is_refused);
   RUN_TEST(test_whole_note_in_order_is_kept_after_load);
   RUN_TEST(test_slot_header_layout);
-  RUN_TEST(test_every_order_completes_once_on_the_last_missing_chunk);
+  RUN_TEST(test_every_order_after_chunk_0_completes_once_on_the_last_missing_chunk);
   RUN_TEST(test_duplicate_chunk_mid_note_rewrites_nothing);
   RUN_TEST(test_redelivery_after_completion_is_a_duplicate_with_no_erase);
   RUN_TEST(test_wrong_crc_in_the_header_is_bad_crc);
@@ -789,6 +895,10 @@ int main() {
   RUN_TEST(test_a_fifth_note_replaces_the_oldest_and_leaves_the_rest);
   RUN_TEST(test_two_notes_interleaved_both_complete);
   RUN_TEST(test_a_third_note_drops_the_least_heard);
+  RUN_TEST(test_chunks_after_a_reset_mid_note_erase_no_kept_note);
+  RUN_TEST(test_a_note_idle_for_NOTE_IDLE_MS_is_dropped);
+  RUN_TEST(test_each_chunk_restarts_the_idle_time);
+  RUN_TEST(test_a_dropped_note_frees_its_slot_for_the_next);
   RUN_TEST(test_read_newest_marks_newest_first_and_survives_load);
   RUN_TEST(test_load_keeps_only_whole_slots);
   RUN_TEST(test_random_header_flips_never_complete_a_wrong_note);

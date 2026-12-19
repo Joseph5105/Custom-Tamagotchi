@@ -9,7 +9,7 @@
 
 // One MQTT message on tama/<id>/msg: a 12-byte header, little-endian, then the chunk's bytes.
 //   0 kind u8 | 1 count u8 | 2 index u16 | 4 id u32 | 8 crc32 u32
-// crc32 is the IEEE CRC-32 (zlib's) of the whole message, the same in every chunk. Every chunk but
+// id is never 0, since the state's `read` uses 0 for none: 13c's page starts ids at 1. crc32 is the IEEE CRC-32 (zlib's) of the whole message, the same in every chunk. Every chunk but
 // the last carries CHUNK_DATA_MAX bytes, and the last the rest.
 constexpr size_t CHUNK_HEADER = 12;
 constexpr size_t CHUNK_DATA_MAX = 1024;
@@ -45,13 +45,15 @@ enum class Took : uint8_t {
   BadCount,     // not NOTE_CHUNKS
   BadIndex,     // not under count
   BadSize,      // not the size its index must have
+  BadId,        // id 0
+  Orphan,       // a chunk of a note whose chunk 0 hasn't come: it can never complete, so it erases nothing
   Conflict,     // the id of a note in progress, with another CRC
   BadCrc,       // every chunk in, and the CRC differs: dropped, and its slot stays free
   FlashFailed,  // the partition refused an erase, a write or a read: the note in progress is dropped
 };
 const char* tookName(Took t);  // "stored", "complete", "duplicate", "too short", ...
 
-// One chunk on its own: the header and its size. TooShort to BadSize, or the chunk.
+// One chunk on its own: the header and its size. TooShort to BadId, or the chunk.
 std::variant<MsgChunk, Took> parseChunk(const uint8_t* bytes, size_t n);
 
 // The notes' part of the spiffs partition. NOR flash: an erase sets whole 4 KB sectors to 0xFF,
@@ -81,6 +83,13 @@ constexpr size_t SLOT_HEADER = 32;
 constexpr uint32_t NOTE_MAGIC = 0x45544F4E;  // "NOTE"
 static_assert(SLOT_HEADER + NOTE_BYTES <= SLOT_BYTES, "a note fits its slot");
 
+// A note coming in is dropped once no chunk of it has come for this long. The page publishes its 13
+// chunks back to back, so a whole note takes a second or two. The gap that matters is a lost link:
+// the broker holds the rest of the note for the persistent session, and net reconnects 15 s later,
+// then 30 s after that, each try taking up to 9 s (3 s each for TCP, TLS, and CONNACK). 120 s
+// covers both tries, and a note whose sender is gone frees its slot within two minutes.
+constexpr uint32_t NOTE_IDLE_MS = 120000;
+
 // The slots and the notes coming in. One writer: net's MQTT callback and main, both in the loop.
 class Notes {
  public:
@@ -89,13 +98,17 @@ class Notes {
   explicit Notes(NoteFlash& flash) : flash_(flash) {}
   // Reads each slot. A slot is kept only when its header is whole and its bytes match its CRC.
   void load();
-  // A chunk from tama/<id>/msg. `at`: the Stick's clock, kept with a note that completes.
-  // A new note takes a free slot, else the oldest kept one, never one another note is coming into.
-  Took take(const uint8_t* bytes, size_t n, uint32_t at);
+  // A chunk from tama/<id>/msg. `at`: the Stick's clock, kept with a note that completes. `ms`: a
+  // millisecond count (millis()), which drops notes idle for NOTE_IDLE_MS first.
+  // A note starts at its chunk 0, and the rest come in any order. It takes a free slot, else the
+  // oldest kept one, never one another note is coming into.
+  Took take(const uint8_t* bytes, size_t n, uint32_t at, uint32_t ms);
   uint8_t kept() const;
   uint8_t unread() const;
-  uint32_t readId() const;  // the newest read note's id, 0 when none is read
-  bool assembling() const;  // a note has chunks in and some still missing
+  // The newest read note's id, 0 when none is read. Only the newest: after reading notes 3 then 2,
+  // it stays 3, so 13c's page shows "Read" on every note up to it, not on each one by itself.
+  uint32_t readId() const;
+  bool assembling(uint32_t ms) const;  // a note has chunks in, some still missing, and isn't idle
   bool readNewest();        // marks the newest unread note read. False when none is, or the write failed
 
  private:
@@ -114,6 +127,7 @@ class Notes {
     uint32_t got;      // bit i: chunk i is written
     uint8_t erased;    // bit s: the slot's sector s is erased for this note
     uint32_t heardAt;  // take()'s count when a chunk last came, to find the least heard
+    uint32_t heardMs;  // take()'s ms then, to drop it when idle
   };
   static_assert(NOTE_CHUNKS <= 32, "Assembly::got holds a bit per chunk");
   static_assert(SLOT_BYTES / SECTOR <= 8, "Assembly::erased holds a bit per sector");

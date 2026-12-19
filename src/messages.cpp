@@ -56,6 +56,8 @@ const char* tookName(Took t) {
     case Took::BadCount:    return "bad count";
     case Took::BadIndex:    return "bad index";
     case Took::BadSize:     return "bad size";
+    case Took::BadId:       return "bad id";
+    case Took::Orphan:      return "orphan";
     case Took::Conflict:    return "conflict";
     case Took::BadCrc:      return "bad crc";
     case Took::FlashFailed: return "flash failed";
@@ -72,6 +74,7 @@ std::variant<MsgChunk, Took> parseChunk(const uint8_t* bytes, size_t n) {
   if (c.count != NOTE_CHUNKS) return Took::BadCount;
   if (c.index >= c.count) return Took::BadIndex;
   if (c.size != (c.index + 1 < NOTE_CHUNKS ? CHUNK_DATA_MAX : LAST_CHUNK_DATA)) return Took::BadSize;
+  if (c.id == 0) return Took::BadId;
   return c;
 }
 
@@ -89,9 +92,12 @@ void Notes::load() {
   }
 }
 
-Took Notes::take(const uint8_t* bytes, size_t n, uint32_t at) {
+Took Notes::take(const uint8_t* bytes, size_t n, uint32_t at, uint32_t ms) {
   const std::variant<MsgChunk, Took> parsed = parseChunk(bytes, n);
   if (const Took* refused = std::get_if<Took>(&parsed)) return *refused;
+  for (Assembly& x : assemblies_) {
+    if (ms - x.heardMs >= NOTE_IDLE_MS) x.active = false;
+  }
   const MsgChunk& c = std::get<MsgChunk>(parsed);
   const uint32_t bit = 1u << c.index;
 
@@ -107,8 +113,12 @@ Took Notes::take(const uint8_t* bytes, size_t n, uint32_t at) {
   if (a != nullptr) {
     if (a->crc != c.crc) return Took::Conflict;
     a->heardAt = ++takes_;
+    a->heardMs = ms;
     if (a->got & bit) return Took::Duplicate;
   } else {
+    // Only chunk 0 starts a note. The broker sends a note's chunks in order, so a later chunk with
+    // no note going is one the broker sent again after a reset, of a note whose start is gone.
+    if (c.index != 0) return Took::Orphan;
     // A free assembly, else the least heard one gives way. Its slot stays free.
     for (Assembly& x : assemblies_) {
       if (!x.active) {
@@ -128,7 +138,7 @@ Took Notes::take(const uint8_t* bytes, size_t n, uint32_t at) {
     }
     // The header's sector goes first, so the old note reads as free before any of its bytes change.
     slots_[slot].kept = false;
-    *a = Assembly{true, slot, c.id, c.crc, 0, 1, ++takes_};
+    *a = Assembly{true, slot, c.id, c.crc, 0, 1, ++takes_, ms};
     if (!flash_.erase(slotAt(slot), SECTOR)) {
       a->active = false;
       return Took::FlashFailed;
@@ -199,9 +209,9 @@ uint32_t Notes::readId() const {
   return newest == nullptr ? 0 : newest->id;
 }
 
-bool Notes::assembling() const {
+bool Notes::assembling(uint32_t ms) const {
   for (const Assembly& a : assemblies_) {
-    if (a.active) return true;
+    if (a.active && ms - a.heardMs < NOTE_IDLE_MS) return true;
   }
   return false;
 }
