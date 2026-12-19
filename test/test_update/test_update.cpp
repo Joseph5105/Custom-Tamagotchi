@@ -447,6 +447,24 @@ void test_release_artifacts_verify() {
   printf("release artifacts: version %u, %u bytes, signature and sha256 verified\n", m.version, m.size);
 }
 
+static std::string refusal(uint32_t want, uint32_t available, uint32_t failed, uint32_t sinceMs, bool pending) {
+  const char* why = updateInstallRefusal(want, available, failed, sinceMs, pending);
+  return why ? why : "ok";
+}
+
+void test_install_needs_the_checked_version_once_a_minute() {
+  constexpr uint32_t NONE = UINT32_MAX;
+  TEST_ASSERT_EQUAL_STRING("ok", refusal(10300, 10300, 0, NONE, false).c_str());
+  TEST_ASSERT_EQUAL_STRING("ok", refusal(10300, 10300, 10400, 60000, false).c_str());
+  TEST_ASSERT_EQUAL_STRING("not the version checked", refusal(10300, 0, 0, NONE, false).c_str());
+  TEST_ASSERT_EQUAL_STRING("not the version checked", refusal(10400, 10300, 0, NONE, false).c_str());
+  TEST_ASSERT_EQUAL_STRING("not the version checked", refusal(10200, 10300, 0, NONE, false).c_str());
+  TEST_ASSERT_EQUAL_STRING("already failed", refusal(10400, 10400, 10400, NONE, false).c_str());
+  TEST_ASSERT_EQUAL_STRING("one install a minute", refusal(10300, 10300, 0, 0, false).c_str());
+  TEST_ASSERT_EQUAL_STRING("one install a minute", refusal(10300, 10300, 0, 59999, false).c_str());
+  TEST_ASSERT_EQUAL_STRING("not marked valid yet", refusal(10300, 10300, 0, NONE, true).c_str());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_good_manifest_verifies_with_its_fields);
@@ -469,5 +487,6 @@ int main() {
   RUN_TEST(test_malformed_der_signatures);
   RUN_TEST(test_random_mutations_never_change_what_is_accepted);
   RUN_TEST(test_release_artifacts_verify);
+  RUN_TEST(test_install_needs_the_checked_version_once_a_minute);
   return UNITY_END();
 }

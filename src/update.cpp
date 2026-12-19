@@ -243,3 +243,12 @@ UpdateCheck updateCheckImage(const Manifest& m, uint32_t size, const uint8_t sha
   for (size_t i = 0; i < 32; ++i) diff |= static_cast<uint8_t>(m.sha256[i] ^ sha256[i]);
   return diff == 0 ? UpdateCheck::Ok : UpdateCheck::HashMismatch;
 }
+
+const char* updateInstallRefusal(uint32_t want, uint32_t available, uint32_t failed, uint32_t sinceInstallMs,
+                                 bool pending) {
+  if (pending) return "not marked valid yet";
+  if (sinceInstallMs < UPDATE_INSTALL_EVERY_MS) return "one install a minute";
+  if (want == failed) return "already failed";
+  if (want != available) return "not the version checked";
+  return nullptr;
+}
