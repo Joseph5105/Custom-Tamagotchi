@@ -30,7 +30,7 @@ import threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drive  # noqa: E402
 from drive import Session, find_port  # noqa: E402
-from regress import NVS, Fail, esptool, git_version, parse_state, sha1, state  # noqa: E402
+from regress import NVS, Fail, esptool, git_version, parse_state, set_wifi, sha1, state, wake  # noqa: E402
 
 _mask = drive.mask
 STICK_ID = re.compile(r"(tama[-/])[0-9A-Za-z]{4,}")
@@ -591,6 +591,37 @@ class Cases:
         return (f"{SOAK_S} s online, no reset; check: {checked}; {len(gaps)} [state] lines, longest loop gap "
                 f"{max(gaps)} ms, lowest heap_min {min(lows)}")
 
+    def blocking(self):
+        """Settings' Wi-Fi to Local (the access point) and back to Online, then a reset, a deep sleep
+        and its timer wake, all under the loop watchdog: no reset but those, and no watchdog line."""
+        start = len(drive.RAW_LINES)
+        wake(self.s)
+        set_wifi(self.s, "local")
+        self.s.wait(5)
+        wake(self.s)
+        set_wifi(self.s, "online")
+        self.s.wait(5)
+        state(self.s)
+        seen = drive.RAW_LINES[start:]
+        bad = [l for l in seen if "rst:" in l or "task_wdt" in l]
+        if bad:
+            raise Fail(f"a reset while Wi-Fi changed: {bad}")
+        gaps = [parse_state(l)["loop_ms"] for l in seen if parse_state(l)]
+        self.boot(*self.where)  # Online from boot: the rejoin after Local is not this case's
+        self.s.send("f")
+        self.s.send("Z")
+        self.lines_until("Power: sleep", 10)
+        woke = self.lines_until("Booted: kitty!", FAST_WAKE_S + 40)
+        woke += self.lines_until("Check-in: ended", 15)
+        resets = [l for l in woke if "rst:" in l]
+        if len(resets) != 1 or "DEEPSLEEP_RESET" not in resets[0] or any("task_wdt" in l for l in woke):
+            raise Fail(f"the wake: {resets} {[l for l in woke if 'task_wdt' in l]}")
+        loaded = next(l for l in woke if "Pet: loaded" in l)
+        checkin = next(l for l in woke if "Check-in: ended" in l)
+        self.boot(*self.where)
+        return (f"Local and back to Online in Settings: no reset, {len(gaps)} [state] lines, longest loop gap "
+                f"{max(gaps)} ms; Z slept, the timer woke it ({resets[0][:40]}), {loaded}, {checkin}, no watchdog")
+
 
 def read_back(port, region, path, tries=3):
     """A read without a reset. The stub sometimes misses the first sync, and a read changes nothing."""
@@ -711,6 +742,7 @@ def main():
                 ("good-install", c.good_install),
                 ("hang-valid", c.hang_valid),
                 ("soak", c.soak),
+                ("blocking", c.blocking),
                 ("same-version", c.refused_at_check("sign.key", GOOD, "not newer")),
                 ("rollback", c.rollback),
                 ("already-failed", c.refused_install("U", "already failed", version=CRASH)),

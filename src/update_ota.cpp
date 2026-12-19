@@ -43,7 +43,7 @@ static const Source SOURCE = {"joseph5105.github.io", 443, "/Custom-Tamagotchi/f
 
 // A new image that hasn't marked itself valid this long after it started goes back to the old one.
 // It marks itself a minute after MQTT comes up, so MQTT has nine minutes. They hold a router's
-// restart: the joins and connects, 15 s apart and doubling, try six times in 465 s. The rig's
+// restart: the joins and connects, 15 s apart and doubling, try five times in them. The rig's
 // test images alone may shorten it.
 #ifdef TAMA_OTA_DEADLINE_S
 #ifndef TAMA_TEST_HOOK
