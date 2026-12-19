@@ -33,6 +33,7 @@ struct FakeFlash : NoteFlash {
   long failAt = -1;          // this op fails and changes nothing, and later ones work
   long rotAt = -1;           // this write reports success with a bit of it wrong
   int erases = 0, writes = 0;
+  std::vector<int> sectorErases = std::vector<int>(NOTES_BYTES / SECTOR);
   bool off = false;
 
   FakeFlash() {
@@ -89,6 +90,7 @@ struct FakeFlash : NoteFlash {
     const long op = ops++;
     if (off || op == failAt) return false;
     ++erases;
+    for (size_t sec = at / SECTOR; sec < (at + n) / SECTOR; ++sec) ++sectorErases[sec];
     memset(&mem[at], 0xFF, op == cutAt ? n / 2 : n);
     if (op == cutAt) off = true;
     return op != cutAt;
@@ -171,6 +173,9 @@ static void sendNote(Notes& notes, const Note& note, const std::vector<uint16_t>
     assertTook(i + 1 < order.size() ? Took::Stored : Took::Complete, send(notes, chunk(note, order[i])), what);
   }
 }
+
+// The giver writes the next note: long enough for the Stick to allow another start.
+static void pause() { nowMs += 5 * 60 * 1000; }
 
 static uint32_t get32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | static_cast<uint32_t>(p[3]) << 24; }
 
@@ -872,6 +877,148 @@ void test_failed_read_in_load_skips_only_that_slot() {
   TEST_ASSERT_EQUAL_UINT8(3, notes.kept());
 }
 
+// --- what a note coming in may cost the notes kept -------------------------------------------
+
+static Note sentFour(Notes& notes, std::vector<Note>& n) {
+  for (uint32_t s = 1; s <= 5; ++s) n.push_back(makeNote(s));
+  for (int i = 0; i < 4; ++i) {
+    pause();
+    sendNote(notes, n[i]);
+  }
+  return n[4];
+}
+
+// The ids of the notes whose whole slot is in flash, in slot order.
+static std::vector<uint32_t> keptInFlash(const FakeFlash& f, const std::vector<Note>& n) {
+  std::vector<uint32_t> ids;
+  for (const Note& note : n) {
+    if (slotHolding(f, note) >= 0) ids.push_back(note.id);
+  }
+  return ids;
+}
+
+static void assertRamMatchesFlash(const Notes& notes, FakeFlash& f, const char* what) {
+  Notes fresh(f);
+  fresh.load();
+  TEST_ASSERT_EQUAL_UINT8_MESSAGE(fresh.kept(), notes.kept(), what);
+  TEST_ASSERT_EQUAL_UINT8_MESSAGE(fresh.unread(), notes.unread(), what);
+  TEST_ASSERT_EQUAL_HEX32_MESSAGE(fresh.readId(), notes.readId(), what);
+}
+
+void test_a_note_cut_off_with_every_place_full_keeps_every_kept_note() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  std::vector<Note> n;
+  const Note cut = sentFour(notes, n);
+  const std::vector<uint32_t> before = keptInFlash(f, n);
+  const uint8_t kept = notes.kept();
+  pause();
+  for (uint16_t i = 0; i < 6; ++i) send(notes, chunk(cut, i));
+  nowMs += NOTE_IDLE_MS;
+  TEST_ASSERT_FALSE(notes.assembling(nowMs));
+  TEST_ASSERT_TRUE_MESSAGE(before == keptInFlash(f, n), "a note that never completed lost a kept one");
+  TEST_ASSERT_EQUAL_UINT8(kept, notes.kept());
+  assertRamMatchesFlash(notes, f, "after the cut-off note");
+}
+
+// Chunk 0s, each with a fresh id, as fast as the Stick took them on PR #34 (18.1 a second), for an
+// hour. A start may cost each sector one erase, so a start limit of 4 at once and then 1 every
+// 5 minutes allows at most 4 + 12 erases of any sector in the hour.
+void test_a_flood_of_note_starts_keeps_the_notes_and_wears_no_sector_past_16_an_hour() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  std::vector<Note> n;
+  sentFour(notes, n);
+  const std::vector<uint32_t> before = keptInFlash(f, n);
+  const uint8_t kept = notes.kept();
+  pause();
+  pause();
+  pause();
+  pause();
+  std::fill(f.sectorErases.begin(), f.sectorErases.end(), 0);
+  Bytes m = chunk(makeNote(99), 0);
+  const uint32_t start = nowMs;
+  long sent = 0;
+  for (double t = 0; t < 3600000.0; t += 1000.0 / 18.1, ++sent) {
+    nowMs = start + static_cast<uint32_t>(t);
+    const uint32_t id = 0x7F000000u + static_cast<uint32_t>(sent);
+    for (int b = 0; b < 4; ++b) m[4 + b] = static_cast<uint8_t>(id >> 8 * b);
+    send(notes, m);
+  }
+  const int most = *std::max_element(f.sectorErases.begin(), f.sectorErases.end());
+  int total = 0, hit = 0;
+  for (int e : f.sectorErases) {
+    total += e;
+    hit += e > 0;
+  }
+  printf("WEAR flood: %ld chunk 0s in 3600 s, %d erases, %d of %zu sectors hit, at most %d on one sector\n", sent,
+         total, hit, f.sectorErases.size(), most);
+  TEST_ASSERT_TRUE_MESSAGE(before == keptInFlash(f, n), "the flood lost a kept note");
+  TEST_ASSERT_EQUAL_UINT8(kept, notes.kept());
+  TEST_ASSERT_TRUE_MESSAGE(most <= 16, "a sector erased more than 16 times in an hour");
+}
+
+// Starts that never complete each erase the header sector of the slot they come into. Taken in
+// turn, four of them land on four slots.
+void test_note_starts_take_the_free_slots_in_turn() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  for (uint32_t s = 1; s <= 4; ++s) {
+    send(notes, chunk(makeNote(s), 0));
+    nowMs += NOTE_IDLE_MS;
+  }
+  for (int slot = 0; slot < SLOTS; ++slot) {
+    char what[40];
+    snprintf(what, sizeof what, "slot %d's header sector", slot);
+    TEST_ASSERT_EQUAL_MESSAGE(1, f.sectorErases[slot * SLOT_BYTES / SECTOR], what);
+  }
+}
+
+// The kept notes change only when a note completes: while one comes in, kept(), unread() and
+// readId() hold, and RAM always says what flash does.
+void test_kept_and_unread_change_only_when_a_note_completes() {
+  FakeFlash f;
+  Notes notes(f);
+  notes.load();
+  std::vector<Note> n;
+  for (uint32_t s = 1; s <= 5; ++s) n.push_back(makeNote(s));
+  sendNote(notes, n[0]);
+  TEST_ASSERT_TRUE(notes.readNewest());
+  pause();
+  sendNote(notes, n[1]);
+  pause();
+  sendNote(notes, n[2]);
+  TEST_ASSERT_EQUAL_UINT8(3, notes.kept());
+  TEST_ASSERT_EQUAL_UINT8(2, notes.unread());
+  TEST_ASSERT_EQUAL_HEX32(n[0].id, notes.readId());
+  for (int next = 3; next <= 4; ++next) {
+    pause();
+    const uint8_t unread = notes.unread();
+    const uint32_t readId = notes.readId();
+    for (uint16_t i = 0; i < NOTE_CHUNKS; ++i) {
+      char what[60];
+      snprintf(what, sizeof what, "note %d, chunk %u", next + 1, static_cast<unsigned>(i));
+      const Took t = send(notes, chunk(n[next], i));
+      assertRamMatchesFlash(notes, f, what);
+      if (t == Took::Complete) break;
+      assertTook(Took::Stored, t, what);
+      TEST_ASSERT_EQUAL_UINT8_MESSAGE(3, notes.kept(), what);
+      TEST_ASSERT_EQUAL_UINT8_MESSAGE(unread, notes.unread(), what);
+      TEST_ASSERT_EQUAL_HEX32_MESSAGE(readId, notes.readId(), what);
+      TEST_ASSERT_TRUE_MESSAGE(slotHolding(f, n[next - 3]) >= 0, what);
+    }
+    // It completed: the oldest went, and with it the read note.
+    TEST_ASSERT_EQUAL_UINT8(3, notes.kept());
+    TEST_ASSERT_EQUAL_UINT8(3, notes.unread());
+    TEST_ASSERT_EQUAL_HEX32(0, notes.readId());
+    TEST_ASSERT_EQUAL(-1, slotHolding(f, n[next - 3]));
+    TEST_ASSERT_TRUE(slotHolding(f, n[next]) >= 0);
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_crc32_is_zlibs);
@@ -906,5 +1053,9 @@ int main() {
   RUN_TEST(test_power_cut_during_read_newest_keeps_every_note);
   RUN_TEST(test_flash_failure_drops_only_the_note_in_progress);
   RUN_TEST(test_failed_read_in_load_skips_only_that_slot);
+  RUN_TEST(test_a_note_cut_off_with_every_place_full_keeps_every_kept_note);
+  RUN_TEST(test_a_flood_of_note_starts_keeps_the_notes_and_wears_no_sector_past_16_an_hour);
+  RUN_TEST(test_note_starts_take_the_free_slots_in_turn);
+  RUN_TEST(test_kept_and_unread_change_only_when_a_note_completes);
   return UNITY_END();
 }
