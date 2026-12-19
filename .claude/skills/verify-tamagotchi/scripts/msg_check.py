@@ -69,6 +69,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--env", default=".claude/online.env")
     ap.add_argument("--port")
+    ap.add_argument("--only", help="comma-separated sub-features to run, e.g. survives-reset,cut-off")
     args = ap.parse_args()
     env = read_env(args.env)
     os.makedirs(".claude/verify-evidence", exist_ok=True)
@@ -86,6 +87,8 @@ def main():
     results, p = [], None
 
     def run(name, fn):
+        if args.only and name not in args.only.split(","):
+            return
         try:
             results.append((name, "PASS", fn() or ""))
         except (Fail, RegressFail) as e:
@@ -191,17 +194,18 @@ def main():
             for part in parts:
                 p.c.publish(msg, part, qos=1)
             lines_until(s, "Msg: stored, chunk 5 ", 15)
+            s.pending.clear()
             s.reset()
-            lines = []
             for line in s.read_lines(time.time() + 40):
-                lines.append(line)
                 if "MQTT: up as" in line:
                     break
             s.wait(6)  # the broker delivers again what the Stick never acknowledged
-            lines += list(s.pending)
+            lines = list(s.pending)  # every line since the reset
             text = "\n".join(lines)
             check("Pet: loaded" in text, "the pet didn't load after the cut")
-            again = msg_lines(lines)
+            # A chunk the Stick printed just before the reset can still arrive after the pulse.
+            booted = next((i for i, l in enumerate(lines) if l.startswith("Notes: ")), len(lines))
+            again = msg_lines(lines[booted:])
             check(again and all(l.startswith("Msg: orphan") for l in again), f"want only orphans: {again}")
             after = state(s)
             check(after["notes"] == before["notes"], f"notes {before['notes']} -> {after['notes']}")
