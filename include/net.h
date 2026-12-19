@@ -23,6 +23,11 @@ std::optional<UpdateCommand> netNextCommand();  // the last firmware command fro
 // `sayOffline` publishes "0" first, as leaving Online does. It connects again at the next loop.
 void netPauseLink(bool sayOffline);
 bool netJoined();           // Online, and joined to the home Wi-Fi
+// setup(), for an update before the canvas: starts Online and waits up to `timeoutMs` for the join,
+// with the broker held off so the download's TLS session runs alone. netReleaseLink() lets the
+// broker connect again.
+bool netJoinForUpdate(uint32_t timeoutMs);
+void netReleaseLink();
 
 WifiMode    netMode();      // the mode running. A Local that failed to start is Off
 const char* netName();      // the Stick's name, Tamagotchi-XXXX from the MAC address

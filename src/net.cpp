@@ -82,6 +82,7 @@ static NetworkClientSecure tls;
 static PubSubClient mqtt(tls);
 static Link broker = Link::Off;
 static bool brokerSaved = false;
+static bool linkHeld = false;  // an update at boot joins without the broker (netJoinForUpdate)
 static char deviceId[DEVICE_ID_LEN + 1] = "";
 static Topics topics = topicsFor("");
 static uint8_t linkFailures = 0;
@@ -295,6 +296,9 @@ static void linkRetryLater(const char* what, const char* why) {
 // login is read from NVS here and never kept. Serial never shows the broker's host: its name
 // holds the cluster's id.
 static void linkConnect() {
+#ifdef TAMA_OTA_NO_MQTT
+  return linkRetryLater("can't connect", "test image without MQTT");  // ota_check.py's image
+#endif
   HomeSetup saved;
   loadHomeSetup(saved);
   char client[sizeof("tama-") + DEVICE_ID_LEN];
@@ -487,7 +491,7 @@ static void joining() {
     configTzTime(tz, NTP_SERVER);  // sets TZ, so localtime_r() gives the home's local time
     // The certificate's dates aren't checked (CONFIG_MBEDTLS_HAVE_TIME_DATE is off in this
     // framework), so the broker needs no clock and connects in this same pass.
-    broker = brokerSaved ? Link::Waiting : Link::Off;
+    broker = brokerSaved && !linkHeld ? Link::Waiting : Link::Off;
     linkFailures = 0;
     linkRetryAtMs = millis();
   } else if (const uint8_t reason = disconnectReason.exchange(0)) {
@@ -570,6 +574,25 @@ void netPauseLink(bool sayOffline) {
 }
 
 bool netJoined() { return radio == Radio::Joined; }
+
+bool netJoinForUpdate(uint32_t timeoutMs) {
+  linkHeld = true;
+  netSet(WifiMode::Online);
+  const uint32_t startMs = millis();
+  while (radio == Radio::Joining && millis() - startMs < timeoutMs) {
+    netUpdate();
+    delay(10);
+  }
+  return radio == Radio::Joined;
+}
+
+void netReleaseLink() {
+  linkHeld = false;
+  if (radio == Radio::Joined && brokerSaved && broker == Link::Off) {
+    broker = Link::Waiting;
+    linkRetryAtMs = millis();
+  }
+}
 
 std::optional<uint32_t> netNtpTime() {
   const std::optional<uint32_t> t = ntpTime;

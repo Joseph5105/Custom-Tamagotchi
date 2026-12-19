@@ -19,7 +19,9 @@ struct InputEvents {
   bool mqttFeed;  // test hook only: {"action":"feed"} on tama/<id>/action, without the broker
   bool updateCheck;   // test hook only: {"cmd":"check"} on tama/<id>/action, without the broker
   bool updateInstall; // test hook only: {"cmd":"install"} for the version the last check found
-  bool updateTiming;  // test hook only: time a real github.io download (updateTiming())
+  bool updateInstallOther; // test hook only: {"cmd":"install"} for a version the last check didn't find
+  bool updateTiming;  // test hook only: restart, then time a real github.io download (updateTimingAtBoot())
+  bool sleepNow;      // test hook only: deep sleep now, even while a new firmware is pending verify
   bool yes;       // test hook only: A at the setup question
   bool no;        // test hook only: B at the setup question
 };

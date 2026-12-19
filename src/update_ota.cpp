@@ -3,12 +3,15 @@
 #include <NetworkClientSecure.h>
 #include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
+#include <esp_rom_sys.h>
+#include <esp_timer.h>
 #include <psa/crypto.h>
 #include <memory>
 #include "net.h"
 #include "pages_ca.h"
 #include "power.h"
 #include "screen.h"
+#include "settings.h"
 #include "storage.h"
 #include "update.h"
 #include "update_key.h"
@@ -24,6 +27,9 @@ struct Source {
   const char* ca;
   const uint8_t* key;
 };
+#if (defined(TAMA_OTA_CRASH) || defined(TAMA_OTA_NO_MQTT) || defined(TAMA_OTA_HANG)) && !defined(TAMA_TEST_HOOK)
+#error "the broken images are ota_check.py's, for the test build only"
+#endif
 #ifdef TAMA_OTA_RIG
 #ifndef TAMA_TEST_HOOK
 #error "the rig's CA and key are for the test build only"
@@ -34,7 +40,19 @@ static const Source SOURCE = {RIG_HOST, RIG_PORT, "/fw/", RIG_CA, RIG_KEY};
 static const Source SOURCE = {"joseph5105.github.io", 443, "/Custom-Tamagotchi/fw/", PAGES_CA, UPDATE_PUBLIC_KEY};
 #endif
 
+// A new image that hasn't brought MQTT up this long after it started goes back to the old one.
+// Ten minutes hold a router's restart: the joins and connects, 15 s apart and doubling, try six
+// times in it. The rig's test images alone may shorten it.
+#ifdef TAMA_OTA_DEADLINE_S
+#ifndef TAMA_TEST_HOOK
+#error "a shorter deadline is for the rig's test images only"
+#endif
+constexpr uint32_t DEADLINE_S = TAMA_OTA_DEADLINE_S;
+#else
+constexpr uint32_t DEADLINE_S = 600;
+#endif
 constexpr uint32_t CHECK_EVERY_MS = 60000;  // a check at most this often, whoever asks
+constexpr uint32_t JOIN_MS = 25000;         // an install's join to the home Wi-Fi, at boot
 constexpr uint32_t CONNECT_MS = 5000;       // the TCP connect, and the TLS handshake
 constexpr uint32_t STALL_MS = 10000;        // no byte for this long ends a download
 constexpr uint32_t DOWNLOAD_MS = 120000;    // nor may a whole download take longer
@@ -51,7 +69,10 @@ static uint32_t available = 0;      // a newer signed version the last check fou
 static uint32_t failed = 0;         // "fwfail": installed, but didn't start
 static uint32_t floorVersion = 0;   // "fwfloor": the highest version this Stick has run
 static bool pendingVerify = false;  // this boot runs a new image the bootloader will roll back
+static esp_timer_handle_t deadline = nullptr;  // rolls a pending image back, see DEADLINE_S
 static bool healthy = false;
+static bool installedOnce = false;  // an install began this boot, or this boot ran one
+static uint32_t lastInstallMs = 0;
 
 // What the last download measured
 struct Measured {
@@ -171,17 +192,35 @@ static bool fetchManifest(Manifest& m) {
   return c == UpdateCheck::Ok;
 }
 
-// Arduino's initArduino() marks a pending image valid before setup() unless this says to wait,
-// which would make every new image valid before it ran a line of ours. updateHealthy() marks it.
-extern "C" bool verifyRollbackLater() { return true; }
+// The timer task runs it, so a loop that hangs can't hold it off. The ROM's printf takes no lock
+// the hung loop might hold.
+static void deadlinePassed(void*) {
+  esp_rom_printf("Update: no MQTT in %u s, back to the old firmware\n", (unsigned)DEADLINE_S);
+  esp_ota_mark_app_invalid_rollback_and_reboot();
+  esp_restart();  // no valid slot to go back to: the bootloader decides
+}
+
+// Arduino's initArduino() calls this before setup(), and marks a pending image valid unless it
+// returns true, which would make every new image valid before it ran a line of ours.
+// updateHealthy() marks it. The deadline starts here, so a hang anywhere in setup() counts.
+extern "C" bool verifyRollbackLater() {
+  esp_ota_img_states_t state;
+  pendingVerify = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
+                  state == ESP_OTA_IMG_PENDING_VERIFY;
+  if (pendingVerify) {
+    const esp_timer_create_args_t args = {.callback = deadlinePassed, .name = "fw deadline"};
+    if (esp_timer_create(&args, &deadline) != ESP_OK ||
+        esp_timer_start_once(deadline, uint64_t(DEADLINE_S) * 1000000) != ESP_OK) {
+      deadline = nullptr;
+    }
+  }
+  return true;
+}
 
 void updateBoot() {
   floorVersion = loadNumber("fwfloor");
   failed = loadNumber("fwfail");
   const uint32_t tried = loadNumber("fwtry");
-  const esp_partition_t* running = esp_ota_get_running_partition();
-  esp_ota_img_states_t state;
-  pendingVerify = esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY;
   // The install wrote fwtry, then pointed the bootloader at the new slot. Running something else
   // now, with the bootloader holding an invalid slot, means it rolled back.
   if (tried && tried != FW_VERSION && esp_ota_get_last_invalid_partition()) {
@@ -190,14 +229,20 @@ void updateBoot() {
     saveNumber("fwtry", 0);
     Serial.printf("Update: %lu didn't start, back on %u\n", (unsigned long)failed, FW_VERSION);
   }
-  Serial.printf("Update: slot %s%s, floor %lu, from %s\n", running->label, pendingVerify ? " pending verify" : "",
-                (unsigned long)floorVersion, SOURCE.host);
+  Serial.printf("Update: slot %s%s, floor %lu, from %s\n", esp_ota_get_running_partition()->label,
+                pendingVerify ? " pending verify" : "", (unsigned long)floorVersion, SOURCE.host);
+  if (pendingVerify) {
+    Serial.printf("Update: back to the old firmware in %lu s unless MQTT comes up\n",
+                  deadline ? (unsigned long)DEADLINE_S : 0UL);
+  }
 }
 
 void updateHealthy() {
   if (healthy) return;
   healthy = true;
-  if (pendingVerify && esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+  // The deadline stops first. If it already fired, its rollback is under way and wins.
+  if (pendingVerify && (!deadline || esp_timer_stop(deadline) == ESP_OK) &&
+      esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
     pendingVerify = false;
     Serial.printf("Update: %u marked valid\n", FW_VERSION);
   }
@@ -208,12 +253,19 @@ void updateHealthy() {
   }
   if (FW_VERSION > floorVersion) {  // only ever upward
     floorVersion = FW_VERSION;
+#ifdef TAMA_TEST_HOOK
+    // A test image's version isn't a release, and a floor it left would refuse the real one.
+    Serial.printf("Update: floor %lu, not saved by a test build\n", (unsigned long)floorVersion);
+#else
     saveNumber("fwfloor", floorVersion);
     Serial.printf("Update: floor %lu\n", (unsigned long)floorVersion);
+#endif
   }
 }
 
 bool updateHealthyDone() { return healthy; }
+
+bool updatePendingVerify() { return pendingVerify; }
 
 void updateCommand(const UpdateCommand& c) {
   if (c.kind == UpdateCommand::Install) {
@@ -239,6 +291,8 @@ void updateCheck() {
   netPauseLink(false);
   Manifest m;
   available = fetchManifest(m) ? m.version : 0;
+  Serial.printf("Update: checked in %lu ms, heap_min %lu connecting, block %lu\n", (unsigned long)measured.ms,
+                (unsigned long)measured.connectHeapMin, (unsigned long)measured.blockMin);
   if (available) {
     phase = UpdatePhase::Avail;
     Serial.printf("Update: available %lu\n", (unsigned long)available);
@@ -249,15 +303,25 @@ void updateInstall() {
   const uint32_t want = installWanted;
   installWanted = 0;
   problem = "";
+  const uint32_t sinceMs = installedOnce ? millis() - lastInstallMs : UINT32_MAX;
+  if (const char* why = updateInstallRefusal(want, available, failed, sinceMs, pendingVerify)) return fail(why);
   if (!online()) return;
   if (!powerOnUsb() && M5.Power.getBatteryLevel() < BATTERY_MIN) return fail("battery low");
+  saveNumber("fwget", want);
+  Serial.printf("Update: installing %lu after a restart\n", (unsigned long)want);
+  updateScreenDraw("Restarting", -1);
+  netPauseLink(true);
+  Serial.flush();
+  esp_restart();
+}
+
+// At boot, before the canvas: the download's TLS handshake has the canvas's 64.8 KB to spare.
+// Returns only if it failed.
+static void install(uint32_t want) {
   Serial.printf("Update: installing %lu\n", (unsigned long)want);
   phase = UpdatePhase::Check;
   updateScreenDraw("Checking", -1);
-  netPauseLink(true);
-  failed = 0;
-  saveNumber("fwfail", 0);
-
+  if (settings.wifi != WifiMode::Online || !netJoinForUpdate(JOIN_MS)) return fail("offline");
   Manifest m;
   if (!fetchManifest(m)) return;
   if (m.version != want) return fail("manifest changed");
@@ -315,12 +379,32 @@ void updateInstall() {
     saveNumber("fwtry", 0);
     return fail("flash");
   }
-  savePet(pet);
   updateScreenDraw("Restarting", 100);
   Serial.printf("Update: %lu in %s, restarting\n", (unsigned long)m.version, slot->label);
   Serial.flush();
   delay(300);
   esp_restart();
+}
+
+#ifdef TAMA_TEST_HOOK
+static void timing();
+#endif
+
+void updateBootInstall() {
+#ifdef TAMA_TEST_HOOK
+  if (loadNumber("fwtime")) {
+    saveNumber("fwtime", 0);
+    timing();
+    return netReleaseLink();
+  }
+#endif
+  const uint32_t want = loadNumber("fwget");
+  if (!want) return;
+  saveNumber("fwget", 0);  // once: a crash or a reset during it boots as usual
+  installedOnce = true;
+  lastInstallMs = millis();
+  install(want);
+  netReleaseLink();
 }
 
 UpdatePhase updatePhase() { return phase; }
@@ -330,10 +414,17 @@ const char* updateProblem() { return problem; }
 Firmware updateFirmware() { return {FW_VERSION, available, failed}; }
 
 #ifdef TAMA_TEST_HOOK
-void updateTiming() {
+void updateTimingAtBoot() {
+  saveNumber("fwtime", 1);
+  netPauseLink(true);
+  Serial.flush();
+  esp_restart();
+}
+
+// The same start as install(): at boot, before the canvas, with the broker held off.
+static void timing() {
   constexpr uint32_t BYTES = 1371328;  // the size section 16 gives for an image
-  if (!online()) return;
-  netPauseLink(false);
+  if (settings.wifi != WifiMode::Online || !netJoinForUpdate(JOIN_MS)) return fail("offline");
   const esp_partition_t* slot = esp_ota_get_next_update_partition(nullptr);
   esp_ota_handle_t ota;
   if (!slot || esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) return fail("flash");

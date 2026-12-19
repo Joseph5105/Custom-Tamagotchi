@@ -23,9 +23,6 @@ constexpr uint32_t SAVE_EVERY_MS = 5 * 60000;
 // A timer wake in Online checks in with the broker (ARCHITECTURE.md section 14), and sleeps again
 // by this time since boot at the latest, so Wake: timer to Power: sleep stays under 8 s.
 constexpr uint32_t CHECK_IN_MAX_MS = 7000;
-// A new firmware is healthy once the pet loaded and the screen drew, and in Online once MQTT came
-// up or this long passed without a crash (ARCHITECTURE.md section 16).
-constexpr uint32_t HEALTHY_AFTER_MS = 90000;
 
 PetState pet;
 static uint32_t lastSaveMs = 0;  // when main last asked storage to save the pet
@@ -160,6 +157,7 @@ void setup() {
   const bool lit = wake != Wake::Timer || care;
   checkingIn = wake == Wake::Timer && settings.wifi == WifiMode::Online;
   powerBegin(wake, lit);
+  updateBootInstall();  // before the canvas and the speaker take their heap
   applySettings();
   if (care) soundPlay(jingle::Care);
   // It hatched or grew while the Stick was off. A dark timer wake keeps that for later.
@@ -180,6 +178,11 @@ void setup() {
 }
 
 void loop() {
+#ifdef TAMA_OTA_HANG
+  // ota_check.py's image whose loop hangs, busy on its core, before MQTT can come up.
+  Serial.println("Hang: test image");
+  for (;;) __asm__ __volatile__("nop");
+#endif
   const uint32_t loopMs = millis();
   if (lastLoopMs) loopGapMs = std::max(loopGapMs, loopMs - lastLoopMs);
   lastLoopMs = loopMs;
@@ -215,10 +218,16 @@ void loop() {
     }
   }
   // A setup from the page waits for A (ARCHITECTURE.md section 15). Its question keeps the screen lit.
+  // A new firmware pending verify never sleeps: its deadline counts from this boot.
   const bool asking = netSetupWaiting();
   if (asking || updateInstallWanted()) powerKeepAwake(now);
-  const PowerState power = powerUpdate(in, now, netStations() > 0 || checkInHolds);
+  const PowerState power = powerUpdate(in, now, netStations() > 0 || checkInHolds || updatePendingVerify());
+#ifdef TAMA_TEST_HOOK
+  if (in.sleepNow) Serial.println("Power: sleep now (test hook Z)");
+  if (power == PowerState::Sleep || in.sleepNow) {
+#else
   if (power == PowerState::Sleep) {
+#endif
     screen(current).exit();
     save("sleep");
     netSet(WifiMode::Off);
@@ -228,13 +237,11 @@ void loop() {
 
   if (in.query) printState();
 
-  // A firmware command from the broker. An install starts now, on the Updating screen, and returns
-  // only if it failed. A check waits until the screen dims, so its signature check never holds play.
+  // A new firmware is healthy once MQTT is up: the pet loaded and the screen drew in setup().
+  // Then a firmware command from the broker. An install restarts unless it is refused. A check
+  // waits until the screen dims, so its signature check never holds play.
+  if (!updateHealthyDone() && strcmp(netLink(), "up") == 0) updateHealthy();
   if (std::optional<UpdateCommand> c = netNextCommand()) updateCommand(*c);
-  if (!updateHealthyDone() && (settings.wifi != WifiMode::Online || strcmp(netLink(), "up") == 0 ||
-                               now >= HEALTHY_AFTER_MS)) {
-    updateHealthy();
-  }
   if (updateInstallWanted()) {
     screen(current).exit();
     save("update");
@@ -273,14 +280,14 @@ void loop() {
     static const char CHECK[] = "{\"cmd\":\"check\"}";
     netMqttMessage(CHECK, sizeof(CHECK) - 1);
   }
-  if (in.updateInstall) {
+  if (in.updateInstall || in.updateInstallOther) {
     char install[48];
     const int n = snprintf(install, sizeof(install), "{\"cmd\":\"install\",\"version\":%lu}",
-                           (unsigned long)updateFirmware().available);
+                           (unsigned long)updateFirmware().available + (in.updateInstallOther ? 100 : 0));
     netMqttMessage(install, n);
   }
 #ifdef TAMA_TEST_HOOK
-  if (in.updateTiming) updateTiming();
+  if (in.updateTiming) updateTimingAtBoot();
 #endif
   if (in.mqttFeed) {
     static const char FEED[] = "{\"action\":\"feed\"}";
