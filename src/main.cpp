@@ -1,5 +1,6 @@
 #include <M5Unified.h>
 #include <algorithm>
+#include <esp_task_wdt.h>
 #include "anim.h"
 #include "calendar.h"
 #include "clock.h"
@@ -165,6 +166,13 @@ void setup() {
   checkingIn = wake == Wake::Timer && settings.wifi == WifiMode::Online;
   notesBegin();
   powerBegin(wake, lit);
+  updateBootInstall();  // before the canvas and the speaker take their heap
+  // A loop that stops for 30 s panics, and the Stick restarts: a valid image boots again and
+  // catches the pet up, and one pending verify goes back to the old slot. Nothing the loop does
+  // blocks for long (ARCHITECTURE.md section 16). Core 0's idle task stays watched, now at 30 s.
+  const esp_task_wdt_config_t wdt = {.timeout_ms = 30000, .idle_core_mask = 1, .trigger_panic = true};
+  if (esp_task_wdt_reconfigure(&wdt) == ESP_OK) enableLoopWDT();
+  else Serial.println("Watchdog: not set");
   applySettings();
   if (care) soundPlay(jingle::Care);
   // It hatched or grew while the Stick was off. A dark timer wake keeps that for later.
@@ -185,6 +193,11 @@ void setup() {
 }
 
 void loop() {
+#ifdef TAMA_OTA_HANG
+  // ota_check.py's image whose loop hangs, busy on its core, before MQTT can come up.
+  Serial.println("Hang: test image");
+  for (;;) __asm__ __volatile__("nop");
+#endif
   const uint32_t loopMs = millis();
   if (lastLoopMs) loopGapMs = std::max(loopGapMs, loopMs - lastLoopMs);
   lastLoopMs = loopMs;
@@ -220,10 +233,16 @@ void loop() {
     }
   }
   // A setup from the page waits for A (ARCHITECTURE.md section 15). Its question keeps the screen lit.
+  // A new firmware pending verify never sleeps: its deadline counts from this boot.
   const bool asking = netSetupWaiting();
   if (asking || updateInstallWanted()) powerKeepAwake(now);
-  const PowerState power = powerUpdate(in, now, netStations() > 0 || checkInHolds);
+  const PowerState power = powerUpdate(in, now, netStations() > 0 || checkInHolds || updatePendingVerify());
+#ifdef TAMA_TEST_HOOK
+  if (in.sleepNow) Serial.println("Power: sleep now (test hook Z)");
+  if (power == PowerState::Sleep || in.sleepNow) {
+#else
   if (power == PowerState::Sleep) {
+#endif
     screen(current).exit();
     save("sleep");
     netSet(WifiMode::Off);
@@ -233,13 +252,11 @@ void loop() {
 
   if (in.query) printState();
 
-  // A firmware command from the broker. An install starts now, on the Updating screen, and returns
-  // only if it failed. A check waits until the screen dims, so its signature check never holds play.
+  // A new firmware is healthy once MQTT has been up a minute, with this loop still running. Then a
+  // firmware command from the broker. An install restarts unless it is refused. A check
+  // waits until the screen dims, so its signature check never holds play.
+  updateWatch(strcmp(netLink(), "up") == 0);
   if (std::optional<UpdateCommand> c = netNextCommand()) updateCommand(*c);
-  if (!updateHealthyDone() && (settings.wifi != WifiMode::Online || strcmp(netLink(), "up") == 0 ||
-                               now >= HEALTHY_AFTER_MS)) {
-    updateHealthy();
-  }
   if (updateInstallWanted()) {
     screen(current).exit();
     save("update");
@@ -278,14 +295,21 @@ void loop() {
     static const char CHECK[] = "{\"cmd\":\"check\"}";
     netMqttMessage(CHECK, sizeof(CHECK) - 1);
   }
-  if (in.updateInstall) {
+#ifdef TAMA_TEST_HOOK
+  if (in.updateInstallJoinFails) netFailNextJoin();
+  if (in.hang) {
+    Serial.println("Hang: test hook H");
+    for (;;) __asm__ __volatile__("nop");
+  }
+#endif
+  if (in.updateInstall || in.updateInstallOther || in.updateInstallJoinFails) {
     char install[48];
     const int n = snprintf(install, sizeof(install), "{\"cmd\":\"install\",\"version\":%lu}",
-                           (unsigned long)updateFirmware().available);
+                           (unsigned long)updateFirmware().available + (in.updateInstallOther ? 100 : 0));
     netMqttMessage(install, n);
   }
 #ifdef TAMA_TEST_HOOK
-  if (in.updateTiming) updateTiming();
+  if (in.updateTiming) updateTimingAtBoot();
 #endif
   if (in.readNote) notesReadNewest();
   if (in.mqttFeed) {

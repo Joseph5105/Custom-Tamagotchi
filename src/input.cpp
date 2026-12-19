@@ -24,6 +24,8 @@ InputEvents readInput() {
   //   T = time a 1.37 MB download from github.io into the other slot, then throw it away
   //   r = the newest unread note is read, as 13c's Read will mark it
   //   s = print the canvas as the last loop drew it (tools/shot.py makes it a PNG)
+  //   J = U, but the install's first Wi-Fi join at boot fails, as a router refusing it once does
+  //   H = the loop hangs, busy on its core, until something resets the Stick
   // One event per loop, so a burst like "bbb" acts as three separate presses.
   if (Serial.available()) {
     char c = Serial.read();
@@ -44,6 +46,7 @@ InputEvents readInput() {
       case 'q': in.mqttFeed = true; break;
       case 'K': in.updateCheck = true; break;
       case 'U': in.updateInstall = true; break;
+      case 'V': in.updateInstallOther = true; break;
       case 'T': in.updateTiming = true; break;
       case 'r': in.readNote = true; break;
       case 's': break;

@@ -9,6 +9,7 @@
 #include <esp_netif.h>
 #include <esp_random.h>
 #include <esp_sntp.h>
+#include <esp_task_wdt.h>
 #include <esp_wifi.h>
 #include <lwip/sockets.h>
 #include "broker_ca.h"
@@ -85,6 +86,7 @@ static NetworkClientSecure tls;
 static PubSubClient mqtt(tls);
 static Link broker = Link::Off;
 static bool brokerSaved = false;
+static bool linkHeld = false;  // an update at boot joins without the broker (netJoinForUpdate)
 static char deviceId[DEVICE_ID_LEN + 1] = "";
 static Topics topics = topicsFor("");
 static uint8_t linkFailures = 0;
@@ -303,6 +305,9 @@ static void linkRetryLater(const char* what, const char* why) {
 // login is read from NVS here and never kept. Serial never shows the broker's host: its name
 // holds the cluster's id.
 static void linkConnect() {
+#ifdef TAMA_OTA_NO_MQTT
+  return linkRetryLater("can't connect", "test image without MQTT");  // ota_check.py's image
+#endif
   HomeSetup saved;
   loadHomeSetup(saved);
   char client[sizeof("tama-") + DEVICE_ID_LEN];
@@ -451,11 +456,26 @@ static void retryLater(const char* why, const char* what) {
   Serial.printf("Wi-Fi: %s %s: %s, retry in %lu s\n", what, home, why, (unsigned long)(wait / 1000));
 }
 
+#ifdef TAMA_TEST_HOOK
+// The test hook's J: the next join fails as an association the router refused does. RTC memory
+// keeps it through the restart into the install, and the magic tells it from a power-on's noise.
+constexpr uint32_t FAIL_NEXT_JOIN = 0x4a4f494e;
+static RTC_NOINIT_ATTR uint32_t failNextJoin;
+void netFailNextJoin() { failNextJoin = FAIL_NEXT_JOIN; }
+#endif
+
 // esp_wifi_connect() returns at once: the driver scans and joins in its own task.
 static void tryJoin() {
   disconnectReason = 0;
   triedAtMs = millis();
   radio = Radio::Joining;
+#ifdef TAMA_TEST_HOOK
+  if (failNextJoin == FAIL_NEXT_JOIN) {
+    failNextJoin = 0;
+    disconnectReason = WIFI_REASON_ASSOC_FAIL;  // joining() takes it as the driver's
+    return;
+  }
+#endif
   if (esp_wifi_connect() != ESP_OK) retryLater("failed", "can't join");
 }
 
@@ -497,7 +517,7 @@ static void joining() {
     configTzTime(tz, NTP_SERVER);  // sets TZ, so localtime_r() gives the home's local time
     // The certificate's dates aren't checked (CONFIG_MBEDTLS_HAVE_TIME_DATE is off in this
     // framework), so the broker needs no clock and connects in this same pass.
-    broker = brokerSaved ? Link::Waiting : Link::Off;
+    broker = brokerSaved && !linkHeld ? Link::Waiting : Link::Off;
     linkFailures = 0;
     linkRetryAtMs = millis();
   } else if (const uint8_t reason = disconnectReason.exchange(0)) {
@@ -580,6 +600,27 @@ void netPauseLink(bool sayOffline) {
 }
 
 bool netJoined() { return radio == Radio::Joined; }
+
+bool netJoinForUpdate(uint32_t timeoutMs) {
+  linkHeld = true;
+  netSet(WifiMode::Online);
+  const uint32_t startMs = millis();
+  // A failed try waits for its retry, 15 s later, so one refused association doesn't end the join.
+  while ((radio == Radio::Joining || radio == Radio::Waiting) && millis() - startMs < timeoutMs) {
+    if (esp_task_wdt_status(nullptr) == ESP_OK) esp_task_wdt_reset();  // if the loop watchdog is on
+    netUpdate();
+    delay(10);
+  }
+  return radio == Radio::Joined;
+}
+
+void netReleaseLink() {
+  linkHeld = false;
+  if (radio == Radio::Joined && brokerSaved && broker == Link::Off) {
+    broker = Link::Waiting;
+    linkRetryAtMs = millis();
+  }
+}
 
 std::optional<uint32_t> netNtpTime() {
   const std::optional<uint32_t> t = ntpTime;
