@@ -23,9 +23,14 @@ from .claude/online.env and never prints them, nor the Stick's id (online_check.
   - read: the hook's r marks the newest note read. [state] read= is its id, notes= goes down, the
     retained state says so, and both survive a reset
   - idle: a note that stops after chunk 3 is dropped NOTE_IDLE_MS (120 s) later: chunk 4 is an orphan
-  - ring: 4 more notes fill the slots, and the oldest goes
-  - orphans: with every slot full, chunks 5 to 12 of a note never started are orphans, and all 4
+  - ring: after a reset (a full start limit), 4 notes: the 3 kept are the newest, and the read note
+    went only as a note completed
+  - orphans: with every place full, chunks 5 to 12 of a note never started are orphans, and all 3
     notes are still kept after a reset
+  - flood: after a reset, chunk 0s with fresh ids as fast as the broker takes them, for 60 s. The
+    first START_BURST (4) start, each erasing 1 sector, and every later one is throttled with
+    0 erased. The kept notes, notes= and read= are the same after a reset, loop_ms <= 400 and
+    heap_min >= 61,440
   - checkin: on battery (u, f) the Stick sleeps, a note goes out, and the timer wake takes it in
     before it sleeps again, within 20 s of Wake: timer
 
@@ -34,7 +39,7 @@ first and write it back after (features/messages.md).
 
 Transcript: .claude/verify-evidence/msg-check-<timestamp>.log. Exit 0 = every check passed.
 """
-import argparse, json, os, random, re, struct, subprocess, sys, time, uuid, zlib
+import argparse, json, os, random, re, struct, subprocess, sys, threading, time, uuid, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from online_check import Client, Fail, Log, check, read_env  # noqa: E402
@@ -48,6 +53,9 @@ HEAP_FLOOR = 61440
 CHECKIN_NOTE_S = 20
 WAKE_S = 75
 NOTE_IDLE_S = 120
+KEPT = 3
+START_BURST = 4
+FLOOD_S = 60
 
 
 def note_bytes(seed):
@@ -244,20 +252,74 @@ def main():
             check(len(got) == len(parts) and all(l.startswith("Msg: orphan") for l in got), f"want orphans: {got}")
             lines = boot(s, new_pet=False)
             loaded = next((l for l in lines if l.startswith("Notes: ")), "")
-            check(loaded.startswith("Notes: 4 kept"), loaded)
+            check(loaded.startswith(f"Notes: {KEPT} kept"), loaded)
             lines_until(s, "MQTT: up as", 40)
             return f"{len(got)} orphans; after a reset {loaded}"
 
         def ring():
+            boot(s, new_pet=False)  # a full start limit for the 4 notes
+            lines_until(s, "MQTT: up as", 40)
             for seed in range(10, 14):
                 send_note(seed)
             lines = boot(s, new_pet=False)
             loaded = next((l for l in lines if l.startswith("Notes: ")), "")
-            check(loaded.startswith("Notes: 4 kept"), loaded)
+            check(loaded.startswith(f"Notes: {KEPT} kept"), loaded)
             st = state(s)
             check(st["read"] == "00000000", f"the read note was the oldest and went, read={st['read']}")
             lines_until(s, "MQTT: up as", 40)
             return f"{loaded}; read={st['read']} notes={st['notes']}"
+
+        def flood():
+            loaded = next((l for l in boot(s, new_pet=False) if l.startswith("Notes: ")), "")
+            lines_until(s, "MQTT: up as", 40)
+            before = state(s)  # also starts loop_ms over
+            head = chunks(note_bytes(30), 1)[0]
+            sent = [0]
+
+            def publish():
+                end, window = time.time() + FLOOD_S, []
+                while time.time() < end:
+                    part = head[:4] + struct.pack("<I", random.getrandbits(31) + 1) + head[8:]
+                    window.append(p.c.publish(msg, part, qos=1))
+                    sent[0] += 1
+                    if len(window) >= 16:
+                        window.pop(0).wait_for_publish(5)
+
+            s.pending.clear()
+            s.mute_received = True
+            t0 = time.time()
+            sender = threading.Thread(target=publish)
+            sender.start()
+            got, quiet = [], time.time() + FLOOD_S + 10
+            while time.time() < quiet:
+                for line in s.read_lines(min(quiet, time.time() + 1)):
+                    if line.startswith("Msg: "):
+                        got.append(line)
+                        if not sender.is_alive():
+                            quiet = time.time() + 5
+            sender.join()
+            s.mute_received = False
+            took = [l.split(",")[0][5:] for l in got]
+            erased = [int(re.search(r", (\d+) erased,", l)[1]) for l in got]
+            first = next((i for i, t in enumerate(took) if t == "throttled"), len(took))
+            log.note("--", f"flood: {sent[0]} sent in {FLOOD_S} s, {len(got)} Msg: lines in {time.time() - t0:.0f} s")
+            check(took[:first] == ["stored"] * START_BURST, f"want {START_BURST} stored first: {got[:first + 1]}")
+            check(all(t == "throttled" for t in took[first:]), f"a start after the burst: {sorted(set(took[first:]))}")
+            check(all(e == 1 for e in erased[:first]), f"erases of the starts: {erased[:first]}")
+            check(sum(erased[first:]) == 0, f"{sum(erased[first:])} sectors erased while throttled")
+            after = state(s)
+            check(int(after["loop_ms"]) <= LOOP_MAX_MS, f"loop_ms {after['loop_ms']}")
+            check(int(after["heap_min"]) >= HEAP_FLOOR, f"heap_min {after['heap_min']}")
+            again = next((l for l in boot(s, new_pet=False) if l.startswith("Notes: ")), "")
+            lines_until(s, "MQTT: up as", 40)
+            st = state(s)
+            check(again.split(" loaded")[0] == loaded.split(" loaded")[0], f"{loaded} -> {again}")
+            check((st["notes"], st["read"]) == (before["notes"], before["read"]), f"{before} -> {st}")
+            ms = [int(re.search(r", (\d+) ms,", l)[1]) for l in got[first:]] or [0]
+            return (f"{sent[0]} chunk 0s in {FLOOD_S} s, {len(got)} taken ({len(got) / FLOOD_S:.1f}/s): {first} stored with"
+                    f" {sum(erased[:first])} erased, then {len(got) - first} throttled with {sum(erased[first:])} erased,"
+                    f" max {max(ms)} ms; loop_ms {after['loop_ms']} heap_min {after['heap_min']}; after a reset"
+                    f" {again.split(' loaded')[0]}, notes={st['notes']} read={st['read']}")
 
         def checkin():
             before = state(s)
@@ -276,7 +338,7 @@ def main():
             check(awake <= CHECKIN_NOTE_S, f"awake {awake:.1f} s")
             boot(s, new_pet=False)
             after = state(s)
-            check(int(after["notes"]) == min(int(before["notes"]) + 1, 4), f"notes {before['notes']} -> {after['notes']}")
+            check(int(after["notes"]) == min(int(before["notes"]) + 1, KEPT), f"notes {before['notes']} -> {after['notes']}")
             return f"awake {awake:.1f} s (bar {CHECKIN_NOTE_S}); {ended.split('Check-in: ')[-1]}; notes={after['notes']}"
 
         run("note-arrives", note_arrives)
@@ -288,6 +350,7 @@ def main():
         run("idle", idle)
         run("ring", ring)
         run("orphans", orphans)
+        run("flood", flood)
         run("checkin", checkin)
     except (Fail, RegressFail) as e:
         results.append(("stick", "NOT DONE", str(e)))

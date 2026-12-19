@@ -6,7 +6,7 @@ namespace {
 constexpr size_t LAST_CHUNK_DATA = NOTE_BYTES - (NOTE_CHUNKS - 1) * CHUNK_DATA_MAX;  // 416
 constexpr uint32_t ALL_CHUNKS = (1u << NOTE_CHUNKS) - 1;
 constexpr size_t READ_AT = 25;  // the slot header's read byte
-static_assert(SLOTS >= Notes::ASSEMBLIES, "a new note always finds a slot no other note is coming into");
+static_assert(KEPT < SLOTS, "a new note always finds a slot that holds no note");
 
 uint16_t get16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | p[1] << 8); }
 
@@ -61,6 +61,7 @@ const char* tookName(Took t) {
     case Took::Conflict:    return "conflict";
     case Took::BadCrc:      return "bad crc";
     case Took::FlashFailed: return "flash failed";
+    case Took::Throttled:   return "throttled";
   }
   return "?";
 }
@@ -90,6 +91,34 @@ void Notes::load() {
     if (!slotCrc(flash_, i, crc) || crc != get32(h + 12)) continue;
     slots_[i] = Slot{true, h[READ_AT] != 0xFF, get32(h + 4), get32(h + 8), crc};
   }
+  if (kept() > KEPT) dropOldest();
+}
+
+// A start comes back every START_EVERY_MS, up to START_BURST. ms - startsMs_ is wrap-safe. A gap of
+// over 49 days with the limit not full counts short, so a note then may wait up to 5 minutes.
+bool Notes::mayStart(uint32_t ms) {
+  const uint32_t back = (ms - startsMs_) / START_EVERY_MS;
+  if (back >= static_cast<uint32_t>(START_BURST - starts_)) {
+    starts_ = START_BURST;
+    startsMs_ = ms;
+  } else {
+    starts_ += static_cast<uint8_t>(back);
+    startsMs_ += back * START_EVERY_MS;
+  }
+  if (starts_ == 0) return false;
+  --starts_;
+  return true;
+}
+
+void Notes::dropOldest() {
+  uint8_t oldest = SLOTS;
+  for (uint8_t i = 0; i < SLOTS; ++i) {
+    if (slots_[i].kept && (oldest == SLOTS || slots_[i].seq < slots_[oldest].seq)) oldest = i;
+  }
+  // If the write fails, flash keeps a 4th note, and load() drops it again at the next boot.
+  const uint8_t zero[4] = {};
+  flash_.write(slotAt(oldest), zero, sizeof zero);
+  slots_[oldest].kept = false;
 }
 
 Took Notes::take(const uint8_t* bytes, size_t n, uint32_t at, uint32_t ms) {
@@ -119,25 +148,32 @@ Took Notes::take(const uint8_t* bytes, size_t n, uint32_t at, uint32_t ms) {
     // Only chunk 0 starts a note. The broker sends a note's chunks in order, so a later chunk with
     // no note going is one the broker sent again after a reset, of a note whose start is gone.
     if (c.index != 0) return Took::Orphan;
-    // A free assembly, else the least heard one gives way. Its slot stays free.
-    for (Assembly& x : assemblies_) {
-      if (!x.active) {
-        a = &x;
-        break;
-      }
-      if (a == nullptr || x.heardAt < a->heardAt) a = &x;
-    }
-    a->active = false;
-    // A slot no other note is coming into: a free one, else the oldest kept one.
+    if (!mayStart(ms)) return Took::Throttled;
+    // The next slot in turn that holds no note and no other note is coming into, so the erases
+    // spread over all four. A free assembly takes it, else the least heard one gives way.
     uint8_t slot = SLOTS;
-    for (uint8_t i = 0; i < SLOTS; ++i) {
+    for (uint8_t k = 0; k < SLOTS && slot == SLOTS; ++k) {
+      const uint8_t i = (next_ + k) % SLOTS;
       bool targeted = false;
       for (const Assembly& x : assemblies_) targeted |= x.active && x.slot == i;
-      if (targeted) continue;
-      if (slot == SLOTS || (slots_[slot].kept && (!slots_[i].kept || slots_[i].seq < slots_[slot].seq))) slot = i;
+      if (!slots_[i].kept && !targeted) slot = i;
     }
-    // The header's sector goes first, so the old note reads as free before any of its bytes change.
-    slots_[slot].kept = false;
+    if (slot != SLOTS) {
+      for (Assembly& x : assemblies_) {
+        if (!x.active) {
+          a = &x;
+          break;
+        }
+      }
+    }
+    if (a == nullptr) {
+      // Every slot with no note has one coming in (or no assembly is free): the least heard gives way.
+      for (Assembly& x : assemblies_) {
+        if (x.active && (a == nullptr || x.heardAt < a->heardAt)) a = &x;
+      }
+      if (slot == SLOTS) slot = a->slot;
+    }
+    next_ = static_cast<uint8_t>((slot + 1) % SLOTS);
     *a = Assembly{true, slot, c.id, c.crc, 0, 1, ++takes_, ms};
     if (!flash_.erase(slotAt(slot), SECTOR)) {
       a->active = false;
@@ -186,6 +222,7 @@ Took Notes::take(const uint8_t* bytes, size_t n, uint32_t at, uint32_t ms) {
     return Took::FlashFailed;
   }
   slots_[a->slot] = Slot{true, false, seq, c.id, c.crc};
+  if (kept() > KEPT) dropOldest();
   return Took::Complete;
 }
 

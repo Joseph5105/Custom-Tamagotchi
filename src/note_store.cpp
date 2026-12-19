@@ -11,6 +11,7 @@ constexpr uint32_t SPIFFS_AT = 0x3D0000;
 class PartitionFlash : public NoteFlash {
  public:
   const esp_partition_t* part = nullptr;
+  uint32_t erases = 0;  // sectors erased since boot, so each Msg: line shows what it cost the flash
 
   bool read(uint32_t at, void* out, size_t n) override {
     return at + n <= NOTES_BYTES && esp_partition_read(part, at, out, n) == ESP_OK;
@@ -19,7 +20,9 @@ class PartitionFlash : public NoteFlash {
     return at + n <= NOTES_BYTES && esp_partition_write(part, at, in, n) == ESP_OK;
   }
   bool erase(uint32_t at, size_t n) override {
-    return at + n <= NOTES_BYTES && esp_partition_erase_range(part, at, n) == ESP_OK;
+    if (at + n > NOTES_BYTES || esp_partition_erase_range(part, at, n) != ESP_OK) return false;
+    erases += n / SECTOR;
+    return true;
   }
 };
 
@@ -43,14 +46,14 @@ void notesBegin() {
 // The chunk's id comes from the page, a random number, so serial may show it.
 Took notesTake(const uint8_t* bytes, size_t n) {
   if (!on) return Took::FlashFailed;
-  const uint32_t t0 = millis();
+  const uint32_t t0 = millis(), e0 = flash.erases;
   const Took took = notes.take(bytes, n, clockNow(), t0);
   const uint32_t ms = millis() - t0;
   const bool header = n >= CHUNK_HEADER;
   const unsigned index = header ? bytes[2] | bytes[3] << 8 : 0;
   const unsigned long id = header ? bytes[4] | bytes[5] << 8 | bytes[6] << 16 | uint32_t(bytes[7]) << 24 : 0;
-  Serial.printf("Msg: %s, chunk %u of %08lx, %u B, %lu ms, notes=%u\n", tookName(took), index, id,
-                (unsigned)n, (unsigned long)ms, notes.unread());
+  Serial.printf("Msg: %s, chunk %u of %08lx, %u B, %lu ms, %lu erased, notes=%u\n", tookName(took), index, id,
+                (unsigned)n, (unsigned long)ms, (unsigned long)(flash.erases - e0), notes.unread());
   return took;
 }
 

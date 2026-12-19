@@ -50,6 +50,7 @@ enum class Took : uint8_t {
   Conflict,     // the id of a note in progress, with another CRC
   BadCrc,       // every chunk in, and the CRC differs: dropped, and its slot stays free
   FlashFailed,  // the partition refused an erase, a write or a read: the note in progress is dropped
+  Throttled,    // a chunk 0 over the start limit (START_BURST, START_EVERY_MS): refused before any erase
 };
 const char* tookName(Took t);  // "stored", "complete", "duplicate", "too short", ...
 
@@ -62,6 +63,10 @@ constexpr size_t SECTOR = 4096;
 constexpr uint8_t SLOTS = 4;
 constexpr size_t SLOT_BYTES = 16 * 1024;
 constexpr size_t NOTES_BYTES = SLOTS * SLOT_BYTES;  // 64 KB. M15's voice takes the next 64 KB
+// At most 3 notes are kept, so a note always comes into a slot that holds none. The oldest goes
+// only when a new note completes, so a note cut off or refused costs no kept note. A note needs 4
+// sectors, and the 64 KB holds 16, so there is no room for a 4th kept note beside a slot to come into.
+constexpr uint8_t KEPT = SLOTS - 1;
 class NoteFlash {
  public:
   virtual bool read(uint32_t at, void* out, size_t n) = 0;
@@ -78,7 +83,7 @@ class NoteFlash {
 // magic is written last, on its own, once every other byte of the slot is in, so a slot cut off
 // at any point reads as free. seq counts kept notes, so the lowest is the oldest. read is 0xFF
 // until the note is read, then 0x00, a write that only clears bits. at is the Stick's clock when
-// the note came in.
+// the note came in. A kept note that goes has its magic cleared to 0, a write with no erase.
 constexpr size_t SLOT_HEADER = 32;
 constexpr uint32_t NOTE_MAGIC = 0x45544F4E;  // "NOTE"
 static_assert(SLOT_HEADER + NOTE_BYTES <= SLOT_BYTES, "a note fits its slot");
@@ -90,18 +95,31 @@ static_assert(SLOT_HEADER + NOTE_BYTES <= SLOT_BYTES, "a note fits its slot");
 // covers both tries, and a note whose sender is gone frees its slot within two minutes.
 constexpr uint32_t NOTE_IDLE_MS = 120000;
 
+// Each note started costs up to one erase of each of its slot's 4 sectors, and a sector lasts about
+// 100,000. So at most 4 notes start at once, then 1 every 5 minutes: 12 an hour, at most 16 in any
+// hour. A flood of chunk 0s on USB then takes over 8,000 hours to wear a sector out, not 3. The
+// giver writes each note by hand, so 4 at once and one every 5 minutes after is more than he sends.
+// The limit is in RAM, so a reset or a deep sleep fills it again: a timer wake comes once an hour,
+// which adds at most 4 starts an hour on battery.
+constexpr uint8_t START_BURST = 4;
+constexpr uint32_t START_EVERY_MS = 5 * 60 * 1000;
+
 // The slots and the notes coming in. One writer: net's MQTT callback and main, both in the loop.
 class Notes {
  public:
-  static constexpr uint8_t ASSEMBLIES = 2;  // notes coming in at once; a third drops the least heard
+  // Notes coming in at once, one per slot that holds no note. A note that finds none drops the least
+  // heard.
+  static constexpr uint8_t ASSEMBLIES = 2;
 
   explicit Notes(NoteFlash& flash) : flash_(flash) {}
-  // Reads each slot. A slot is kept only when its header is whole and its bytes match its CRC.
+  // Reads each slot. A slot is kept only when its header is whole and its bytes match its CRC. A 4th
+  // kept note, from a power cut as a note completed, drops the oldest.
   void load();
   // A chunk from tama/<id>/msg. `at`: the Stick's clock, kept with a note that completes. `ms`: a
   // millisecond count (millis()), which drops notes idle for NOTE_IDLE_MS first.
-  // A note starts at its chunk 0, and the rest come in any order. It takes a free slot, else the
-  // oldest kept one, never one another note is coming into.
+  // A note starts at its chunk 0, within the start limit, and the rest come in any order. It takes
+  // the next slot in turn that holds no note and that no other note is coming into. When it
+  // completes with KEPT notes already kept, the oldest goes.
   Took take(const uint8_t* bytes, size_t n, uint32_t at, uint32_t ms);
   uint8_t kept() const;
   uint8_t unread() const;
@@ -132,10 +150,16 @@ class Notes {
   static_assert(NOTE_CHUNKS <= 32, "Assembly::got holds a bit per chunk");
   static_assert(SLOT_BYTES / SECTOR <= 8, "Assembly::erased holds a bit per sector");
 
+  bool mayStart(uint32_t ms);  // takes one of the start limit's starts, if one is left
+  void dropOldest();
+
   NoteFlash& flash_;
   Slot slots_[SLOTS]{};
   Assembly assemblies_[ASSEMBLIES]{};
   uint32_t takes_ = 0;
+  uint8_t next_ = 0;                 // the slot to try first for the next note
+  uint8_t starts_ = START_BURST;     // starts left
+  uint32_t startsMs_ = 0;            // the ms the next start is counted from
 };
 
 // On the Stick (src/note_store.cpp): one Notes on the spiffs partition, which must start at
