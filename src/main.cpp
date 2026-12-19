@@ -18,6 +18,7 @@
 #include "update_ota.h"
 #ifdef TAMA_TEST_HOOK
 #include "update.h"
+#include "watched_tls.h"
 #include "../test/test_update/vectors.h"
 #endif
 
@@ -294,6 +295,7 @@ void loop() {
   }
 #ifdef TAMA_TEST_HOOK
   if (in.updateInstallJoinFails) netFailNextJoin();
+  if (in.slowLookup) slowLookupMs = 21000;
   if (in.hang) {
     Serial.println("Hang: test hook H");
     for (;;) __asm__ __volatile__("nop");

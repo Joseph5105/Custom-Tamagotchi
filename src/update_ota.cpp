@@ -1,10 +1,8 @@
 #include <M5Unified.h>
 #include <HTTPClient.h>
-#include <NetworkClientSecure.h>
 #include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include <esp_rom_sys.h>
-#include <esp_task_wdt.h>
 #include <esp_timer.h>
 #include <psa/crypto.h>
 #include <memory>
@@ -17,6 +15,7 @@
 #include "update.h"
 #include "update_key.h"
 #include "update_ota.h"
+#include "watched_tls.h"
 
 // Where updates come from. The normal build has one source, GitHub Pages, pinned to its roots and
 // checked against the key in update_key.h. The test build can be pointed at the Mac's HTTPS rig
@@ -115,7 +114,7 @@ static int32_t httpsGet(const char* host, uint16_t port, const char* ca, const c
   heap_caps_monitor_local_minimum_free_size_start();
   const uint32_t startMs = millis();
   uint32_t blockMin = ESP.getMaxAllocHeap();
-  NetworkClientSecure tls;
+  WatchedTls tls;  // feeds the loop watchdog between the lookup, the connect and the reply
   tls.setCACert(ca);
   tls.setHandshakeTimeout(CONNECT_MS / 1000);
   HTTPClient http;
@@ -141,7 +140,7 @@ static int32_t httpsGet(const char* host, uint16_t port, const char* ca, const c
     got = 0;
     uint32_t lastMs = millis();
     while (uint32_t(got) < cap) {
-      if (esp_task_wdt_status(nullptr) == ESP_OK) esp_task_wdt_reset();  // a check runs in the loop
+      feedLoopWatchdog();  // a check runs in the loop
       const int ready = stream->available();
       if (ready > 0) {
         const int n = stream->read(buf.get(), std::min<size_t>({size_t(ready), BUF, size_t(cap - got)}));

@@ -28,6 +28,7 @@ InputEvents readInput() {
   //   s = print the canvas as the last loop drew it (tools/shot.py makes it a PNG)
   //   J = U, but the install's first Wi-Fi join at boot fails, as a router refusing it once does
   //   H = the loop hangs, busy on its core, until something resets the Stick
+  //   L = the next connect's DNS lookup takes 21 s more, as three DNS servers timing out do
   // One event per loop, so a burst like "bbb" acts as three separate presses.
   if (Serial.available()) {
     char c = Serial.read();
@@ -53,6 +54,7 @@ InputEvents readInput() {
       case 'Z': in.sleepNow = true; break;
       case 'J': in.updateInstallJoinFails = true; break;
       case 'H': in.hang = true;     break;
+      case 'L': in.slowLookup = true; break;
       case 'r': in.readNote = true; break;
       case 's': break;
       default: return in;  // ignore newlines and anything else
