@@ -5,11 +5,100 @@
 > **"Markdown Preview Mermaid Support"** (by Matt Bierner) and they render in full color.
 > GitHub also renders them automatically.
 
-This document has three parts:
+## How to use this doc
 
-- **Part A: How it works today.** The toolchain, the hardware, and the code as of milestone 8.
-- **Part B: Proposed design.** The structure and decisions that carry the project through milestones 3–15. Milestones 11 (security hardening), 12 (updates over the internet), 13 (notes with emoji and stickers), 14 (ready to give), and 15 (voice, with the SPK2 Hat) are planned, not built.
-- **Part C: Milestone plan.** What each milestone builds, in which module, and how to prove it works.
+Find your question in the left column, then follow the link.
+
+| You want | Go to |
+|---|---|
+| How the Stick and the page work today, and why they are built that way | [Part A: The system as built](#part-a-the-system-as-built), § 1 to § 16 |
+| What is designed but not built yet | [Part B: Plans, not built yet](#part-b-plans-not-built-yet), § 17 and § 18 |
+| The open risks and questions | [§ 19 Open risks and questions](#19-️-open-risks-and-questions) |
+| Which milestones are done, and where each one is described | [Milestone status](#milestone-status), below |
+| What a milestone had to prove, and the evidence that it did | [Part C: Milestone plan and records](#part-c-milestone-plan-and-records) |
+| A command to build, flash, test, or back up the pet | [§ 22 Command cheat sheet](#22--command-cheat-sheet) |
+| Which file or module owns what | [§ 3 file table](#3--what-the-code-does-today-milestone-8) and [§ 7 Module map](#7--module-map) |
+| The broker's topic rules, as a table, as diagrams, and how to set them | [§ 15: the broker rules](#broker-rules) |
+
+Section numbers never change. Code comments, scripts, and skills cite them as "ARCHITECTURE.md section 15" or "§ 15", so a new section takes the next free number instead of shifting the others. A milestone's design is in its numbered section. Its checklist and its record, "Notes from 12b" for example, are in Part C under the milestone's id.
+
+## Contents
+
+- [How to use this doc](#how-to-use-this-doc)
+- [Milestone status](#milestone-status)
+- [Color key](#color-key)
+- [Part A: The System as Built](#part-a-the-system-as-built)
+  - [1. 🗺️ The Big Picture](#1-️-the-big-picture)
+  - [2. 🔄 What Happens When You Hit "Upload"](#2--what-happens-when-you-hit-upload)
+  - [3. 🧠 What the Code Does Today (milestone 8)](#3--what-the-code-does-today-milestone-8)
+  - [4. 🔧 Hardware: What's Inside the Stick](#4--hardware-whats-inside-the-stick)
+  - [5. 💾 How the 4 MB of Flash Is Used](#5--how-the-4-mb-of-flash-is-used)
+  - [6. 🎯 Goals and Constraints](#6--goals-and-constraints)
+  - [7. 🧩 Module Map](#7--module-map)
+  - [8. 🐾 The Pet Model (the heart of the design)](#8--the-pet-model-the-heart-of-the-design)
+  - [9. 🖥️ Screens and Navigation](#9-️-screens-and-navigation)
+  - [10. ⏰ Time, Saving, and Catch-Up](#10--time-saving-and-catch-up)
+  - [11. 🔋 Power (milestone 6) ✅](#11--power-milestone-6-)
+  - [12. 🔊 Sound (milestone 7) ✅ and 📡 Wi-Fi (milestone 8) ✅](#12--sound-milestone-7--and--wi-fi-milestone-8-)
+  - [13. 🎬 Action Animations (milestone 9)](#13--action-animations-milestone-9)
+  - [14. 🌍 Online Play (milestone 10)](#14--online-play-milestone-10)
+  - [15. 🛡️ Security Hardening (milestone 11)](#15-️-security-hardening-milestone-11)
+  - [16. 📦 Updates Over the Internet (milestone 12)](#16--updates-over-the-internet-milestone-12)
+- [Part B: Plans, Not Built Yet](#part-b-plans-not-built-yet)
+  - [17. 💌 Messages from the Phone (milestone 13, planned; voice in milestone 15)](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)
+  - [18. 🎁 Ready to Give (milestone 14, planned)](#18--ready-to-give-milestone-14-planned)
+  - [19. ⚠️ Open Risks and Questions](#19-️-open-risks-and-questions)
+- [Part C: Milestone Plan and Records](#part-c-milestone-plan-and-records)
+  - [The Done-when table](#the-done-when-table)
+  - [Notes from milestones 3a to 8](#notes-from-milestones-3a-to-8)
+  - [Plan for milestones 9 and 10](#plan-for-milestones-9-and-10)
+  - [Milestone 11](#milestone-11)
+  - [Milestone 12](#milestone-12)
+  - [Milestone 13](#milestone-13)
+  - [Milestone 14](#milestone-14)
+  - [Milestone 15](#milestone-15)
+- [Part D: Reference](#part-d-reference)
+  - [20. 📁 Project Files: Current and Planned](#20--project-files-current-and-planned)
+  - [21. 🚀 Where This Is Going](#21--where-this-is-going)
+  - [22. 🧰 Command Cheat Sheet](#22--command-cheat-sheet)
+
+## Milestone status
+
+This table is the current status. The ✅ marks in Part C's Done-when table, and "planned" or "not yet" notes inside a section, can lag behind it. Milestones 0 to 2 came before this plan ([§ 21](#21--where-this-is-going)).
+
+| Milestone | Status | Design | Checklist and notes | PR |
+|---|---|---|---|---|
+| 3a | ✅ Built | [§ 9](#9-️-screens-and-navigation) | [3a](#3a-screen-interface-and-shared-canvas) | [#2](https://github.com/Joseph5105/Custom-Tamagotchi/pull/2) |
+| 3b | ✅ Built | [§ 9](#9-️-screens-and-navigation) | [3b](#3b-action-bar) | [#3](https://github.com/Joseph5105/Custom-Tamagotchi/pull/3) |
+| 4 | ✅ Built | [§ 8](#8--the-pet-model-the-heart-of-the-design) | [4](#4-stats-and-decay) | [#4](https://github.com/Joseph5105/Custom-Tamagotchi/pull/4) |
+| 5 | ✅ Built | [§ 10](#10--time-saving-and-catch-up) | [5](#5-save-and-rtc-catch-up) | [#5](https://github.com/Joseph5105/Custom-Tamagotchi/pull/5), [#7](https://github.com/Joseph5105/Custom-Tamagotchi/pull/7) |
+| 6 | ✅ Built | [§ 11](#11--power-milestone-6-) | [6](#6-dim-screen-off-deep-sleep-timer-wake) | [#6](https://github.com/Joseph5105/Custom-Tamagotchi/pull/6) |
+| 7 | ✅ Built | [§ 8](#8--the-pet-model-the-heart-of-the-design) | [7](#7-evolution-and-jingles) | [#8](https://github.com/Joseph5105/Custom-Tamagotchi/pull/8) |
+| 8 | ✅ Built | [§ 12](#12--sound-milestone-7--and--wi-fi-milestone-8-) | [8](#8-wi-fi-companion-app) | [#9](https://github.com/Joseph5105/Custom-Tamagotchi/pull/9) |
+| 9a | ✅ Built | [§ 13](#13--action-animations-milestone-9) | [9a](#9a-screenshot-hook-no-visible-change) | [#11](https://github.com/Joseph5105/Custom-Tamagotchi/pull/11) |
+| 9b | ✅ Built, operator review open | [§ 13](#13--action-animations-milestone-9) | [9b](#9b-scene-engine-and-the-feed-scene) | [#13](https://github.com/Joseph5105/Custom-Tamagotchi/pull/13) |
+| 9c | ✅ Built, operator review open | [§ 13](#13--action-animations-milestone-9) | [9c](#9c-the-other-scenes) | [#15](https://github.com/Joseph5105/Custom-Tamagotchi/pull/15) |
+| 10a | ✅ Built | [§ 14](#14--online-play-milestone-10) | [10a](#10a-wi-fi-modes-home-wi-fi-setup-and-the-clock) | [#12](https://github.com/Joseph5105/Custom-Tamagotchi/pull/12) |
+| 10b | ✅ Built | [§ 14](#14--online-play-milestone-10) | [10b](#10b-the-mqtt-link) | [#14](https://github.com/Joseph5105/Custom-Tamagotchi/pull/14) |
+| 10c | ✅ Built | [§ 14](#14--online-play-milestone-10) | [10c](#10c-the-page-online) | [#16](https://github.com/Joseph5105/Custom-Tamagotchi/pull/16) |
+| 11a | ✅ Built | [§ 15](#15-️-security-hardening-milestone-11) | [11a](#11a-a-patched-mqtt-library) | [#20](https://github.com/Joseph5105/Custom-Tamagotchi/pull/20) |
+| 11b | ✅ Built | [§ 15](#15-️-security-hardening-milestone-11) | [11b](#11b-setup-confirmed-on-the-stick) | [#22](https://github.com/Joseph5105/Custom-Tamagotchi/pull/22), [#24](https://github.com/Joseph5105/Custom-Tamagotchi/pull/24) |
+| 11c | ✅ Built. The broker rules are yours to set ([steps](#setting-the-broker-rules)) | [§ 15](#15-️-security-hardening-milestone-11) | [11c](#11c-wpa3-the-pages-csp-broker-rules) | [#23](https://github.com/Joseph5105/Custom-Tamagotchi/pull/23), [#24](https://github.com/Joseph5105/Custom-Tamagotchi/pull/24) |
+| Heap floor | ✅ Built | — | [heap floor](#the-heap-floor-fix) | [#27](https://github.com/Joseph5105/Custom-Tamagotchi/pull/27) |
+| 12a | ✅ Built, real key in | [§ 16](#16--updates-over-the-internet-milestone-12) | [12a](#12a-versions-and-signed-manifests) | [#29](https://github.com/Joseph5105/Custom-Tamagotchi/pull/29), [#31](https://github.com/Joseph5105/Custom-Tamagotchi/pull/31), [#32](https://github.com/Joseph5105/Custom-Tamagotchi/pull/32) |
+| 12b | ✅ Built. A follow-up fix is open | [§ 16](#16--updates-over-the-internet-milestone-12) | [12b](#12b-download-install-and-roll-back) | [#33](https://github.com/Joseph5105/Custom-Tamagotchi/pull/33), [#35](https://github.com/Joseph5105/Custom-Tamagotchi/pull/35) (open) |
+| 12c | ⬜ Planned | [§ 16](#16--updates-over-the-internet-milestone-12) | [12c](#12c-install-from-the-page) | — |
+| 13a | ✅ Settled: voice moves to M15 | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [13a](#13a-spike-can-the-buzzer-speak-) | — |
+| 13b | 🟡 In review | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [13b](#13b-the-message-trip-and-its-storage) | [#34](https://github.com/Joseph5105/Custom-Tamagotchi/pull/34) (open) |
+| 13c | ⬜ Planned | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [13c](#13c-the-composer-the-bubble-read-receipts) | — |
+| 14a | ⬜ Planned | [§ 18](#18--ready-to-give-milestone-14-planned) | [14a](#14a-quiet-hours-and-at-in-utc) | — |
+| 14b | ⬜ Planned | [§ 18](#18--ready-to-give-milestone-14-planned) | [14b](#14b-setup-with-only-her-wi-fi) | — |
+| 14c | ⬜ Planned | [§ 18](#18--ready-to-give-milestone-14-planned) | [14c](#14c-the-dress-rehearsal) | — |
+| 15a | ⬜ Planned, waits for the SPK2 Hat | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15a](#15a-sound-through-the-spk2-hat) | — |
+| 15b | ⬜ Planned | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15b](#15b-voice-messages) | — |
+
+<a id="color-key"></a>
+
 
 **Color key used in every diagram**
 
@@ -24,7 +113,9 @@ This document has three parts:
 
 ---
 
-# Part A: How It Works Today
+# Part A: The System as Built
+
+Sections 1 to 16 describe what runs on the Stick and the page now: the toolchain, the hardware, the code, and the decisions behind them. A few steps inside § 16 (12c) are not built yet. The [milestone status](#milestone-status) table says which.
 
 ## 1. 🗺️ The Big Picture
 
@@ -291,7 +382,6 @@ Since M8 the Stick uses the `min_spiffs.csv` table that ships with the ESP32 Ard
 
 ---
 
-# Part B: Proposed Design (milestones 3–15)
 
 ## 6. 🎯 Goals and Constraints
 
@@ -643,7 +733,7 @@ Every request crosses a few feet of air and never leaves the room.
 
 Either of the other two can be added later. The pet only sees the action queue, so changing how requests arrive doesn't change `pet` or `main`.
 
-## 13. 🎬 Action Animations (milestone 9, planned)
+## 13. 🎬 Action Animations (milestone 9)
 
 Today an action plays a jingle and a 200 ms hop. Milestone 9 gives each action a short scene with props. A fish drops in for Feed, and a ball is thrown for Play. The stats still change the moment the action starts, so the scene is only a picture.
 
@@ -705,7 +795,7 @@ extern const Scene SCENES[];  // in Action order, then REFUSED
 
 **New test hook.** `s` prints the canvas as run-length-encoded lines between `[shot begin]` and `[shot end]`. `tools/shot.py` turns them into a 135×240 PNG. The shot's header names the scene and its time, so a check can compare the picture with `sceneAt()`. `[state]` gains `scene=<name|none>` and `fps=`, the redraws in the last second.
 
-## 14. 🌍 Online Play (milestone 10, planned)
+## 14. 🌍 Online Play (milestone 10)
 
 Milestone 10 lets you open the pet's page from anywhere, not only on the Stick's own network. It uses two free services and no server code.
 
@@ -785,7 +875,7 @@ In 10a, Online joins and sets the clock, with no broker yet. A join that fails w
 
 **Measured before the plan.** A throwaway build linked `WiFiClientSecure`, `PubSubClient` 2.8, station Wi-Fi, and `configTzTime()` into the M8 firmware. Flash grew 129,864 B (1,221,747 to 1,351,611 B, 62.1 % to 68.7 % of the app slot), and static RAM grew 868 B. Still unmeasured: the heap that a live TLS connection takes, which needs a real network (§ 19).
 
-## 15. 🛡️ Security Hardening (milestone 11, planned)
+## 15. 🛡️ Security Hardening (milestone 11)
 
 Milestone 11 fixes what the security scan of `main` (d4c15ba, 2026-12-17) found. It comes first, before the update system and the messages, because both of them add new ways in. The scan found nothing critical and no dependency with a known flaw that an attacker can reach in this build. These are the gaps, worst first.
 
@@ -802,6 +892,8 @@ Milestone 11 fixes what the security scan of `main` (d4c15ba, 2026-12-17) found.
 
 **Accepted, not fixed.** The NVS keeps the home Wi-Fi password and the `stick` login in plain text, and the build has no flash encryption or secure boot. Anyone holding the Stick and a USB cable can read them with `esptool`. Flash encryption and secure boot burn eFuses for good, need a custom ESP-IDF build because the Arduino libraries come precompiled, and rev v1.1 silicon can still be glitched around them (CVE-2019-15894, CVE-2019-17391). The cheaper defense: put the Stick on a guest Wi-Fi network, and change the `stick` password if the Stick is lost. Also accepted: plain NTP and DNS (TLS rejects a spoofed broker, and a spoofed clock can't age the pet), and certificate dates going unchecked (`CONFIG_MBEDTLS_HAVE_TIME_DATE` is off in the framework).
 
+<a id="broker-rules"></a>
+
 **The broker rules (the operator sets these in the EMQX console, Access Control → Authorization).**
 
 | User | Allow publish | Allow subscribe | Everything else |
@@ -810,7 +902,78 @@ Milestone 11 fixes what the security scan of `main` (d4c15ba, 2026-12-17) found.
 | `phone` | `tama/+/action`, `tama/+/msg` (M13) | `tama/+/state`, `tama/+/online` | Deny |
 | `her` (M14) | Same as `phone` | Same as `phone` | Deny |
 
+**The same rules as a flow.** In the first two diagrams, each solid arrow is an Allow row of the table. Every topic is `tama/+/…`, where `+` stands for any one Stick id. [The paragraph after the diagrams](#why-plus) says why the rules use `+` and not the id.
+
+The page's actions and notes go from `phone` (and `her`) to the Stick:
+
+```mermaid
+flowchart LR
+    subgraph PAGE["📱 The page"]
+        PHONE["phone"]
+        HER["her (M14)"]
+    end
+    ACT["tama/+/action"]
+    MSG["tama/+/msg (M13)"]
+    STICK["🟧 stick"]
+    PAGE -- publish --> ACT
+    PAGE -- publish --> MSG
+    ACT -- subscribe --> STICK
+    MSG -- subscribe --> STICK
+
+    classDef out fill:#6b21a8,stroke:#c084fc,color:#fff
+    classDef svc fill:#1e3a8a,stroke:#60a5fa,color:#fff
+    classDef brain fill:#c2410c,stroke:#fdba74,color:#fff
+    class PHONE,HER out
+    class ACT,MSG svc
+    class STICK brain
+```
+
+The Stick's state and online flag go the other way:
+
+```mermaid
+flowchart LR
+    STICK["🟧 stick"]
+    STATE["tama/+/state"]
+    ONLINE["tama/+/online"]
+    subgraph PAGE["📱 The page"]
+        PHONE["phone"]
+        HER["her (M14)"]
+    end
+    STICK -- publish --> STATE
+    STICK -- publish --> ONLINE
+    STATE -- subscribe --> PAGE
+    ONLINE -- subscribe --> PAGE
+
+    classDef out fill:#6b21a8,stroke:#c084fc,color:#fff
+    classDef svc fill:#1e3a8a,stroke:#60a5fa,color:#fff
+    classDef brain fill:#c2410c,stroke:#fdba74,color:#fff
+    class PHONE,HER out
+    class STATE,ONLINE svc
+    class STICK brain
+```
+
+`her` gets the same four rows as `phone`, so both diagrams draw them as one box. The All Users rule, `#` Deny, refuses everything that no user row allows, because the console checks a user's own rows first. So `stick` can't send an action, and `phone` can't publish a fake state:
+
+```mermaid
+flowchart LR
+    STICK["🟧 stick"] -- "publish tama/+/action" --x DENY
+    PHONE["📱 phone or her"] -- "publish tama/+/state" --x DENY
+    DENY["🛑 All Users: # Deny<br/>no user row allows it,<br/>so the broker refuses"]
+
+    classDef out fill:#6b21a8,stroke:#c084fc,color:#fff
+    classDef brain fill:#c2410c,stroke:#fdba74,color:#fff
+    classDef power fill:#991b1b,stroke:#f87171,color:#fff
+    class PHONE out
+    class STICK brain
+    class DENY power
+    linkStyle 0,1 stroke:#f87171,stroke-width:2px
+```
+
+<a id="why-plus"></a>
+
 The rules use `+`, not the Stick's id, for three reasons. The page finds the Stick by subscribing to `tama/+/online`, so `phone` and `her` need the wildcard. `online_check.py` and `page_check.py` run on throwaway ids, which rules naming the real id would refuse. And one broker serves one Stick, so `+` lets no login reach anything more.
+
+<a id="setting-the-broker-rules"></a>
 
 **Setting them, step by step.** EMQX Serverless can't switch to deny-by-default with one click, so the last step adds a rule that denies everything the others don't allow. The console checks a user's own rules before the All Users rules.
 
@@ -839,7 +1002,7 @@ If the page or the Stick stops working after step 4, delete the All Users rule. 
 
 **Keeping it fixed.** From 2026-12-17 every change passes a security check: `tools/security-check.py` runs in CI (the `security` job), and each PR answers the seven questions in verify-tamagotchi's `features/security.md` with evidence. Every milestone block from 12a on has a box for it.
 
-## 16. 📦 Updates Over the Internet (milestone 12, planned)
+## 16. 📦 Updates Over the Internet (milestone 12)
 
 Milestone 12 lets a new firmware reach the Stick without a USB cable. GitHub builds and signs it, GitHub Pages hosts it next to the page, and the Stick downloads it when you tap **Install** on the page. USB flashing still works and stays the way back from anything.
 
@@ -895,6 +1058,12 @@ The signed bytes are one line, `tama-fw <version> <size> <sha256>\n`, so the Sti
 `pages.yml` also runs when a release is published. It copies the newest release's two files into `_site/fw/`, so the page and the firmware publish together from one site. Pages allows 1 GB, and each image is about 1.4 MB.
 
 **Space.** The two 1.875 MB app slots that M8's `min_spiffs` table made are exactly OTA's slots, so nothing moves. The firmware is 1.35 MB (68 %). The update code adds an estimated 25 KB (a guess: HTTPClient, `Update`, and the PSA ECDSA verify). 12a measured the parser and the PSA check together at about 3.5 KB in the test build, so the guess is mostly HTTPClient and `Update`.
+
+---
+
+# Part B: Plans, Not Built Yet
+
+Sections 17 to 19 cover what is designed but not built: notes from the phone (M13), the gift (M14), voice (M15), and the open risks and questions.
 
 ## 17. 💌 Messages from the Phone (milestone 13, planned; voice in milestone 15)
 
@@ -993,9 +1162,11 @@ The Stick is going to someone far away. After that, nobody can plug it into this
 
 ---
 
-# Part C: Milestone Plan
+# Part C: Milestone Plan and Records
 
 Each milestone ends in a state you can check. "Native" tests run on the Mac with `pio test -e native` (a new env added in M4). "Device" means the `verify-tamagotchi` skill drives the real Stick.
+
+## The Done-when table
 
 | # | Builds | New / changed modules | Done when |
 |---|---|---|---|
@@ -1027,12 +1198,18 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 | **15a** | Sound through the SPK2 Hat | `sound`, `settings` | Device: with the Hat on, jingles and a test clip play through it, and with it off they play on the buzzer. The operator listens |
 | **15b** | Voice messages | `messages`, `data/app.js`, `anim`, `pet_screen` | Live: a recording on the Pages URL plays on the Stick through the Hat, with the Talk beat. The operator listens |
 
+## Notes from milestones 3a to 8
+
+### 3a. Screen interface and shared canvas
+
 **Notes from 3a.** Where the code differs from the design above, and why:
 
 - `Settings` values and `loadSettings()`, `saveSettings()` and `applySettings()` stay in `src/settings.cpp`, apart from the Settings screen. `storage` takes over the NVS part in M5.
 - `main` plays the screen-change tone. The Settings screen prints `Open settings` in `enter()` and `Close settings` in `exit()`, so serial output keeps its old order.
 - `printState()` (the `[state]` line) lives in `settings_screen.cpp`, because that screen owns the `sel=` cursor it reports. Later milestones that append fields can move it to `main`.
 - `displayBegin()` also sets the portrait rotation. The pet screen draws the kitten 3 px from the left edge, where the old 128 px canvas put it.
+
+### 3b. Action bar
 
 **Notes from 3b.**
 
@@ -1045,6 +1222,8 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 - The kitten's top edge moved from y = 40 to y = 36. Its lowest bob now ends at y = 198, 3 px above the 38 px bar, and a hop lifts it to y = 24. A `static_assert` in `pet_screen.cpp` checks the fit.
 - `printState()` moved to `main.cpp`, as the 3a notes planned. Each screen exposes one getter for its field: `settingsSelName()` and `petBarName()`.
 - The icons are 10×10 pixel art in `sprites.h`, drawn ×2: a rice ball, a ball, a sponge with bubbles, "Zz", and a bar chart. The selected icon gets an orange outline, and its name shows above the row.
+
+### 4. Stats and decay
 
 **Notes from 4.**
 
@@ -1072,6 +1251,8 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 - `[env:native]` uses `test_build_src = yes` and `build_src_filter = -<*> +<pet.cpp>`, so it compiles only `pet.cpp`. Every other file in `src/` includes M5Unified. This keeps the § 8 layout (`include/pet.h`, `src/pet.cpp`) instead of moving the pet into `lib/`. `default_envs = m5stick-c` keeps a plain `pio run` from building the native env, which has no `main()`. It also stops `pio run -t upload` from flashing both device builds in turn.
 - `test/test_pet/` has 21 tests: 17 examples of the rules, and one property test per invariant. Each property test runs 300 random pets through 100 random ticks and actions, with a fixed xorshift seed.
 
+### 5. Save and RTC catch-up
+
 **Notes from 5.**
 
 - Risk 1 came first and needed no build change (§ 19). The RTC had never been set. Set clock writes it, and `clock` counts a failed read or the BM8563's voltage-low flag as "no RTC time".
@@ -1086,6 +1267,8 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 - The info area of Settings shows the date (or "no RTC"), and its Time row went away, since the Time item shows it.
 - Free heap with Settings open: 229 KB before M5, 228 KB after. Flash use grew 5.9 KB (542,463 to 548,343 B, 42% of the app slot) and static RAM 72 B.
 
+### 6. Dim, screen off, deep sleep, timer wake
+
 **Notes from 6.**
 
 - `power` (`src/power.cpp`) drives the hardware. Its rules live in `include/idle.h`, plain C++ with 12 native tests: dim at 30 s, off at 60 s, deep sleep at 5 minutes without a press, and never on USB. Each loop, `main` calls `powerUpdate()` before the screens. While the screen is off, `main` skips the screen's `update()`, so nothing draws to a dark panel.
@@ -1099,6 +1282,8 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 - Measured on USB with the battery full (`bat_ma=0` throughout), about one `[state]` a second from a fresh boot, on the pet screen at 60 % brightness: the AXP192 saw a median of 52.5 mA awake (45 to 68, n = 32), 36 mA dim (33 to 59, n = 31), and 31 mA off (29 to 50, n = 33). The meter takes instant samples, so the spread follows the canvas pushes and the beeps. Off still costs about 31 mA, which is the ESP32 running its loop at 240 MHz with the panel and backlight off, so the 4 minutes between off and sleep cost about 2 mAh on battery (inferred). Deep sleep's current can't be read: the ESP32 that reads the meter is asleep. Evidence: `.claude/verify-evidence/power-draw-20261213-230847.log` and `power_draw.py` beside it (local).
 - Free heap with Settings open: 228 KB before M6, 226 KB after. Flash use grew 13.7 KB (548,339 to 561,995 B, 43 % of the app slot), mostly ESP-IDF's sleep code, and static RAM 296 B.
 - Needs a person: button A waking the Stick from deep sleep (the hook can't drive GPIO 37), the look of dim and off and the dark timer wake, the beep, and a night's battery drain.
+
+### 7. Evolution and jingles
 
 **Notes from 7.**
 
@@ -1122,6 +1307,8 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 - Free heap with Settings open: 226 KB before M7 and after. Flash use grew 2.1 KB (561,995 to 564,139 B, 43 % of the app slot), and static RAM 32 B.
 - Needs a person: hearing the jingles (hatch, evolve, care, and each action) and seeing each form and Stats' "Adult (form)". Also whether the adult cut-offs and 12 hours to sickness feel right.
 
+### 8. Wi-Fi companion app
+
 **Notes from 8.**
 
 - `net` (`src/net.cpp`) owns the radio and the web server. As § 12 decided, it is the built-in synchronous `WebServer`: `netUpdate()` calls `handleClient()` each loop, which answers at most one request. There is no async server and no extra task, so `PetState` keeps one writer. The rules a test can reach (the POST body parser, the action queue, the answers, the pet as JSON) are plain C++ in `web_api.cpp`, with 11 native tests in `test/test_web/`.
@@ -1140,10 +1327,12 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 - Test hook: `w` posts `{"action":"feed"}` through the POST handler, without the radio. `[state]` gained `wifi=`, `ip=`, `sta=`, `heap=`, and `heap_min=`. New recipes: `wifi-toggle`, `wifi-sleep`, and `web-action`. The HTTP side has its own script, `web_check.py`, since it needs the Mac on the Stick's network.
 - Needs a person: the page on a phone (its layout, stats that match the Stick, the buttons), the Settings rows with Wi-Fi on, and whether the pet screen should show that Wi-Fi is on.
 
+### The test hook
+
 **The test hook grows with the design.** In the `m5stick-c-test` build, `?` prints the pet stats as well, and `t` calls `petTick(pet, 60)`. Testing a day of decay takes seconds, and it runs the same code path as real time. Both are built (M4). M5 added `n`, a new pet as at a first boot, so recipes don't depend on the saved pet, and `[state]` fields `epoch=`, `clock=rtc|millis`, `last=` (the pet's last tick), and `board=`. `regress.py` copies the NVS before its recipes and writes it back after, so the user's pet returns. M6 added `f` (power's timers in seconds) and `u` (act unplugged), and `[state]` fields `power=`, `usb=`, `usb_ma=`, and `bat_ma=`. M7 added `m` (`petTick(pet, 1)`, to hatch an egg and land on a birthday), and `[state]` fields `form=`, `sound=` (a melody playing), `bob_ms=`, and `loop_ms=`. M8 added `w` (a web Feed through the POST handler), and `[state]` fields `wifi=`, `ip=`, `sta=` (devices joined), `heap=`, and `heap_min=`. 9a added `s` (a screenshot, which `tools/shot.py` turns into a PNG), and `[state]` fields `scene=` and `fps=` (canvas pushes in the last second). 10a added `h` (a home setup through the setup handler), `wifi=off|local|online`, and `clock=ntp`.
 
 
-### Plan for milestones 9 and 10
+## Plan for milestones 9 and 10
 
 Six pull requests in two independent chains. Each one is one change with its own evidence. Nothing here is built yet. Every PR waits for the operator's review before it merges, because each one changes what you see or do.
 
@@ -1162,7 +1351,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 **Before 10b, you set up the broker.** Create a free EMQX Cloud Serverless deployment and the `stick` and `phone` credentials. Put the `phone` credential in `.claude/online.env` (git-ignored), so the check scripts can publish and subscribe. You type your home Wi-Fi password into the Stick's setup page yourself. It never goes into a file or a chat.
 
-#### 9a. Screenshot hook (no visible change)
+### 9a. Screenshot hook (no visible change)
 
 - [x] Depends on: M8.
 - [x] Edits: `src/input.cpp`, `src/display.cpp` (dump the canvas), `src/main.cpp` (`scene=` and `fps=` in `[state]`), new `tools/shot.py`, the `verify-tamagotchi` skill.
@@ -1184,7 +1373,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 - Regress. All 24 lines pass at 9202fac (`regress-20261216-225651.log`): the 22 recipes with the new `shot-pet`, then `restore` and `restore-pet`, which reads "the user's pet, 13 min older". In that run `shot-pet` took 0.30 s, with `loop_ms` 34 before the shot, 260 across it, and 34 a second after. An earlier run at the same commit was stopped by hand during the power recipes. Its NVS copy was written back with esptool (hash verified) before the run above started.
 - NVS. The run's start copy has sha1 `d07722f9adce14f7a79ec0e2a83b4ce1d59f829a`. The partition read back after the run has sha1 `15cda3cc67270c76eec0481749458fc0340010f4`. They differ because `restore-pet` boots the Stick after the write-back, and that boot saves the pet caught up 13 minutes. NVS writes the new entry to a fresh slot, so 5,916 bytes differ from offset 0x2000 on. `restore-pet` checks the content: the settings are equal, the stage is the same, and the last tick moved exactly 60 s for each minute lived.
 
-#### 9b. Scene engine and the Feed scene
+### 9b. Scene engine and the Feed scene
 
 - [x] Depends on: 9a.
 - [x] Edits: new `include/anim.h` and `src/anim.cpp`, `src/screens/pet_screen.cpp`, `include/sprites.h` (the fish, the bones, the heart, `PROP_PALETTE`, and the face overrides), `src/main.cpp` (hold web actions during a scene), new `test/test_anim/`, `platformio.ini` (native filter), a new recipe `scene-feed`.
@@ -1208,7 +1397,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 - Frames for the review, from the Stick: a Baby 348 and 876 ms in, a Child 640 ms in and a Teen 614 ms in (`scene-feed-*-20261217-0016*.png`, local). They match the storyboard. Motion, the fall's feel, and the Eat jingle with the scene need the operator's eye.
 - NVS. The run's start copy has sha1 `a9382f21bb2130446916e473f6702d75caeea7ab`, and the partition read back after it `5e5ea78ad33ab3d28f695e078e26fbdc404dbd09`. They differ for the reason in 9a's notes: `restore-pet` boots after the write-back, and that boot saves the pet caught up 14 minutes. `restore-pet` checked the content.
 
-#### 9c. The other scenes
+### 9c. The other scenes
 
 - [x] Depends on: 9b.
 - [x] Edits: `src/anim.cpp` (the `SCENES` rows), `include/sprites.h` (the props), `test/test_anim/`, recipes `scene-play`, `scene-clean`, `scene-sleep`, `scene-medicine`, and `scene-refused`.
@@ -1231,7 +1420,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 - Perf. Every scene drew 38 or 39 `fps` with `loop_ms` 34 or 35 (Refused measured across three queued, 1.3 s in). The normal build grew 1,824 B of flash (1,223,575 to 1,225,399 B) and 0 B of RAM (56,796 B). The test build is 1,226,731 B and 57,204 B.
 - NVS. The run's start copy has sha1 `4da52c65be13c1f5180039d47c715259a25c91ad`. `restore-pet` checked the content: the user's pet, 16 min older.
 
-#### 10a. Wi-Fi modes, home Wi-Fi setup, and the clock
+### 10a. Wi-Fi modes, home Wi-Fi setup, and the clock
 
 - [x] Depends on: M8.
 - [x] Edits: `include/settings.h` and `src/settings.cpp` (`WifiMode`), `src/screens/settings_screen.cpp`, `src/storage.cpp` (the `wifimode` key, its migration, and the setup keys), `src/net.cpp` (station mode, `POST /api/setup`), `src/web_api.cpp` (the setup body parser), `src/clock.cpp` (NTP), `data/index.html` and `data/app.js` (the setup form), `test/test_web/`, recipes `wifi-modes` and `ntp`. As built, `src/settings.cpp` needed no change, and NTP sits in `src/net.cpp` and `src/main.cpp` (Notes from 10a).
@@ -1266,7 +1455,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 - The operator's pet. Before any flash, the NVS was copied once and kept read-only. Its sha1 is `11aebf17f2c6bf5b05b415e7cbcc262946dae78f`. Each time this work put it back, the last time with the normal build flashed, a read before any boot gave the same sha1. `regress.py` and `web_check.py` restore the copy they take at their own start, and each of their read-backs matched that copy.
 - Needs a person: setup from a phone, the Settings rows in each mode, and the real join, NTP, and joined heap on the operator's home Wi-Fi.
 
-#### 10b. The MQTT link
+### 10b. The MQTT link
 
 - [x] Depends on: 10a, and the broker from the step above. The broker is EMQX Cloud Serverless, since HiveMQ Cloud Serverless was retired.
 - [x] Edits: `src/net.cpp` (the client, the topics, and the reconnect backoff), `include/net.h`, `src/main.cpp` (the check-in on a timer wake), `src/web_api.cpp` (`at` in the state JSON), `platformio.ini` (`PubSubClient`), the DigiCert Global Root G2 certificate (`include/broker_ca.h`), `test/test_web/`, new `online_check.py` in the skill. Also `src/storage.cpp` (the id's key) and `src/input.cpp` (the hook's `q`).
@@ -1297,7 +1486,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 - Flash use grew 96,124 B (1,237,671 to 1,333,795 B, 67.8 % of the app slot, bar 75 %), and static RAM 512 B (57,164 to 57,676 B). The throwaway prototype measured +129,864 B over M8 for TLS, `PubSubClient`, station Wi-Fi, and NTP. 10a already paid 15,924 B for station Wi-Fi and NTP, which leaves about 114 KB for the rest. This build adds 96 KB (inferred: 10a reaches the radio through ESP-IDF calls rather than the `WiFi` class the prototype used).
 - The operator's pet. Before any flash, this work copied the NVS (sha1 `f6586cc666e999af8962cae026e9284dddedbe79`). Each script restored its own copy and read it back before any boot with the same sha1: `29e1a201…` and `bb6c1149ba871dd2e4c201afa38fbda670452bba` (regress), and `c6c714567836e3884bc50c157c864f218a83a0b7` (web_check). The pet came back each time, older by the minutes the runs took. The Stick ends on the normal build, and it boots with `Pet: loaded`.
 
-#### 10c. The page online
+### 10c. The page online
 
 - [x] Depends on: 10b.
 - [x] Edits: `data/app.js` (the transport choice, the MQTT transport, and the credential form), `data/index.html`, new `web/mqtt.min.js` (a pinned copy, not in the firmware), new `.github/workflows/pages.yml`, `README.md`. Also new `page_check.py` and `features/online-page.md` in the skill.
@@ -1327,7 +1516,9 @@ The two chains branch from M8 and touch different files, except for small edits 
 
 ---
 
-#### 11a. A patched MQTT library
+## Milestone 11
+
+### 11a. A patched MQTT library
 
 - [x] Depends on: main (M10).
 - [x] Edits: new `lib/PubSubClient/` (2.8, plus a length check in `loop()`), `platformio.ini` (drop it from `lib_deps`), new `test/test_mqtt_frame/` with a stub `Client`, and an AddressSanitizer flag on the native env. Also `test/test_anim/` (Notes from 11a).
@@ -1350,7 +1541,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 - Flash grew 24 B (1,346,495 to 1,346,519 B, 68.5 % of the app slot). Static RAM is unchanged (57,684 B).
 - The operator's pet. Before any flash, the NVS was copied (sha1 `d04cce6a510c2ba084248a7b990ee2aea0f817ab`). Each script restored its own copy and read it back with the same sha1. Last, with the normal build flashed, the first copy went back and read back with sha1 `d04cce6a510c2ba084248a7b990ee2aea0f817ab` before any boot. The Stick boots with `Pet: loaded, caught up 35 min`, joins the home Wi-Fi, and prints `MQTT: up` in 1,449 ms, so the phone page keeps working. Every copy was deleted.
 
-#### 11b. Setup confirmed on the Stick
+### 11b. Setup confirmed on the Stick
 
 - [x] Depends on: 11a.
 - [x] Edits: `net` (the prompt, the request checks, the body deadline), `web_api` (the checks as pure functions), `screens/settings_screen` (New Wi-Fi password), `data/app.js` ("Press A on the Stick to save", and the `X-Tama` header). As built, also a new `screens/setup_prompt.cpp`, `main` (the question over any screen), `power` (`powerKeepAwake()`), `input` (`y`, and `n` as B at the question), `data/index.html` (`autocapitalize="off" spellcheck="false"` on every login and setup field, moved up from 11c), new `test/test_http/`, and `regress.py`'s `ntp` recipe (Notes from 11b).
@@ -1372,7 +1563,7 @@ The two chains branch from M8 and touch different files, except for small edits 
 - Flash fell 15,636 B (1,346,519 to 1,330,883 B, 67.7 % of the app slot), mostly `WebServer`. Static RAM grew 2,160 B (57,684 to 59,844 B), the request buffer and the reply.
 - **Fixes after review (2ab1ab1).** (1) `netUpdate()` runs before the buttons are read, so a POST and an A press in the same loop saved the setup before its question had drawn. `SetupPrompt` now keeps `shown_`. `answer()` does nothing until the prompt screen calls `show()` after its first draw, and each new setup starts unshown. `setup-confirm` sends `ha` at once, so the `a` lands in the loop after the POST. The 1469d02 test build saved on it, and this one ignores it. (2) Two `Origin` headers already got 403 in `parseHead()`, but only "ours, then another" was tested. Now "another, then ours" and "ours twice" are tested too, and dropping the rule fails the test. (3) `SETUP_BODY_MAX` is computed from the field limits with every byte as `%XX`: 3 × 301 + 32 = 935. At 256, a long but valid form got 413. The request buffer is `HEAD_MAX + SETUP_BODY_MAX`, so it grows with the limit (+680 B static RAM, +88 B flash in the normal build). (4) The first draw after a timeout beeps again, since a new setup starts unshown. Native tests: 137. `web_check.py --join` passed every setup and Origin check. Its three heap-floor checks failed with `heap_min` 57,468 B: the Stick booted Online and `MQTT: up` came before the switch to Local, a known flake that fails on the base build too.
 - The operator's pet. Before any flash, the NVS was copied (sha1 `4c1b6d2b23bee0110aa64b84e8828535b54ea86d`). Each script restored its own copy and read it back with the same sha1. An early `regress.py` run crashed on a script bug before its restore. Last, with the normal build flashed, the first copy went back and read back with sha1 `4c1b6d2b23bee0110aa64b84e8828535b54ea86d` before any boot. The Stick boots with `Pet: loaded, caught up 55 min`, joins the home Wi-Fi in 2,997 ms, and prints `MQTT: up` in 1,156 ms. Every NVS copy was deleted. Your own saved setup is untouched. A new setup from the page now needs A on the Stick.
-#### 11c. WPA3, the page's CSP, broker rules
+### 11c. WPA3, the page's CSP, broker rules
 
 - [x] Depends on: 11b.
 - [x] Edits: `net` (WPA2/WPA3 transition, PMF capable), `data/index.html` (CSP, referrer), `.github/workflows/*.yml` (actions pinned to SHAs), `.github/dependabot.yml`, `online_check.py` (the rule checks). As built, the frame-buster lives in `data/app.js`, since the CSP allows no inline script, and `autocapitalize="off"` had landed in 11b. Also `page_check.py` (`page-csp`, `page-framed`, the style hash) and `web_check.py` (`ap-wpa3`).
@@ -1393,6 +1584,8 @@ The two chains branch from M8 and touch different files, except for small edits 
 - The operator's pet. Before any flash, the NVS was copied (sha1 `8beecd0178fae1ef3fa928b501d21d69d4c4ada1`). Each script restored its own copy, and that first copy went back with the same sha1 before the Stick was freed for the rebase. After rebasing onto 11b's review fixes (`46a3afe`), it was copied again (sha1 `1670643b0cfcf8718f43def8fef49d3b851bea4d`), the normal build flashed, and the copy written back and read back with the same sha1 before any boot. The Stick booted with `Pet: loaded, caught up 4 min` and `MQTT: up` in 1,147 ms. Every NVS copy was deleted. On the rebased head, native passed 137 of 137, `page_check.py` 14 of 14, and `online_check.py` 16 PASS with 9 NOT SET. `web_check.py --join` ran before the rebase.
 
 
+### The heap-floor fix
+
 **Notes from the heap-floor fix.** `web_check.py --join` failed its three 60 KB heap checks whenever the Stick booted Online first (56,384 to 57,468 B, on 11b's and 11c's builds alike). Three causes, each measured on the Stick:
 
 - **`heap_min` was a lifetime low.** It still held Online's TLS handshake after the switch to Local. It now counts from the last Wi-Fi mode change (`heap_caps_monitor_local_minimum_free_size_start()`), and each change prints `Heap: <mode> lowest <bytes>` for the mode it leaves, teardown included. `web_check.py`'s `online-heap` holds that Online line to the floor, and `online_check.py`'s `heap_min` covers the whole Online window. `[state]` gained `heap_block=`, the largest free block.
@@ -1401,7 +1594,9 @@ The two chains branch from M8 and touch different files, except for small edits 
 - **Online's low was the handshake with the speaker allocated.** The first beep after a boot keeps about 13.8 KB for the speaker (93,296 to 79,500 B, still there after Settings closes), and web_check's first press beeps before the connect. With 8 frame buffers the handshake still went to 60,296 to 61,420 B (3 runs). Four static receive buffers in place of 8 (`WIFI_RX_BUFFERS`) give back 9.2 KB in both modes: 70,888 to 71,472 B (3 runs), and the connect took 1.29 to 1.58 s against 1.18 to 1.42 s.
 - After the fix, booted Online: Online lowest 69,024 B, Local with the Mac joined 91,336 B (bad requests and the burst), 84,600 B through the flood, GET 200 after it. `web_check.py --join` passed all 19 checks, `web-flood-heap` and `online-heap` new. The floor stays 60 KB.
 
-#### 12a. Versions and signed manifests
+## Milestone 12
+
+### 12a. Versions and signed manifests
 
 - [x] Depends on: 11c.
 - [x] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
@@ -1439,7 +1634,7 @@ Optional, and stronger. These two keep the key away from anything but a release 
 6. Move the secret into an environment. In the repo's Settings > Environments, open `release` (`release.yml` creates it the first time a tag runs, or make it with New environment). Under Deployment branches and tags, pick Selected branches and tags, and add a tag rule for `v*`. Add `FW_SIGNING_KEY` there as an environment secret, then delete the repository secret. The signing job already runs in `release` for a tag, so only a `v*` tag can reach the key, and a pull request or a branch never can.
 7. Only you make tags. In Settings > Rules > Rulesets, add a New tag ruleset: enforcement Active, target tags matching `v*`, and turn on Restrict creations, Restrict updates, and Restrict deletions. Add yourself (Repository admin) to the bypass list. Then nobody else with write access can push a `v*` tag and start a release.
 
-#### 12b. Download, install, and roll back
+### 12b. Download, install, and roll back
 
 - [x] Depends on: 12a.
 - [x] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
@@ -1460,7 +1655,7 @@ Optional, and stronger. These two keep the key away from anything but a release 
 - **The heap.** Online with MQTT up: `heap_min` 81.7 KB. During the download, with MQTT dropped, the lowest point is the TLS handshake. To GitHub's CDN (an RSA chain): 62.9, 63.4, 63.6, 64.0 and 66.8 KB while connecting, and 72.4 to 72.5 KB while downloading. To the rig (one ECDSA certificate): 80.8 to 84.6 KB connecting, 77.6 to 80.3 KB downloading. The largest block stayed 40,948 B. The first run read 58.9 KB, under the floor, when the 2 KB buffer was allocated before the handshake. Moving it after the handshake is the fix above. The margin over the floor is 3 to 7 KB, about what MQTT's own handshake keeps (Notes from the heap-floor fix). If it shrinks, the next step is risk 11's fallback: download right after a reboot, before the canvas (64.8 KB) exists.
 - **Cost.** The normal build grew 34,528 B (1,332,467 to 1,366,995, measured against `main` babef9d), 69.5 % of the slot. Section 16 guessed 25 KB.
 
-#### 12c. Install from the page
+### 12c. Install from the page
 
 - [ ] Depends on: 12b.
 - [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
@@ -1468,13 +1663,15 @@ Optional, and stronger. These two keep the key away from anything but a release 
 - [ ] You do: push the first tag (`v1.3.0`). That publishes a release, which is a deploy, so it's yours to start.
 - [ ] Live: the Done-when row, with no USB cable.
 
-#### 13a. Spike: can the buzzer speak? ✅
+## Milestone 13
+
+### 13a. Spike: can the buzzer speak? ✅
 
 - [x] Builds: a throwaway build (`spike/m13a-buzzer-voice`, 656edd7) that plays one phrase in 8 versions. A plays, B moves on.
 - [x] Device: each version plays its full 2.86 s (2,842 to 2,857 ms), and the loop never pauses more than 3 ms (`m13a-timing.log`).
 - [x] Review: the operator heard every version as too quiet, the jingles as loud, and chose the SPK2 Hat (§ 17). The pet was back on the normal build, online, right after.
 
-#### 13b. The message trip and its storage
+### 13b. The message trip and its storage
 
 - [ ] Depends on: 11a.
 - [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
@@ -1482,7 +1679,7 @@ Optional, and stronger. These two keep the key away from anything but a release 
 - [ ] Unit: the reassembly cases in the Done-when row.
 - [ ] Device: new `msg_check.py` sends a note as the page would, with the `phone` login, to the real Stick.
 
-#### 13c. The composer, the bubble, read receipts
+### 13c. The composer, the bubble, read receipts
 
 - [ ] Depends on: 13b.
 - [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
@@ -1492,7 +1689,9 @@ Optional, and stronger. These two keep the key away from anything but a release 
 - [ ] Perf: drawing a note on the Stick takes under 100 ms.
 - [ ] Review: the operator sends a note with stickers and reads it on the Stick.
 
-#### 14a. Quiet hours and `at` in UTC
+## Milestone 14
+
+### 14a. Quiet hours and `at` in UTC
 
 - [ ] Depends on: 11c.
 - [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
@@ -1501,7 +1700,7 @@ Optional, and stronger. These two keep the key away from anything but a release 
 - [ ] Device: the `t` hook warps into and out of quiet hours. `[state]` gains `quiet=0|1`.
 - [ ] Live: `page_check.py` runs the page with a time zone 8 h from the fake Stick's and checks "last seen".
 
-#### 14b. Setup with only her Wi-Fi
+### 14b. Setup with only her Wi-Fi
 
 - [ ] Depends on: 14a.
 - [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
@@ -1510,7 +1709,7 @@ Optional, and stronger. These two keep the key away from anything but a release 
 - [ ] Device: `web_check.py` sends a setup with only `ssid`, `pass`, and `tz`, and the Stick reaches the broker with the saved login. New egg is held, and the `[state]` after it shows `stage=Egg` with the same `wifi=`.
 - [ ] Live: `online_check.py` logs in as `her`.
 
-#### 14c. The dress rehearsal
+### 14c. The dress rehearsal
 
 - [ ] Depends on: 12c, 13c, 14b.
 - [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
@@ -1519,7 +1718,9 @@ Optional, and stronger. These two keep the key away from anything but a release 
 - [ ] Review: the giver signs off. Then it's ready to wrap.
 
 
-#### 15a. Sound through the SPK2 Hat
+## Milestone 15
+
+### 15a. Sound through the SPK2 Hat
 
 - [ ] Depends on: the Hat arriving, and 14b.
 - [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
@@ -1527,7 +1728,7 @@ Optional, and stronger. These two keep the key away from anything but a release 
 - [ ] Device: the Done-when row. The test build stays silent on both.
 - [ ] Review: the operator listens to a jingle and a clip through the Hat.
 
-#### 15b. Voice messages
+### 15b. Voice messages
 
 - [ ] Depends on: 13c and 15a.
 - [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
@@ -1535,6 +1736,10 @@ Optional, and stronger. These two keep the key away from anything but a release 
 - [ ] Live: the Done-when row.
 - [ ] Review: the operator records a message and hears it on the Stick.
 ---
+
+# Part D: Reference
+
+The project's files, the roadmap, and the commands you run.
 
 ## 20. 📁 Project Files: Current and Planned
 
