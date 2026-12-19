@@ -226,17 +226,19 @@ Topics topicsFor(const char* id) {
   snprintf(t.state, sizeof(t.state), "tama/%s/state", id);
   snprintf(t.action, sizeof(t.action), "tama/%s/action", id);
   snprintf(t.online, sizeof(t.online), "tama/%s/online", id);
+  snprintf(t.msg, sizeof(t.msg), "tama/%s/msg", id);
   return t;
 }
 
-size_t stateJson(const PetState& s, const Firmware& fw, uint32_t at, char* out, size_t cap) {
+size_t stateJson(const PetState& s, const Firmware& fw, uint32_t at, uint8_t notes, uint32_t read, char* out,
+                 size_t cap) {
   const size_t pet = petJson(s, out, cap);
   if (pet == 0) return 0;
   Writer w{out, cap, pet - 1};  // over petJson's closing brace
   w.add(",\"fw\":%lu", (unsigned long)fw.running);
   if (fw.available) w.add(",\"fwnew\":%lu", (unsigned long)fw.available);
   if (fw.failed) w.add(",\"fwfail\":%lu", (unsigned long)fw.failed);
-  w.add(",\"at\":%lu}", (unsigned long)at);
+  w.add(",\"at\":%lu,\"notes\":%u,\"read\":%lu}", (unsigned long)at, notes, (unsigned long)read);
   return w.fits ? w.used : 0;
 }
 
