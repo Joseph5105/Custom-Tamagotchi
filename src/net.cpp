@@ -445,11 +445,26 @@ static void retryLater(const char* why, const char* what) {
   Serial.printf("Wi-Fi: %s %s: %s, retry in %lu s\n", what, home, why, (unsigned long)(wait / 1000));
 }
 
+#ifdef TAMA_TEST_HOOK
+// The test hook's J: the next join fails as an association the router refused does. RTC memory
+// keeps it through the restart into the install, and the magic tells it from a power-on's noise.
+constexpr uint32_t FAIL_NEXT_JOIN = 0x4a4f494e;
+static RTC_NOINIT_ATTR uint32_t failNextJoin;
+void netFailNextJoin() { failNextJoin = FAIL_NEXT_JOIN; }
+#endif
+
 // esp_wifi_connect() returns at once: the driver scans and joins in its own task.
 static void tryJoin() {
   disconnectReason = 0;
   triedAtMs = millis();
   radio = Radio::Joining;
+#ifdef TAMA_TEST_HOOK
+  if (failNextJoin == FAIL_NEXT_JOIN) {
+    failNextJoin = 0;
+    disconnectReason = WIFI_REASON_ASSOC_FAIL;  // joining() takes it as the driver's
+    return;
+  }
+#endif
   if (esp_wifi_connect() != ESP_OK) retryLater("failed", "can't join");
 }
 

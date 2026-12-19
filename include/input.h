@@ -22,6 +22,8 @@ struct InputEvents {
   bool updateInstallOther; // test hook only: {"cmd":"install"} for a version the last check didn't find
   bool updateTiming;  // test hook only: restart, then time a real github.io download (updateTimingAtBoot())
   bool sleepNow;      // test hook only: deep sleep now, even while a new firmware is pending verify
+  bool updateInstallJoinFails; // test hook only: updateInstall, and the boot join's first try fails
+  bool hang;          // test hook only: the loop hangs, busy, forever
   bool yes;       // test hook only: A at the setup question
   bool no;        // test hook only: B at the setup question
 };

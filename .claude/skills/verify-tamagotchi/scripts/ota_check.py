@@ -30,7 +30,7 @@ import threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drive  # noqa: E402
 from drive import Session, find_port  # noqa: E402
-from regress import NVS, Fail, esptool, git_version, sha1, state  # noqa: E402
+from regress import NVS, Fail, esptool, git_version, parse_state, sha1, state  # noqa: E402
 
 _mask = drive.mask
 STICK_ID = re.compile(r"(tama[-/])[0-9A-Za-z]{4,}")
@@ -41,8 +41,8 @@ RIG = ROOT / ".claude/ota-rig"
 PIO = os.path.expanduser("~/.platformio/penv/bin/pio")
 PORT = 8443
 HEAP_FLOOR = 61440  # 60 KB: every heap_min must stay above it
-BASE, GOOD, CRASH, NO_MQTT, HANG = "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"
-NUM = {BASE: 10200, GOOD: 10300, CRASH: 10400, NO_MQTT: 10500, HANG: 10600, "1.1.0": 10100}
+BASE, GOOD, CRASH, NO_MQTT, HANG, ONLINE = "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"
+NUM = {BASE: 10200, GOOD: 10300, CRASH: 10400, NO_MQTT: 10500, HANG: 10600, ONLINE: 10700, "1.1.0": 10100}
 DEADLINE_S = 600       # update_ota.cpp's, in every build but the hang image
 HANG_DEADLINE_S = 120  # the hang image's, so the case takes 2 minutes and not 10
 BOOT_S = 12        # a reset to Booted: kitty!, including the update's boot line
@@ -51,6 +51,9 @@ DIM_S = 3          # the test hook's f dims the screen 3 s after the last press
 INSTALL_S = 150    # U to the new image's restart: the restart, the join, and the download
 STOLEN_AT = 400_000  # the power-cut case resets the Stick once this much has gone out
 FAST_WAKE_S = 60   # the test hook's f makes a deep sleep's timer wake come after 60 s
+JOIN_S = 25        # update_ota.cpp's JOIN_MS: the boot install's join, a retry included
+WDT_S = 30         # the loop watchdog's timeout
+SOAK_S = 600       # the normal run online that must see no reset
 BOOT_APP0 = pathlib.Path(os.path.expanduser("~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"))
 OTADATA = ("0xe000", "0x2000")
 
@@ -248,8 +251,8 @@ class Cases:
         self.s.send("K")
         return self.lines_until(want, timeout + DIM_S)
 
-    def install(self, want, timeout=120, fail_on=()):
-        self.s.send("U")
+    def install(self, want, timeout=120, fail_on=(), hook="U"):
+        self.s.send(hook)
         return self.lines_until(want, timeout, fail_on)
 
     def run(self, name, fn, fresh=True):
@@ -439,11 +442,11 @@ class Cases:
         return (f"{dl}; booted pending with a {DEADLINE_S} s deadline, marked valid only after MQTT: up, "
                 f"floor {NUM[GOOD]} not saved, a reset stays on app1 with floor 10200")
 
-    def rolled_back(self, version):
-        """The bootloader went back to 1.3.0 in app1, which reports `version` didn't start."""
-        lines = self.boot(GOOD, "app1, floor 10200", reset=False)
+    def rolled_back(self, version, to=(GOOD, "app1, floor 10200")):
+        """The bootloader went back to `to` (1.3.0 in app1), which reports `version` didn't start."""
+        lines = self.boot(*to, reset=False)
         back = [l for l in lines if "didn't start" in l]
-        want = f"Update: {NUM[version]} didn't start, back on {NUM[GOOD]}"
+        want = f"Update: {NUM[version]} didn't start, back on {NUM[to[0]]}"
         if not back or want not in back[0]:
             raise Fail(f"no rollback report: {back}")
         self.same_pet()
@@ -500,6 +503,87 @@ class Cases:
         took = time.time() - t0
         back = self.rolled_back(HANG)
         return f"{dl}; hung in loop, nothing else reset it; the deadline rolled it back {took:.0f} s after Booted: {back}"
+
+
+    def reset_by_watchdog(self, hang_line, timeout):
+        """The hook's H hangs the loop. The loop watchdog's panic must restart it within `timeout`."""
+        self.s.send("H")
+        self.lines_until(hang_line, 5)
+        t0 = time.time()
+        lines = self.lines_until("rst:", timeout, fail_on=["Firmware:"])
+        took = time.time() - t0
+        why = [l for l in lines if "task_wdt" in l or "Guru" in l or "abort" in l.lower()]
+        if not any("task_wdt" in l for l in lines):
+            raise Fail(f"a reset, but not the task watchdog's: {lines[-6:]}")
+        return took, why
+
+    def join_retry_hang_online(self):
+        """J: the boot install's first Wi-Fi join fails, the join retries inside its 25 s, and the
+        install goes on. 1.7.0 then boots pending and brings MQTT up, and H hangs its loop inside the
+        minute before it would mark itself valid: the watchdog resets it, and the bootloader goes back."""
+        self.serve("sign.key", ONLINE)
+        self.check(f"Update: available {NUM[ONLINE]}")
+        lines = self.install("restarting", INSTALL_S, fail_on=["Update: failed"], hook="J")
+        i0 = max(i for i, l in enumerate(lines) if f"Update: installing {NUM[ONLINE]}" in l and "after" not in l)
+        boot = lines[i0:]
+        refused = [l for l in boot if "can't join" in l]
+        joined = [l for l in boot if "Wi-Fi: joined" in l]
+        if not refused or not joined or not any("try 2" in l for l in boot):
+            raise Fail(f"no failed join then a retry: {[l for l in boot if 'Wi-Fi' in l]}")
+        dl = next(l for l in boot if "downloaded" in l)
+        self.heap_of(dl)
+        self.pending_boot(ONLINE, "app1", DEADLINE_S)
+        self.lines_until("MQTT: up", ONLINE_S, fail_on=["marked valid"])
+        took, why = self.reset_by_watchdog("Hang: test hook H", WDT_S + 15)
+        back = self.rolled_back(ONLINE, to=(BASE, "app0"))
+        return (f"first join refused ({refused[0].split('Wi-Fi: ')[1]}), then {joined[0].split('Wi-Fi: ')[1]}; "
+                f"{dl.split('Update: ')[1]}; 1.7.0 pending, MQTT up, H before the mark: the watchdog reset it "
+                f"{took:.0f} s after the hang ({' | '.join(why)[:160]}) -> {back}")
+
+    def hang_valid(self):
+        """H on a valid image: the watchdog restarts it, on the same firmware, with the pet loaded and
+        caught up."""
+        version, slot = self.where
+        self.same_pet()
+        took, why = self.reset_by_watchdog("Hang: test hook H", WDT_S + 15)
+        lines = self.boot(version, slot, reset=False)
+        caught = next(l for l in lines if "Pet: loaded" in l)
+        if any("pending verify" in l for l in lines):
+            raise Fail("a valid image came back pending")
+        self.same_pet()
+        return (f"on {version} {slot.split(',')[0]}: the watchdog reset it {took:.0f} s after H "
+                f"({' | '.join(why)[:160]}); back on {version}, {caught}, MQTT up, same pet")
+
+    def soak(self):
+        """Ten minutes online with a check, the screen dimming and going off: no reset.
+        Reports the longest loop gap and the lowest heap the [state] lines saw."""
+        self.serve("sign.key", self.where[0] if self.where[0] in self.images else GOOD)
+        t_end = time.time() + SOAK_S
+        gaps, lows, checked = [], [], None
+        self.s.pending.clear()
+        self.s.send("K")
+        next_q = time.time() + 30
+        while time.time() < t_end:
+            held, self.s.pending = self.s.pending, []  # the lines a send() read count too
+            for line in held + list(self.s.read_lines(min(t_end, next_q))):
+                if "rst:" in line or "Firmware:" in line or "task_wdt" in line or "Guru" in line:
+                    raise Fail(f"a reset during the soak: {line!r}")
+                if "Update: checked" in line:
+                    checked = line.split("Update: ")[1]
+                st = parse_state(line)
+                if st:
+                    gaps.append(int(st["loop_ms"]))
+                    lows.append(int(st["heap_min"]))
+            self.s.pending = []
+            if time.time() >= next_q:
+                self.s.send("?")
+                next_q = time.time() + 30
+        if not checked:
+            raise Fail("the check never ran")
+        if min(lows) <= HEAP_FLOOR:
+            raise Fail(f"heap_min {min(lows)} at or under the floor")
+        return (f"{SOAK_S} s online, no reset; check: {checked}; {len(gaps)} [state] lines, longest loop gap "
+                f"{max(gaps)} ms, lowest heap_min {min(lows)}")
 
 
 def read_back(port, region, path, tries=3):
@@ -588,7 +672,8 @@ def main():
             make_rig(ip)
             images = {GOOD: image_of(GOOD), CRASH: image_of(CRASH, "-DTAMA_OTA_CRASH"),
                       NO_MQTT: image_of(NO_MQTT, "-DTAMA_OTA_NO_MQTT"),
-                      HANG: image_of(HANG, "-DTAMA_OTA_HANG", f"-DTAMA_OTA_DEADLINE_S={HANG_DEADLINE_S}")}
+                      HANG: image_of(HANG, "-DTAMA_OTA_HANG", f"-DTAMA_OTA_DEADLINE_S={HANG_DEADLINE_S}"),
+                      ONLINE: image_of(ONLINE)}
             RIG_STATE.images = {NUM[v]: b for v, b in images.items()}
             log.write("images: " + ", ".join(f"{v} {len(b)} B" for v, b in images.items()) + "\n")
             want = lambda name: not only or name in only  # noqa: E731
@@ -616,7 +701,10 @@ def main():
                 ("truncated", c.refused_at_install("size mismatch", mode="truncate")),
                 ("bad-signature-at-install", c.refused_at_install("bad signature", swap=("other.key", GOOD))),
                 ("power-cut", c.power_cut),
+                ("join-retry-hang-online", c.join_retry_hang_online),
                 ("good-install", c.good_install),
+                ("hang-valid", c.hang_valid),
+                ("soak", c.soak),
                 ("same-version", c.refused_at_check("sign.key", GOOD, "not newer")),
                 ("rollback", c.rollback),
                 ("already-failed", c.refused_install("U", "already failed", version=CRASH)),

@@ -280,7 +280,14 @@ void loop() {
     static const char CHECK[] = "{\"cmd\":\"check\"}";
     netMqttMessage(CHECK, sizeof(CHECK) - 1);
   }
-  if (in.updateInstall || in.updateInstallOther) {
+#ifdef TAMA_TEST_HOOK
+  if (in.updateInstallJoinFails) netFailNextJoin();
+  if (in.hang) {
+    Serial.println("Hang: test hook H");
+    for (;;) __asm__ __volatile__("nop");
+  }
+#endif
+  if (in.updateInstall || in.updateInstallOther || in.updateInstallJoinFails) {
     char install[48];
     const int n = snprintf(install, sizeof(install), "{\"cmd\":\"install\",\"version\":%lu}",
                            (unsigned long)updateFirmware().available + (in.updateInstallOther ? 100 : 0));

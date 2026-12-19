@@ -28,6 +28,9 @@ bool netJoined();           // Online, and joined to the home Wi-Fi
 // broker connect again.
 bool netJoinForUpdate(uint32_t timeoutMs);
 void netReleaseLink();
+#ifdef TAMA_TEST_HOOK
+void netFailNextJoin();     // the test hook's J: the next join fails, even after a restart
+#endif
 
 WifiMode    netMode();      // the mode running. A Local that failed to start is Off
 const char* netName();      // the Stick's name, Tamagotchi-XXXX from the MAC address

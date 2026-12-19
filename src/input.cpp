@@ -25,6 +25,8 @@ InputEvents readInput() {
   //   T = restart, then time a 1.37 MB download from github.io into the other slot, as an install
   //   would, and throw it away, Z = deep sleep now, whatever keeps the Stick awake
   //   s = print the canvas as the last loop drew it (tools/shot.py makes it a PNG)
+  //   J = U, but the install's first Wi-Fi join at boot fails, as a router refusing it once does
+  //   H = the loop hangs, busy on its core, until something resets the Stick
   // One event per loop, so a burst like "bbb" acts as three separate presses.
   if (Serial.available()) {
     char c = Serial.read();
@@ -48,6 +50,8 @@ InputEvents readInput() {
       case 'V': in.updateInstallOther = true; break;
       case 'T': in.updateTiming = true; break;
       case 'Z': in.sleepNow = true; break;
+      case 'J': in.updateInstallJoinFails = true; break;
+      case 'H': in.hang = true;     break;
       case 's': break;
       default: return in;  // ignore newlines and anything else
     }
