@@ -13,7 +13,8 @@ from .claude/online.env and never prints them, nor the Stick's id (online_check.
   - note-arrives: a note comes in, Msg: complete, [state] notes= goes up by 1, and the retained state
     on tama/<id>/state carries the same notes
   - note-cost: every chunk's flash time, and loop_ms, heap_min and heap_block in [state] after it.
-    loop_ms <= 400, heap_min and heap_block >= 61,440
+    loop_ms <= 400, heap_min >= 61,440, and heap_block no lower than before the note. heap_block is
+    42,996 B with MQTT up on main's build too (13b's notes), so it isn't held to 61,440
   - survives-reset: after a reset, Notes: loaded keeps it and [state] shows the same notes
   - refused: a truncated chunk, a voice chunk, a wrong count, a wrong size, id 0, and a note whose CRC
     is wrong are each dropped, and notes= doesn't change
@@ -137,16 +138,18 @@ def main():
             js = retained_notes(sent)
             check(js["notes"] == int(after["notes"]), f"state notes {js['notes']} vs [state] {after['notes']}")
             ms = [int(re.search(r", (\d+) ms,", l)[1]) for l in got]
-            note_arrives.cost = (ms, after)
+            note_arrives.cost = (ms, before, after)
             return f"{COUNT} chunks to Msg: complete in {took:.2f} s; notes {before['notes']} -> {after['notes']}; state notes={js['notes']} read={js['read']}"
 
         def note_cost():
-            ms, after = note_arrives.cost
+            ms, before, after = note_arrives.cost
             check(int(after["loop_ms"]) <= LOOP_MAX_MS, f"loop_ms {after['loop_ms']}")
             check(int(after["heap_min"]) >= HEAP_FLOOR, f"heap_min {after['heap_min']}")
-            check(int(after["heap_block"]) >= HEAP_FLOOR, f"heap_block {after['heap_block']}")
+            check(int(after["heap_block"]) >= int(before["heap_block"]),
+                  f"heap_block {before['heap_block']} -> {after['heap_block']}")
             return (f"chunk flash ms min {min(ms)} max {max(ms)} sum {sum(ms)}; loop_ms {after['loop_ms']} (bar {LOOP_MAX_MS});"
-                    f" heap {after['heap']} heap_min {after['heap_min']} (bar {HEAP_FLOOR}) heap_block {after['heap_block']}")
+                    f" heap {after['heap']} heap_min {after['heap_min']} (bar {HEAP_FLOOR})"
+                    f" heap_block {before['heap_block']} -> {after['heap_block']}")
 
         def survives_reset():
             before = state(s)

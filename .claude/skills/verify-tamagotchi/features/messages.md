@@ -5,7 +5,7 @@ The page will send a note, a 127 × 96 picture with 256 colors (12,704 B), on `t
 ## Sub-features
 
 - `note-arrives`: 13 chunks from the `phone` login print 12 `Msg: stored, chunk <i> of <id>, ... ms, notes=<n>` lines and one `Msg: complete`. `notes=` goes up by one in `[state]` and in the retained state.
-- `note-cost`: each line carries the time the flash took. `loop_ms` stays at or under 400 and `heap_min` at or over 61,440 B.
+- `note-cost`: each line carries the time the flash took. `loop_ms` stays at or under 400, `heap_min` at or over 61,440 B, and `heap_block` doesn't drop. `heap_block` is 42,996 B with MQTT up, on `main`'s build as well, so it isn't held to 61,440.
 - `survives-reset`: boot prints `Notes: <k> kept, <u> unread, loaded in <ms> ms` with the note in it.
 - `refused`: a truncated chunk, a voice chunk (kind 2, until M15), a wrong count, a wrong size, id 0, and a note whose CRC is wrong print `Msg: too short`, `bad kind`, `bad count`, `bad size`, `bad id` and `bad crc`. Nothing is kept.
 - `cut-off`: a reset while chunks still come in. After the boot the note is not kept, the others are, the pet loads, and each chunk the broker delivers again prints `Msg: orphan`: only chunk 0 starts a note, so a note whose start is gone erases no slot.
