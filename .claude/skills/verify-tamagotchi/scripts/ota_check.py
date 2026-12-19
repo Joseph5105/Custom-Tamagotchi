@@ -394,6 +394,9 @@ class Cases:
         time.sleep(1)
         RIG_STATE.mode = "ok"
         lines = self.boot(BASE, "app0", reset=False)
+        # Lines the Stick sent before the reset arrive first: judge the boot after the last reset
+        last = max(i for i, l in enumerate(lines) if "rst:0x1 " in l)
+        lines = lines[last:]
         if any("pending verify" in l for l in lines):
             raise Fail("the old firmware boots as pending verify")
         if any("Update: installing" in l for l in lines):
