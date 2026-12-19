@@ -173,6 +173,29 @@ std::optional<Action> parseAction(const char* body, size_t size) {
   return std::nullopt;
 }
 
+std::optional<UpdateCommand> parseUpdateCommand(const char* body, size_t size) {
+  Reader r{body, body + size};
+  if (!r.take("{") || !r.take("\"cmd\"") || !r.take(":")) return std::nullopt;
+  UpdateCommand c{UpdateCommand::Check, 0};
+  if (r.take("\"install\"")) {
+    if (!r.take(",") || !r.take("\"version\"") || !r.take(":")) return std::nullopt;
+    r.spaces();
+    const char* digits = r.at;
+    while (r.at < r.end && *r.at >= '0' && *r.at <= '9' && r.at - digits < 6) {
+      c.version = c.version * 10 + uint32_t(*r.at - '0');
+      r.at++;
+    }
+    if (r.at == digits || *digits == '0' || (r.at < r.end && *r.at >= '0' && *r.at <= '9')) return std::nullopt;
+    c.kind = UpdateCommand::Install;
+  } else if (!r.take("\"check\"")) {
+    return std::nullopt;
+  }
+  if (!r.take("}")) return std::nullopt;
+  r.spaces();
+  if (r.at != r.end) return std::nullopt;
+  return c;
+}
+
 Posted postAction(ActionQueue& queue, const char* body, size_t size) {
   if (size > ACTION_BODY_MAX) return {413, std::nullopt};
   const std::optional<Action> action = parseAction(body, size);
@@ -206,10 +229,13 @@ Topics topicsFor(const char* id) {
   return t;
 }
 
-size_t stateJson(const PetState& s, uint32_t at, char* out, size_t cap) {
+size_t stateJson(const PetState& s, const Firmware& fw, uint32_t at, char* out, size_t cap) {
   const size_t pet = petJson(s, out, cap);
   if (pet == 0) return 0;
   Writer w{out, cap, pet - 1};  // over petJson's closing brace
+  w.add(",\"fw\":%lu", (unsigned long)fw.running);
+  if (fw.available) w.add(",\"fwnew\":%lu", (unsigned long)fw.available);
+  if (fw.failed) w.add(",\"fwfail\":%lu", (unsigned long)fw.failed);
   w.add(",\"at\":%lu}", (unsigned long)at);
   return w.fits ? w.used : 0;
 }
@@ -217,6 +243,9 @@ size_t stateJson(const PetState& s, uint32_t at, char* out, size_t cap) {
 Posted mqttAction(ActionQueue& queue, const Topics& topics, const char* topic, const uint8_t* payload,
                   size_t size) {
   if (strcmp(topic, topics.action) != 0) return {404, std::nullopt};
+  if (size > ACTION_BODY_MAX) return {413, std::nullopt};
+  const char* body = reinterpret_cast<const char*>(payload);
+  if (const std::optional<UpdateCommand> c = parseUpdateCommand(body, size)) return {202, std::nullopt, c};
   return postAction(queue, reinterpret_cast<const char*>(payload), size);
 }
 

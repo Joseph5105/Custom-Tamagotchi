@@ -151,6 +151,8 @@ static void drawPet(int dx, int bottom, bool eyesClosed, Face face) {
   }
 }
 
+void petDrawAsleep(int bottom) { drawPet(0, bottom, true, Face::Shut); }
+
 // w x h palette indices, row by row, drawn at `scale` from (left, top). 0 = transparent
 static void drawPixels(const uint8_t* pixels, int w, int h, int scale, const uint16_t* palette, int left,
                        int top) {

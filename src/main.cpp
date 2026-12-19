@@ -13,6 +13,7 @@
 #include "sound.h"
 #include "storage.h"
 #include "update_key.h"
+#include "update_ota.h"
 #ifdef TAMA_TEST_HOOK
 #include "update.h"
 #include "../test/test_update/vectors.h"
@@ -22,6 +23,9 @@ constexpr uint32_t SAVE_EVERY_MS = 5 * 60000;
 // A timer wake in Online checks in with the broker (ARCHITECTURE.md section 14), and sleeps again
 // by this time since boot at the latest, so Wake: timer to Power: sleep stays under 8 s.
 constexpr uint32_t CHECK_IN_MAX_MS = 7000;
+// A new firmware is healthy once the pet loaded and the screen drew, and in Online once MQTT came
+// up or this long passed without a crash (ARCHITECTURE.md section 16).
+constexpr uint32_t HEALTHY_AFTER_MS = 90000;
 
 PetState pet;
 static uint32_t lastSaveMs = 0;  // when main last asked storage to save the pet
@@ -57,7 +61,7 @@ static void printState() {
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
                 " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s heap_block=%lu"
-                " upkey=%s"
+                " upkey=%s fw=%u upd=%s"
 #ifdef TAMA_TEST_HOOK
                 " scene=%s fps=%u"
 #endif
@@ -73,7 +77,8 @@ static void printState() {
                 formName(pet.form), soundPlaying(), (unsigned long)petBobGapMs(),
                 (unsigned long)loopGapMs, WIFI_MODE_NAMES[static_cast<uint8_t>(netMode())], netIp(), netStations(),
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink(),
-                (unsigned long)ESP.getMaxAllocHeap(), UPDATE_KEY_IS_TEST ? "test" : "real"
+                (unsigned long)ESP.getMaxAllocHeap(), UPDATE_KEY_IS_TEST ? "test" : "real",
+                FW_VERSION, UPDATE_PHASE_NAMES[static_cast<uint8_t>(updatePhase())]
 #ifdef TAMA_TEST_HOOK
                 , scene ? scene->name : "none", displayFps()
 #endif
@@ -146,6 +151,7 @@ void setup() {
     Serial.println("Pet: new");
   }
   save("boot");
+  updateBoot();
 
   // The hourly timer wake lights the screen and beeps only when the pet needs care (section 11).
   // Otherwise the screen stays dark, and the first loop puts the Stick back to sleep.
@@ -163,6 +169,12 @@ void setup() {
   screen(current).enter();
 #ifdef TAMA_TEST_HOOK
   updateSelfTest();
+#endif
+#ifdef TAMA_OTA_CRASH
+  // ota_check.py's broken image: it crashes before it can call itself healthy, every boot.
+  Serial.println("Crash: test image");
+  Serial.flush();
+  abort();
 #endif
   Serial.println("Booted: kitty!");
 }
@@ -204,7 +216,7 @@ void loop() {
   }
   // A setup from the page waits for A (ARCHITECTURE.md section 15). Its question keeps the screen lit.
   const bool asking = netSetupWaiting();
-  if (asking) powerKeepAwake(now);
+  if (asking || updateInstallWanted()) powerKeepAwake(now);
   const PowerState power = powerUpdate(in, now, netStations() > 0 || checkInHolds);
   if (power == PowerState::Sleep) {
     screen(current).exit();
@@ -215,6 +227,22 @@ void loop() {
   }
 
   if (in.query) printState();
+
+  // A firmware command from the broker. An install starts now, on the Updating screen, and returns
+  // only if it failed. A check waits until the screen dims, so its signature check never holds play.
+  if (std::optional<UpdateCommand> c = netNextCommand()) updateCommand(*c);
+  if (!updateHealthyDone() && (settings.wifi != WifiMode::Online || strcmp(netLink(), "up") == 0 ||
+                               now >= HEALTHY_AFTER_MS)) {
+    updateHealthy();
+  }
+  if (updateInstallWanted()) {
+    screen(current).exit();
+    save("update");
+    updateInstall();
+    screen(current).enter();
+  } else if (updateCheckWanted() && power != PowerState::Awake) {
+    updateCheck();
+  }
 
   // The question shows over the screen and takes every button, and the screen under it doesn't
   // run. The hook's n is its B, so it starts no new pet. Once it goes, the screen draws itself
@@ -241,6 +269,19 @@ void loop() {
     static const char SETUP[] = "ssid=tama-test-nonexistent&pass=&host=broker.invalid&user=stick&key=x&tz=UTC0";
     netPostSetup(SETUP, sizeof(SETUP) - 1);
   }
+  if (in.updateCheck) {
+    static const char CHECK[] = "{\"cmd\":\"check\"}";
+    netMqttMessage(CHECK, sizeof(CHECK) - 1);
+  }
+  if (in.updateInstall) {
+    char install[48];
+    const int n = snprintf(install, sizeof(install), "{\"cmd\":\"install\",\"version\":%lu}",
+                           (unsigned long)updateFirmware().available);
+    netMqttMessage(install, n);
+  }
+#ifdef TAMA_TEST_HOOK
+  if (in.updateTiming) updateTiming();
+#endif
   if (in.mqttFeed) {
     static const char FEED[] = "{\"action\":\"feed\"}";
     netMqttMessage(FEED, sizeof(FEED) - 1);

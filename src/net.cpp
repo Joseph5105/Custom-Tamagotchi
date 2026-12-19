@@ -17,6 +17,7 @@
 #include "net.h"
 #include "screen.h"
 #include "storage.h"
+#include "update_ota.h"
 #include "web_api.h"
 
 // The page, built into the firmware from data/ (board_build.embed_files in platformio.ini)
@@ -88,6 +89,8 @@ static uint32_t linkRetryAtMs = 0;
 static uint32_t upAtMs = 0;
 static uint32_t sentAtMs = 0;
 static PetState sent{};
+static Firmware sentFw{};
+static std::optional<UpdateCommand> command;
 
 // One web connection at a time. Each loop moves it on without waiting: it reads what has arrived,
 // or writes what the socket takes. REQUEST_MS after it opened, it closes, done or not, so no client
@@ -247,6 +250,12 @@ static void loadDeviceId() {
 
 static int message(const char* topic, const uint8_t* payload, size_t size) {
   const Posted p = mqttAction(queue, topics, topic, payload, size);
+  if (p.command) {
+    command = p.command;
+    Serial.printf("MQTT: %d %s %lu\n", p.status, p.command->kind == UpdateCommand::Install ? "install" : "check",
+                  (unsigned long)p.command->version);
+    return p.status;
+  }
   Serial.printf("MQTT: %d %s\n", p.status, p.action ? actionKey(*p.action) : "-");
   return p.status;
 }
@@ -255,9 +264,11 @@ static void onMessage(char* topic, uint8_t* payload, unsigned int size) { messag
 
 static void publishState() {
   char json[STATE_JSON_MAX];
-  const size_t n = stateJson(pet, clockNow(), json, sizeof(json));  // STATE_JSON_MAX fits every pet
+  const Firmware fw = updateFirmware();
+  const size_t n = stateJson(pet, fw, clockNow(), json, sizeof(json));  // STATE_JSON_MAX fits every pet
   mqtt.publish(topics.state, reinterpret_cast<const uint8_t*>(json), n, true);
   sent = pet;
+  sentFw = fw;
   sentAtMs = millis();
 }
 
@@ -320,7 +331,7 @@ static void linkUpdate() {
       if (!mqtt.loop()) {  // reads at most one message, and keeps the session alive
         linkFailures = 0;
         linkRetryLater("lost", brokerProblem(mqtt.state()));
-      } else if (pet != sent || millis() - sentAtMs >= STATE_EVERY_MS) {
+      } else if (pet != sent || updateFirmware() != sentFw || millis() - sentAtMs >= STATE_EVERY_MS) {
         publishState();
       }
       break;
@@ -540,6 +551,25 @@ void netUpdate() {
 }
 
 std::optional<Action> netNextAction() { return queue.pop(); }
+
+std::optional<UpdateCommand> netNextCommand() {
+  const std::optional<UpdateCommand> c = command;
+  command.reset();
+  return c;
+}
+
+void netPauseLink(bool sayOffline) {
+  if (radio != Radio::Joined || broker == Link::Off) return;
+  if (broker == Link::Up) {
+    if (sayOffline) mqtt.publish(topics.online, "0", true);
+    mqtt.disconnect();  // a clean disconnect: the broker keeps the Last Will
+  }
+  tls.stop();
+  broker = Link::Waiting;
+  linkRetryAtMs = millis();
+}
+
+bool netJoined() { return radio == Radio::Joined; }
 
 std::optional<uint32_t> netNtpTime() {
   const std::optional<uint32_t> t = ntpTime;

@@ -23,6 +23,9 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `w` | web Feed | posts `{"action":"feed"}` to the web app's POST handler, as a phone's `POST /api/action` would, without the radio. Prints `Web: 202 feed`, and the same loop applies it |
 | `h` | home setup | posts the setup form for the home Wi-Fi `tama-test-nonexistent` (open, time zone `UTC0`, the made-up broker `broker.invalid` with user `stick`) to the `POST /api/setup` handler, without the radio. Prints `Setup: 202 waiting for A`, and the question "Save Wi-Fi setup? A yes, B no" shows for 60 s (11b). `y` or `a` then prints `Setup: saved tama-test-nonexistent, tz UTC0`. `n` or `b` prints `Setup: not saved, B`, and 60 s with no answer `Setup: not saved, no answer in 60 s`. A second `h` while one waits prints `Setup: 409 waiting`. A save replaces any home Wi-Fi and broker saved before, so copy the NVS first |
 | `q` | MQTT Feed | hands `{"action":"feed"}` on `tama/<id>/action` to the MQTT message handler, as the broker would, without the broker. Prints `MQTT: 202 feed`, and the same loop applies it |
+| `K` | update check | hands `{"cmd":"check"}` to the MQTT message handler, as the broker would. Prints `MQTT: 202 check 0`. The check runs once the screen dims (send `f` first, and it dims 3 s later): `Update: manifest <n> B, <ok\|why>, verify <ms> ms`, then `Update: available <version>` or `Update: failed, <why>`. At most one a minute: a second prints `Update: check skipped`. In the plain test build it fetches GitHub Pages, so it fails with `http 404` until 12c publishes |
+| `U` | update install | hands `{"cmd":"install","version":<the version K found>}` to the same handler. The Updating screen shows, the image downloads into the other slot, and on success `Update: <version> in app1, restarting`. A refusal prints `Update: failed, <why>` and the pet screen comes back |
+| `T` | update timing | streams the first 1,371,328 bytes of `mozilla.github.io/pdf.js/build/pdf.worker.mjs` through the Pages roots into the other slot, then throws them away: `Update: timing <n> of 1371328 B from mozilla.github.io in <ms> ms, heap_min <bytes>, block <bytes>` |
 | `s` | screenshot | prints the canvas as the last loop drew it, between `[shot begin] w=135 h=240 scene=<name\|none> t=<ms>` and `[shot end] crc=<8 hex digits>`. A scene frame's header adds `at=<ms into the scene> props=<prop>:<x>,<y>/...`. `tools/shot.py` turns it into a PNG. Use drive.py's `shot:` step |
 
 `[state]` fields added in M5: `epoch=` is the clock's time (local time counted as Unix seconds), `clock=rtc` when that time came from the RTC and `millis` when the RTC had none, `last=` is the pet's `lastTickEpoch`, and `board=` is `M5.getBoard()` (4 is M5StickCPlus).
@@ -40,6 +43,8 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 `heap_min=` changed, and `heap_block=` added, in the heap-floor fix: `heap_min=` is the lowest free heap since the last Wi-Fi mode change (boot counts as one), not since boot. Each change prints `Heap: <off|local|online> lowest <bytes>`, the mode it leaves and its lowest, teardown included, so a check can still hold Online's TLS handshake to the floor after the Stick moves on. `heap_block=` is the largest free block now. Both builds print both.
 
 `[state]` field added in 10b: `mqtt=<off|wait|up>`, the broker link. `off` when Online isn't joined or no broker is saved, `wait` until the next connect, `up` while connected. Neither build prints the broker's host, user, or password: the host's first label is the cluster's id. Both builds print it, so it comes before the test build's `scene=` and `fps=`.
+
+`[state]` fields added in 12b: `fw=` (the running version, such as 10200) and `upd=<idle|check|avail|down|verify|fail>`, the update's phase. Each boot prints `Update: slot <app0|app1>[ pending verify], floor <fwfloor>, from <host>`. A new image prints `Update: <version> marked valid` once healthy, and `Update: floor <version>` when the floor rises.
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
 
@@ -107,6 +112,12 @@ Without `--stick` it checks the broker from this Mac on throwaway topics, with n
 
 ```bash
 .claude/mqtt-venv/bin/python .claude/skills/verify-tamagotchi/scripts/online_check.py [--stick]
+```
+
+Updates over the internet (12b) have their own script. It builds three test images pointed at an HTTPS server on this Mac, with a throwaway CA and signing keys made for the run, flashes the first, and runs every install and refusal case on the Stick with the user's pet, Online on the home Wi-Fi. At the end it flashes the normal build of `--final` (a checkout of `main`), writes the NVS copy back, and checks it. See [`features/ota.md`](features/ota.md).
+
+```bash
+~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/ota_check.py --final <checkout of main>
 ```
 
 The page online (10c) has a script that needs no Stick. A fake Stick on the real broker publishes a pet and answers actions, and headless Chrome runs the page at its GitHub Pages URL, served from this checkout. It reads `.claude/online.env` too, and its venv adds Playwright. See [`features/online-page.md`](features/online-page.md).

@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include <memory>
 #include <string>
 #include <unity.h>
 #include "net.h"
@@ -372,18 +373,22 @@ static void test_the_topics_are_named_after_the_id() {
   TEST_ASSERT_EQUAL_STRING("tama/k7m2qz9x/online", t.online);
 }
 
-static std::string stateOf(const PetState& s, uint32_t at) {
+static std::string stateOf(const PetState& s, uint32_t at, Firmware fw = {10200, 0, 0}) {
   char out[STATE_JSON_MAX];
-  const size_t n = stateJson(s, at, out, sizeof(out));
+  const size_t n = stateJson(s, fw, at, out, sizeof(out));
   TEST_ASSERT_TRUE_MESSAGE(n > 0, "stateJson didn't fit in STATE_JSON_MAX");
   return std::string(out, n);
 }
 
-static void test_the_state_json_is_the_pet_json_plus_at() {
+static void test_the_state_json_is_the_pet_json_plus_the_firmware_and_at() {
   const PetState s = hatched();
   const std::string pet = json(s);
-  TEST_ASSERT_EQUAL_STRING((pet.substr(0, pet.size() - 1) + ",\"at\":1765000123}").c_str(),
-                           stateOf(s, 1765000123).c_str());
+  const std::string head = pet.substr(0, pet.size() - 1);
+  TEST_ASSERT_EQUAL_STRING((head + ",\"fw\":10200,\"at\":1765000123}").c_str(), stateOf(s, 1765000123).c_str());
+  TEST_ASSERT_EQUAL_STRING((head + ",\"fw\":10200,\"fwnew\":10300,\"at\":7}").c_str(),
+                           stateOf(s, 7, {10200, 10300, 0}).c_str());
+  TEST_ASSERT_EQUAL_STRING((head + ",\"fw\":10200,\"fwfail\":10300,\"at\":7}").c_str(),
+                           stateOf(s, 7, {10200, 0, 10300}).c_str());
 }
 
 static void test_the_longest_state_fits_and_a_short_buffer_is_never_overrun() {
@@ -394,14 +399,17 @@ static void test_the_longest_state_fits_and_a_short_buffer_is_never_overrun() {
   big.ageMinutes = UINT32_MAX;
   big.lastTickEpoch = UINT32_MAX;
   big.poops = MAX_POOPS;
-  const std::string all = stateOf(big, UINT32_MAX);
+  const Firmware fw{999999, 999999, 999999};
+  const std::string all = stateOf(big, UINT32_MAX, fw);
   TEST_ASSERT_TRUE(all.size() < STATE_JSON_MAX);
   TEST_ASSERT_TRUE(all.find(",\"at\":4294967295}") == all.size() - 17);
 
-  const size_t petOnly = json(big).size() + 1;  // room for the pet's JSON, not for "at"
-  std::string out(petOnly + 8, '#');
-  TEST_ASSERT_EQUAL(0, stateJson(big, UINT32_MAX, out.data(), petOnly));
-  for (size_t i = petOnly; i < out.size(); i++) TEST_ASSERT_EQUAL('#', out[i]);
+  // Every length short of the whole: nothing written past cap, and 0 returned
+  for (size_t cap = 0; cap <= all.size(); cap++) {
+    std::string out(cap + 8, '#');
+    TEST_ASSERT_EQUAL(0, stateJson(big, fw, UINT32_MAX, out.data(), cap));
+    for (size_t i = cap; i < out.size(); i++) TEST_ASSERT_EQUAL('#', out[i]);
+  }
 }
 
 static Posted message(ActionQueue& q, const char* topic, const std::string& payload) {
@@ -418,6 +426,71 @@ static void test_an_action_message_goes_through_the_post_parser() {
   TEST_ASSERT_EQUAL(400, message(q, "tama/k7m2qz9x/action", "").status);
   TEST_ASSERT_EQUAL(413, message(q, "tama/k7m2qz9x/action", "{\"action\":\"feed\"" + std::string(48, ' ') + "}").status);
   TEST_ASSERT_TRUE(q.empty());
+}
+
+static std::optional<UpdateCommand> command(const std::string& body) {
+  // A heap copy of exactly body's bytes, so AddressSanitizer catches a read past its end
+  std::unique_ptr<char[]> copy(new char[body.size() ? body.size() : 1]);
+  memcpy(copy.get(), body.data(), body.size());
+  return parseUpdateCommand(copy.get(), body.size());
+}
+
+static void test_check_and_install_commands_parse() {
+  std::optional<UpdateCommand> c = command("{\"cmd\":\"check\"}");
+  TEST_ASSERT_TRUE(c && c->kind == UpdateCommand::Check && c->version == 0);
+  c = command(" { \"cmd\" : \"install\" ,\n \"version\" : 10300 } \n");
+  TEST_ASSERT_TRUE(c && c->kind == UpdateCommand::Install && c->version == 10300);
+  c = command("{\"cmd\":\"install\",\"version\":999999}");
+  TEST_ASSERT_TRUE(c && c->version == 999999);
+  c = command("{\"cmd\":\"install\",\"version\":1}");
+  TEST_ASSERT_TRUE(c && c->version == 1);
+}
+
+static void test_anything_but_one_exact_command_is_refused() {
+  const char* BAD[] = {
+    "", "{", "}", "{}", "{\"cmd\":\"check\"", "{\"cmd\":\"check\"}x", "{\"cmd\":\"Check\"}",
+    "{\"cmd\":\"check\",\"version\":10300}", "{\"cmd\":\"install\"}", "{\"cmd\":\"install\",\"version\":0}",
+    "{\"cmd\":\"install\",\"version\":010300}", "{\"cmd\":\"install\",\"version\":1000000}",
+    "{\"cmd\":\"install\",\"version\":4294977596}", "{\"cmd\":\"install\",\"version\":-10300}",
+    "{\"cmd\":\"install\",\"version\":10300.0}", "{\"cmd\":\"install\",\"version\":1e4}",
+    "{\"cmd\":\"install\",\"version\":\"10300\"}", "{\"cmd\":\"install\",\"version\":10300,\"url\":\"x\"}",
+    "{\"cmd\":\"install\",\"url\":\"http://x/\",\"version\":10300}", "{\"version\":10300,\"cmd\":\"install\"}",
+    "{\"cmd\":\"install\",\"version\":}", "{\"cmd\":\"install\",\"version\"10300}", "{\"cmd\":check}",
+    "{\"action\":\"feed\"}", "{\"cmd\":\"checks\"}", "{\"cmd\":\"install\",\"version\":10300}}",
+  };
+  for (const char* b : BAD) TEST_ASSERT_FALSE_MESSAGE(command(b).has_value(), b);
+  // Every truncation of a good install command, and every byte changed to a few others
+  const std::string good = "{\"cmd\":\"install\",\"version\":10300}";
+  for (size_t n = 0; n < good.size(); n++) TEST_ASSERT_FALSE(command(good.substr(0, n)).has_value());
+  for (size_t i = 0; i < good.size(); i++) {
+    for (char x : {'\0', '"', '9', 'z', '\x80'}) {
+      std::string bad = good;
+      if (bad[i] == x) continue;
+      bad[i] = x;
+      const std::optional<UpdateCommand> c = command(bad);
+      // Only a changed digit of the version may still parse, and then as that version
+      if (c) TEST_ASSERT_TRUE(i >= good.find("10300") && i < good.find("10300") + 5 && c->kind == UpdateCommand::Install);
+    }
+  }
+  // A megabyte of digits ends in a refusal, not a wrap
+  TEST_ASSERT_FALSE(command("{\"cmd\":\"install\",\"version\":" + std::string(1 << 20, '9') + "}").has_value());
+}
+
+static void test_a_command_message_is_handed_over_and_queues_no_action() {
+  ActionQueue q;
+  Posted p = message(q, "tama/k7m2qz9x/action", "{\"cmd\":\"install\",\"version\":10300}");
+  TEST_ASSERT_EQUAL(202, p.status);
+  TEST_ASSERT_TRUE(p.command && p.command->kind == UpdateCommand::Install && p.command->version == 10300);
+  TEST_ASSERT_FALSE(p.action.has_value());
+  TEST_ASSERT_TRUE(q.empty());
+  p = message(q, "tama/k7m2qz9x/action", "{\"cmd\":\"check\"}");
+  TEST_ASSERT_TRUE(p.status == 202 && p.command && p.command->kind == UpdateCommand::Check);
+  TEST_ASSERT_EQUAL(404, message(q, "tama/k7m2qz9x/state", "{\"cmd\":\"check\"}").status);
+  TEST_ASSERT_EQUAL(413, message(q, "tama/k7m2qz9x/action", "{\"cmd\":\"check\"" + std::string(60, ' ') + "}").status);
+  p = message(q, "tama/k7m2qz9x/action", "{\"cmd\":\"install\",\"version\":0}");
+  TEST_ASSERT_TRUE(p.status == 400 && !p.command);
+  // POST /api/action, the Stick's own Wi-Fi, never takes a firmware command
+  TEST_ASSERT_EQUAL(400, postAction(q, "{\"cmd\":\"check\"}", 15).status);
 }
 
 static void test_a_message_on_another_topic_queues_nothing() {
@@ -458,10 +531,13 @@ int main() {
   RUN_TEST(test_each_mode_change_leaves_one_mode_running);
   RUN_TEST(test_the_settings_item_steps_off_local_online_and_back);
   RUN_TEST(test_the_topics_are_named_after_the_id);
-  RUN_TEST(test_the_state_json_is_the_pet_json_plus_at);
+  RUN_TEST(test_the_state_json_is_the_pet_json_plus_the_firmware_and_at);
   RUN_TEST(test_the_longest_state_fits_and_a_short_buffer_is_never_overrun);
   RUN_TEST(test_an_action_message_goes_through_the_post_parser);
   RUN_TEST(test_a_message_on_another_topic_queues_nothing);
+  RUN_TEST(test_check_and_install_commands_parse);
+  RUN_TEST(test_anything_but_one_exact_command_is_refused);
+  RUN_TEST(test_a_command_message_is_handed_over_and_queues_no_action);
   RUN_TEST(test_retries_wait_15_s_then_double_up_to_10_min);
   return UNITY_END();
 }
