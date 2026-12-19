@@ -1,6 +1,5 @@
 #include <Arduino.h>
 #include <Network.h>
-#include <NetworkClientSecure.h>
 #include <PubSubClient.h>
 #include <atomic>
 #include <esp_event.h>
@@ -9,7 +8,6 @@
 #include <esp_netif.h>
 #include <esp_random.h>
 #include <esp_sntp.h>
-#include <esp_task_wdt.h>
 #include <esp_wifi.h>
 #include <lwip/sockets.h>
 #include "broker_ca.h"
@@ -20,6 +18,7 @@
 #include "screen.h"
 #include "storage.h"
 #include "update_ota.h"
+#include "watched_tls.h"
 #include "web_api.h"
 
 // The page, built into the firmware from data/ (board_build.embed_files in platformio.ini)
@@ -82,7 +81,7 @@ static std::optional<uint32_t> ntpTime;
 // connect is due at linkRetryAtMs. Up: connected and subscribed.
 enum class Link : uint8_t { Off, Waiting, Up };
 constexpr const char* LINK_NAMES[] = {"off", "wait", "up"};
-static NetworkClientSecure tls;
+static WatchedTls tls;  // feeds the loop watchdog between the lookup, the connect and the handshake
 static PubSubClient mqtt(tls);
 static Link broker = Link::Off;
 static bool brokerSaved = false;
@@ -324,6 +323,7 @@ static void linkConnect() {
   if (!mqtt.connect(client, saved.brokerUser, saved.brokerPass, topics.online, 1, true, "0", false)) {
     return linkRetryLater("can't connect", brokerProblem(mqtt.state()));
   }
+  feedLoopWatchdog();  // the CONNECT write and the CONNACK wait, up to BROKER_TIMEOUT_S each
   mqtt.subscribe(topics.action, 1);
   mqtt.subscribe(topics.msg, 1);
   mqtt.publish(topics.online, "1", true);
@@ -607,7 +607,7 @@ bool netJoinForUpdate(uint32_t timeoutMs) {
   const uint32_t startMs = millis();
   // A failed try waits for its retry, 15 s later, so one refused association doesn't end the join.
   while ((radio == Radio::Joining || radio == Radio::Waiting) && millis() - startMs < timeoutMs) {
-    if (esp_task_wdt_status(nullptr) == ESP_OK) esp_task_wdt_reset();  // if the loop watchdog is on
+    feedLoopWatchdog();
     netUpdate();
     delay(10);
   }

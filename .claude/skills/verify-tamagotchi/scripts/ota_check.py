@@ -54,6 +54,9 @@ FAST_WAKE_S = 60   # the test hook's f makes a deep sleep's timer wake come afte
 JOIN_S = 25        # update_ota.cpp's JOIN_MS: the boot install's join, a retry included
 WDT_S = 30         # the loop watchdog's timeout
 SOAK_S = 600       # the normal run online that must see no reset
+LOOKUP_S = 21      # the hook's L: the next DNS lookup takes this much more
+HANDSHAKE_STALL_S = 2  # the rig's stall mode: it waits this long before the TLS handshake (5 s cap)
+HEAD_STALL_S = 9   # and this long before the reply's head, under the 10 s STALL_MS
 BOOT_APP0 = pathlib.Path(os.path.expanduser("~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"))
 OTADATA = ("0xe000", "0x2000")
 
@@ -132,7 +135,7 @@ class Rig:
     def __init__(self):
         self.manifest = b""
         self.images = {}
-        self.mode = "ok"   # ok, flip (one byte changed), truncate (closes halfway), slow (32 KB/s)
+        self.mode = "ok"   # ok, flip (one byte changed), truncate (closes halfway), slow (32 KB/s), stall
         self.sent = 0
         self.log = []
         self.stolen = threading.Event()
@@ -155,6 +158,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if body is None:
             self.send_error(404)
             return
+        if rig.mode == "stall":
+            time.sleep(HEAD_STALL_S)
         if m and rig.mode == "flip":
             body = bytearray(body)
             body[len(body) // 2] ^= 0x01
@@ -179,8 +184,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         rig.log.append(f"  sent {rig.sent} of {len(body)} B")
 
 
+class Server(http.server.ThreadingHTTPServer):
+    def get_request(self):
+        """The accept runs the TLS handshake, so the stall mode holds the Stick's ClientHello here."""
+        if RIG_STATE.mode == "stall":
+            time.sleep(HANDSHAKE_STALL_S)
+        return super().get_request()
+
+
 def serve():
-    httpd = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    httpd = Server(("0.0.0.0", PORT), Handler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(RIG / "server.pem", RIG / "server.key")
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
@@ -591,6 +604,49 @@ class Cases:
         return (f"{SOAK_S} s online, no reset; check: {checked}; {len(gaps)} [state] lines, longest loop gap "
                 f"{max(gaps)} ms, lowest heap_min {min(lows)}")
 
+    def slow_check(self, version):
+        """A check whose stages each wait near their timeout: L makes the lookup take 21 s more, and
+        the rig waits 2 s before the handshake and 9 s before the reply's head. Their sum passes the
+        watchdog's 30 s, but each is fed apart: no reset."""
+        self.serve("sign.key", version)
+        RIG_STATE.mode = "stall"
+        start = len(drive.RAW_LINES)
+        self.s.send("L")
+        lines = self.check("Update: checked", LOOKUP_S + HANDSHAKE_STALL_S + HEAD_STALL_S + 20)
+        RIG_STATE.mode = "ok"
+        ms = int(re.search(r"checked in (\d+) ms", lines[-1]).group(1))
+        if not any("Slow: test hook L" in l for l in lines):
+            raise Fail("the hook's L didn't slow the lookup")
+        if ms < WDT_S * 1000:
+            raise Fail(f"the check took {ms} ms, under the watchdog's {WDT_S} s: it proves nothing")
+        self.lines_until("MQTT: up", ONLINE_S)
+        bad = [l for l in drive.RAW_LINES[start:] if "rst:" in l or "task_wdt" in l]
+        if bad:
+            raise Fail(f"a reset during the slow check: {bad[:3]}")
+        got = [l.split("Update: ")[1] for l in lines if "Update: failed" in l or "Update: manifest" in l]
+        return f"checked in {ms} ms, no reset; {got[0] if got else ''}"
+
+    def slow_check_valid(self):
+        return self.slow_check(GOOD)
+
+    def slow_check_pending(self):
+        """1.3.0 boots pending, MQTT comes up, and the slow check runs inside its minute. It must
+        still mark itself valid, with no reset and no rollback."""
+        dl = self.install_ok(GOOD)
+        self.pending_boot(GOOD, "app1", DEADLINE_S)
+        self.lines_until("MQTT: up", ONLINE_S, fail_on=["marked valid"])
+        t_up = time.time()
+        self.s.send("f")
+        start = len(drive.RAW_LINES)
+        verdict = self.slow_check(BASE)
+        self.lines_until(f"Update: {NUM[GOOD]} marked valid", 90, fail_on=["rst:", "task_wdt"])
+        waited = time.time() - t_up
+        bad = [l for l in drive.RAW_LINES[start:] if "rst:" in l or "didn't start" in l]
+        if bad:
+            raise Fail(f"a reset or a rollback: {bad[:3]}")
+        self.where = (GOOD, "app1, floor 10200")
+        return f"{dl}; pending 1.3.0: {verdict}; marked valid {waited:.0f} s after MQTT: up"
+
     def blocking(self):
         """Settings' Wi-Fi to Local (the access point) and back to Online, then a reset, a deep sleep
         and its timer wake, all under the loop watchdog: no reset but those, and no watchdog line."""
@@ -743,6 +799,8 @@ def main():
                 ("hang-valid", c.hang_valid),
                 ("soak", c.soak),
                 ("blocking", c.blocking),
+                ("slow-check", c.slow_check_valid),
+                ("slow-check-pending", c.slow_check_pending),
                 ("same-version", c.refused_at_check("sign.key", GOOD, "not newer")),
                 ("rollback", c.rollback),
                 ("already-failed", c.refused_install("U", "already failed", version=CRASH)),

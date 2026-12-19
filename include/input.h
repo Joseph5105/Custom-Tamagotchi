@@ -19,7 +19,12 @@ struct InputEvents {
   bool mqttFeed;  // test hook only: {"action":"feed"} on tama/<id>/action, without the broker
   bool updateCheck;   // test hook only: {"cmd":"check"} on tama/<id>/action, without the broker
   bool updateInstall; // test hook only: {"cmd":"install"} for the version the last check found
-  bool updateTiming;  // test hook only: time a real github.io download (updateTiming())
+  bool updateInstallOther; // test hook only: {"cmd":"install"} for a version the last check didn't find
+  bool updateTiming;  // test hook only: restart, then time a real github.io download (updateTimingAtBoot())
+  bool sleepNow;      // test hook only: deep sleep now, even while a new firmware is pending verify
+  bool updateInstallJoinFails; // test hook only: updateInstall, and the boot join's first try fails
+  bool hang;          // test hook only: the loop hangs, busy, forever
+  bool slowLookup;    // test hook only: the next DNS lookup takes 21 s more (watched_tls.h)
   bool readNote;  // test hook only: mark the newest unread note read
   bool yes;       // test hook only: A at the setup question
   bool no;        // test hook only: B at the setup question
