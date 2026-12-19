@@ -4,6 +4,7 @@
 #include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include <esp_rom_sys.h>
+#include <esp_task_wdt.h>
 #include <esp_timer.h>
 #include <psa/crypto.h>
 #include <memory>
@@ -40,9 +41,10 @@ static const Source SOURCE = {RIG_HOST, RIG_PORT, "/fw/", RIG_CA, RIG_KEY};
 static const Source SOURCE = {"joseph5105.github.io", 443, "/Custom-Tamagotchi/fw/", PAGES_CA, UPDATE_PUBLIC_KEY};
 #endif
 
-// A new image that hasn't brought MQTT up this long after it started goes back to the old one.
-// Ten minutes hold a router's restart: the joins and connects, 15 s apart and doubling, try six
-// times in it. The rig's test images alone may shorten it.
+// A new image that hasn't marked itself valid this long after it started goes back to the old one.
+// It marks itself a minute after MQTT comes up, so MQTT has nine minutes. They hold a router's
+// restart: the joins and connects, 15 s apart and doubling, try six times in 465 s. The rig's
+// test images alone may shorten it.
 #ifdef TAMA_OTA_DEADLINE_S
 #ifndef TAMA_TEST_HOOK
 #error "a shorter deadline is for the rig's test images only"
@@ -70,6 +72,7 @@ static uint32_t failed = 0;         // "fwfail": installed, but didn't start
 static uint32_t floorVersion = 0;   // "fwfloor": the highest version this Stick has run
 static bool pendingVerify = false;  // this boot runs a new image the bootloader will roll back
 static esp_timer_handle_t deadline = nullptr;  // rolls a pending image back, see DEADLINE_S
+static HealthClock healthClock;
 static bool healthy = false;
 static bool installedOnce = false;  // this boot ran an install, which failed
 static uint32_t lastInstallMs = 0;
@@ -138,6 +141,7 @@ static int32_t httpsGet(const char* host, uint16_t port, const char* ca, const c
     got = 0;
     uint32_t lastMs = millis();
     while (uint32_t(got) < cap) {
+      if (esp_task_wdt_status(nullptr) == ESP_OK) esp_task_wdt_reset();  // a check runs in the loop
       const int ready = stream->available();
       if (ready > 0) {
         const int n = stream->read(buf.get(), std::min<size_t>({size_t(ready), BUF, size_t(cap - got)}));
@@ -202,7 +206,7 @@ static void deadlinePassed(void*) {
 
 // Arduino's initArduino() calls this before setup(), and marks a pending image valid unless it
 // returns true, which would make every new image valid before it ran a line of ours.
-// updateHealthy() marks it. The deadline starts here, so a hang anywhere in setup() counts.
+// updateWatch() marks it. The deadline starts here, so a hang anywhere in setup() counts.
 extern "C" bool verifyRollbackLater() {
   esp_ota_img_states_t state;
   pendingVerify = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
@@ -237,8 +241,8 @@ void updateBoot() {
   }
 }
 
-void updateHealthy() {
-  if (healthy) return;
+void updateWatch(bool mqttUp) {
+  if (healthy || !healthClock.healthy(mqttUp, millis())) return;
   healthy = true;
   // The deadline stops first. If it already fired, its rollback is under way and wins.
   if (pendingVerify && (!deadline || esp_timer_stop(deadline) == ESP_OK) &&
@@ -262,8 +266,6 @@ void updateHealthy() {
 #endif
   }
 }
-
-bool updateHealthyDone() { return healthy; }
 
 bool updatePendingVerify() { return pendingVerify; }
 

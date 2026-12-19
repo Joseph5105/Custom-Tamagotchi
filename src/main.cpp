@@ -1,5 +1,6 @@
 #include <M5Unified.h>
 #include <algorithm>
+#include <esp_task_wdt.h>
 #include "anim.h"
 #include "calendar.h"
 #include "clock.h"
@@ -158,6 +159,12 @@ void setup() {
   checkingIn = wake == Wake::Timer && settings.wifi == WifiMode::Online;
   powerBegin(wake, lit);
   updateBootInstall();  // before the canvas and the speaker take their heap
+  // A loop that stops for 30 s panics, and the Stick restarts: a valid image boots again and
+  // catches the pet up, and one pending verify goes back to the old slot. Nothing the loop does
+  // blocks for long (ARCHITECTURE.md section 16). Core 0's idle task stays watched, now at 30 s.
+  const esp_task_wdt_config_t wdt = {.timeout_ms = 30000, .idle_core_mask = 1, .trigger_panic = true};
+  if (esp_task_wdt_reconfigure(&wdt) == ESP_OK) enableLoopWDT();
+  else Serial.println("Watchdog: not set");
   applySettings();
   if (care) soundPlay(jingle::Care);
   // It hatched or grew while the Stick was off. A dark timer wake keeps that for later.
@@ -237,10 +244,10 @@ void loop() {
 
   if (in.query) printState();
 
-  // A new firmware is healthy once MQTT is up: the pet loaded and the screen drew in setup().
-  // Then a firmware command from the broker. An install restarts unless it is refused. A check
+  // A new firmware is healthy once MQTT has been up a minute, with this loop still running. Then a
+  // firmware command from the broker. An install restarts unless it is refused. A check
   // waits until the screen dims, so its signature check never holds play.
-  if (!updateHealthyDone() && strcmp(netLink(), "up") == 0) updateHealthy();
+  updateWatch(strcmp(netLink(), "up") == 0);
   if (std::optional<UpdateCommand> c = netNextCommand()) updateCommand(*c);
   if (updateInstallWanted()) {
     screen(current).exit();

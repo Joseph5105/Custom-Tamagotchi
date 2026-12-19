@@ -244,6 +244,15 @@ UpdateCheck updateCheckImage(const Manifest& m, uint32_t size, const uint8_t sha
   return diff == 0 ? UpdateCheck::Ok : UpdateCheck::HashMismatch;
 }
 
+bool HealthClock::healthy(bool mqttUp, uint32_t nowMs) {
+  if (!mqttUp) return false;
+  if (!seen) {
+    seen = true;
+    upAtMs = nowMs;
+  }
+  return nowMs - upAtMs >= UPDATE_HEALTHY_AFTER_MS;
+}
+
 const char* updateInstallRefusal(uint32_t want, uint32_t available, uint32_t failed, uint32_t sinceInstallMs,
                                  bool pending) {
   if (pending) return "not marked valid yet";

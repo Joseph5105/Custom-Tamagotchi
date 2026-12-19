@@ -465,6 +465,30 @@ void test_install_needs_the_checked_version_once_a_minute() {
   TEST_ASSERT_EQUAL_STRING("not marked valid yet", refusal(10300, 10300, 0, NONE, true).c_str());
 }
 
+void test_healthy_a_minute_after_mqtt_first_came_up() {
+  HealthClock c;
+  TEST_ASSERT_FALSE(c.healthy(false, 5000));
+  TEST_ASSERT_FALSE(c.healthy(false, 200000));  // no MQTT ever: never healthy
+  TEST_ASSERT_FALSE(c.healthy(true, 210000));   // up: the minute starts now
+  TEST_ASSERT_FALSE(c.healthy(true, 269999));
+  TEST_ASSERT_TRUE(c.healthy(true, 270000));
+}
+
+void test_a_drop_keeps_the_first_up_but_needs_mqtt_up_to_mark() {
+  HealthClock c;
+  TEST_ASSERT_FALSE(c.healthy(true, 1000));
+  TEST_ASSERT_FALSE(c.healthy(false, 30000));
+  TEST_ASSERT_FALSE(c.healthy(false, 61000));   // a minute on, but down now
+  TEST_ASSERT_TRUE(c.healthy(true, 90000));     // back up: counted from 1000, not 90000
+}
+
+void test_the_minute_survives_millis_wrapping() {
+  HealthClock c;
+  TEST_ASSERT_FALSE(c.healthy(true, UINT32_MAX - 1000));
+  TEST_ASSERT_FALSE(c.healthy(true, 58998));
+  TEST_ASSERT_TRUE(c.healthy(true, 58999));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_good_manifest_verifies_with_its_fields);
@@ -488,5 +512,8 @@ int main() {
   RUN_TEST(test_random_mutations_never_change_what_is_accepted);
   RUN_TEST(test_release_artifacts_verify);
   RUN_TEST(test_install_needs_the_checked_version_once_a_minute);
+  RUN_TEST(test_healthy_a_minute_after_mqtt_first_came_up);
+  RUN_TEST(test_a_drop_keeps_the_first_up_but_needs_mqtt_up_to_mark);
+  RUN_TEST(test_the_minute_survives_millis_wrapping);
   return UNITY_END();
 }

@@ -5,9 +5,9 @@
 // The Stick's side of an update over the internet (ARCHITECTURE.md section 16). It fetches the
 // signed manifest over HTTPS and checks it with update.h. An install restarts first, and at boot,
 // before the canvas, streams the image into the other app slot while it hashes it, then reboots
-// into it. The new firmware marks itself valid only once MQTT is up. Until then a crash or a reset
-// makes the bootloader go back to the old slot, and so does a deadline after 10 minutes, which
-// also catches a hang.
+// into it. The new firmware marks itself valid only once MQTT has been up a minute. Until then a
+// crash, a reset, or the loop watchdog makes the bootloader go back to the old slot, and so does a
+// deadline 10 minutes after boot, which also catches a hang the watchdog doesn't see.
 // Every URL is fixed config plus the signed version: nothing in a message or the manifest's
 // unsigned keys picks where it downloads from.
 
@@ -19,10 +19,9 @@ void updateBoot();
 // setup(), before the canvas: runs the install the last boot restarted for. Returns only if it
 // failed, or if there was none.
 void updateBootInstall();
-// MQTT is up, after the pet loaded and the screen drew. Marks a new image valid, and raises
-// fwfloor to this version. Once per boot.
-void updateHealthy();
-bool updateHealthyDone();
+// Each loop, with whether MQTT is up. A minute after MQTT first came up, with the loop still
+// running, marks a new image valid and raises fwfloor to this version. Once per boot.
+void updateWatch(bool mqttUp);
 // A new image that hasn't marked itself valid yet. The Stick stays awake meanwhile, since a deep
 // sleep's wake skips the bootloader's rollback and restarts the deadline.
 bool updatePendingVerify();

@@ -11,9 +11,9 @@ throwaway CA, a server certificate for this Mac's address, and two throwaway sig
 update_ota.cpp refuses TAMA_OTA_RIG without TAMA_TEST_HOOK.
 
   1. Copies the NVS (the pet, settings and the Wi-Fi setup) before anything is flashed.
-  2. Builds the plain test build (pointed at Pages) and five rig images: 1.2.0 (the one flashed),
-     1.3.0, 1.4.0 that crashes at boot, 1.5.0 that never brings MQTT up, and 1.6.0 whose loop
-     hangs, with the deadline shortened to 120 s in that image alone.
+  2. Builds the plain test build (pointed at Pages) and six rig images: 1.2.0 (the one flashed),
+     1.3.0, 1.4.0 that crashes at boot, 1.5.0 that never brings MQTT up, 1.6.0 whose loop
+     hangs, with the deadline shortened to 120 s in that image alone, and 1.7.0, another good one.
   3. With the plain build, times checks against Pages. With the rig's 1.2.0, runs the cases, with
      the Stick Online on the home Wi-Fi (the copy's own setup).
   4. Builds --final (a checkout of main) with `pio run -e m5stick-c` and writes it with esptool
@@ -431,7 +431,11 @@ class Cases:
         before = self.lines_until("MQTT: up", ONLINE_S)
         if any("marked valid" in l for l in boot + before):
             raise Fail("marked valid before MQTT came up")
-        after = self.lines_until(f"Update: {NUM[GOOD]} marked valid", 5)
+        t_up = time.time()
+        after = self.lines_until(f"Update: {NUM[GOOD]} marked valid", 75)
+        waited = time.time() - t_up
+        if waited < 55:
+            raise Fail(f"marked valid {waited:.0f} s after MQTT: up, not a minute")
         floor = self.lines_until(f"Update: floor {NUM[GOOD]}, not saved by a test build", 5)
         self.s.send("f")
         st = self.same_pet()
@@ -439,7 +443,7 @@ class Cases:
             raise Fail(f"fw={st['fw']}")
         self.where = (GOOD, "app1, floor 10200")  # a test build never saves the floor
         self.boot(*self.where)  # valid: a reset stays on it
-        return (f"{dl}; booted pending with a {DEADLINE_S} s deadline, marked valid only after MQTT: up, "
+        return (f"{dl}; booted pending with a {DEADLINE_S} s deadline, marked valid {waited:.0f} s after MQTT: up, "
                 f"floor {NUM[GOOD]} not saved, a reset stays on app1 with floor 10200")
 
     def rolled_back(self, version, to=(GOOD, "app1, floor 10200")):
@@ -493,16 +497,18 @@ class Cases:
                 f"no MQTT, so the deadline rolled it back {took:.0f} s after that wake: {back}")
 
     def hang(self):
-        """1.6.0's loop hangs before MQTT, busy on its core. The deadline (120 s in this image) runs
-        from the timer task and rolls it back."""
+        """1.6.0's loop hangs before MQTT, busy on its core. The loop watchdog resets it within 30 s,
+        long before the deadline (120 s in this image), and the bootloader goes back."""
         dl = self.install_ok(HANG)
         self.pending_boot(HANG, "app0", HANG_DEADLINE_S)
-        t0 = time.time()
         self.lines_until("Hang: test image", 5)
-        self.lines_until(f"Update: no MQTT in {HANG_DEADLINE_S} s", HANG_DEADLINE_S + 40, fail_on=["rst:", "Firmware:"])
+        t0 = time.time()
+        lines = self.lines_until("rst:", WDT_S + 15, fail_on=["Firmware:", "no MQTT in"])
         took = time.time() - t0
+        if not any("task_wdt" in l for l in lines):
+            raise Fail(f"a reset, but not the task watchdog's: {lines[-6:]}")
         back = self.rolled_back(HANG)
-        return f"{dl}; hung in loop, nothing else reset it; the deadline rolled it back {took:.0f} s after Booted: {back}"
+        return f"{dl}; hung in loop; the loop watchdog reset it {took:.0f} s after the hang: {back}"
 
 
     def reset_by_watchdog(self, hang_line, timeout):

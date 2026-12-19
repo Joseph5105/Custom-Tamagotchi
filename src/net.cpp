@@ -9,6 +9,7 @@
 #include <esp_netif.h>
 #include <esp_random.h>
 #include <esp_sntp.h>
+#include <esp_task_wdt.h>
 #include <esp_wifi.h>
 #include <lwip/sockets.h>
 #include "broker_ca.h"
@@ -594,7 +595,9 @@ bool netJoinForUpdate(uint32_t timeoutMs) {
   linkHeld = true;
   netSet(WifiMode::Online);
   const uint32_t startMs = millis();
-  while (radio == Radio::Joining && millis() - startMs < timeoutMs) {
+  // A failed try waits for its retry, 15 s later, so one refused association doesn't end the join.
+  while ((radio == Radio::Joining || radio == Radio::Waiting) && millis() - startMs < timeoutMs) {
+    if (esp_task_wdt_status(nullptr) == ESP_OK) esp_task_wdt_reset();  // if the loop watchdog is on
     netUpdate();
     delay(10);
   }
