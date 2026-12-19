@@ -26,9 +26,6 @@ constexpr uint32_t SAVE_EVERY_MS = 5 * 60000;
 // by this time since boot at the latest, so Wake: timer to Power: sleep stays under 8 s. While a
 // note's chunks come in (ARCHITECTURE.md section 17) it waits up to the longer time.
 constexpr uint32_t CHECK_IN_MAX_MS = 7000;
-// A new firmware is healthy once the pet loaded and the screen drew, and in Online once MQTT came
-// up or this long passed without a crash (ARCHITECTURE.md section 16).
-constexpr uint32_t HEALTHY_AFTER_MS = 90000;
 constexpr uint32_t CHECK_IN_NOTE_MAX_MS = 20000;
 
 PetState pet;
