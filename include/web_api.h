@@ -66,14 +66,15 @@ Posted postAction(ActionQueue& queue, const char* body, size_t size);
 constexpr size_t PET_JSON_MAX = 320;  // fits every pet, with room to spare
 size_t petJson(const PetState& s, char* out, size_t cap);
 
-// The MQTT link (ARCHITECTURE.md section 14). Each Stick picks an id of DEVICE_ID_LEN characters
-// once, and its three topics are named after it.
+// The MQTT link (ARCHITECTURE.md sections 14 and 17). Each Stick picks an id of DEVICE_ID_LEN
+// characters once, and its topics are named after it.
 constexpr size_t DEVICE_ID_LEN = 8;
 constexpr size_t TOPIC_MAX = sizeof("tama/") - 1 + DEVICE_ID_LEN + sizeof("/action");  // with its NUL
 struct Topics {
   char state[TOPIC_MAX];   // tama/<id>/state: stateJson(), retained
   char action[TOPIC_MAX];  // tama/<id>/action: the page's actions, QoS 1
   char online[TOPIC_MAX];  // tama/<id>/online: "1", or "0" from the Stick or its Last Will, retained
+  char msg[TOPIC_MAX];     // tama/<id>/msg: the chunks of a note from the page, QoS 1 (messages.h)
 };
 Topics topicsFor(const char* id);
 
@@ -85,15 +86,17 @@ struct Firmware {
 };
 
 // What the Stick publishes on tama/<id>/state: petJson() with "fw", then "fwnew" and "fwfail" when
-// set, and "at", the Stick's clock, added at the end. Returns the length written, or 0 if it didn't
-// fit in `cap`.
-constexpr size_t STATE_JSON_MAX = PET_JSON_MAX + 64;
-size_t stateJson(const PetState& s, const Firmware& fw, uint32_t at, char* out, size_t cap);
+// set, then "at", the Stick's clock, "notes", the unread notes, and "read", the newest read note's
+// id (0 for none), added at the end (sections 16 and 17). Returns the length written, or 0 if it
+// didn't fit in `cap`.
+constexpr size_t STATE_JSON_MAX = PET_JSON_MAX + 96;
+size_t stateJson(const PetState& s, const Firmware& fw, uint32_t at, uint8_t notes, uint32_t read, char* out,
+                 size_t cap);
 
 // A message from the broker. Only tama/<id>/action carries actions and firmware commands. A
 // payload over ACTION_BODY_MAX gets 413, a firmware command 202 with `command`, and anything else
 // goes through postAction(), the parser POST /api/action uses. Another topic gets 404 and queues
-// nothing.
+// nothing. Notes on tama/<id>/msg go to notesTake() in net, not here.
 Posted mqttAction(ActionQueue& queue, const Topics& topics, const char* topic, const uint8_t* payload,
                   size_t size);
 
