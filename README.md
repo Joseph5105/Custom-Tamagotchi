@@ -23,9 +23,9 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 8. Wi-Fi companion web app (the Stick's own network, a page at 192.168.4.1) | ✅ Done |
 | 9. Action scenes: a fish for Feed, a ball for Play, bubbles for Clean, and more ([plan](ARCHITECTURE.md#13--action-animations-milestone-9)) | ✅ Done (the motion on the Stick not yet watched by a person) |
 | 10. Online play: the page on GitHub Pages, the Stick through a free EMQX broker ([plan](ARCHITECTURE.md#14--online-play-milestone-10)) | ✅ Done (the operator played from a phone on 2026-12-17) |
-| 11. Security hardening: a patched MQTT library, setup confirmed on the Stick, WPA3, broker rules ([plan](ARCHITECTURE.md#15-️-security-hardening-milestone-11)) | ⬜ Planned |
-| 12. Updates over the internet: signed firmware from GitHub Pages, Install from the page, automatic rollback ([plan](ARCHITECTURE.md#16--updates-over-the-internet-milestone-12)) | ⬜ Planned |
-| 13. Notes: type a message on the page with emoji and stickers, and the cat says it in a speech bubble, with read receipts ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | ⬜ Planned |
+| 11. Security hardening: a patched MQTT library, setup confirmed on the Stick, WPA3, broker rules ([plan](ARCHITECTURE.md#15-️-security-hardening-milestone-11)) | ✅ Done (the broker rules are yours to set in the EMQX console: [steps](ARCHITECTURE.md#setting-the-broker-rules)) |
+| 12. Updates over the internet: signed firmware from GitHub Pages, Install from the page, automatic rollback ([plan](ARCHITECTURE.md#16--updates-over-the-internet-milestone-12)) | 🟡 Signed versions, download, install and rollback built (12a, 12b). The Install button on the page (12c) is next |
+| 13. Notes: type a message on the page with emoji and stickers, and the cat says it in a speech bubble, with read receipts ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | 🟡 The Stick receives and stores notes (13b). The page's composer, the bubble and read receipts (13c) are planned |
 | 14. Ready to give: quiet hours, setup with only her Wi-Fi, New egg, her own login, a dress rehearsal ([plan](ARCHITECTURE.md#18--ready-to-give-milestone-14-planned)) | ⬜ Planned |
 | 15. Voice messages through the SPK2 Hat ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | ⬜ Planned (waits for the Hat) |
 
@@ -102,7 +102,7 @@ The Stick can run its own Wi-Fi network, so a phone can look after the pet:
 
 The page shows the pet's stats, stage, and age, and refreshes every 3 seconds. Its buttons (Feed, Snack, Play, Clean, Sleep, Wake, Medicine) act as if you pressed them on the Stick, with the same jingle. Buttons the pet can't take right now are grey. Snack is only on the page: +10 fullness and +10 happiness.
 
-The network is WPA2, never open. Each Stick makes its own password the first time Wi-Fi turns on and keeps it. Wi-Fi is off until you turn it on, and the setting is saved. The radio drains the battery: while a phone is joined, the Stick stays awake, and a full battery lasts roughly an hour. With no phone joined, it sleeps after 5 idle minutes as usual and turns Wi-Fi back on when it wakes. Only Settings shows that Wi-Fi is on. Turn it off there when you're done.
+The network is WPA2/WPA3, never open: a phone that speaks WPA3 uses it, and a WPA2-only device joins with the same password. Each Stick makes its own password the first time Wi-Fi turns on and keeps it. Wi-Fi is off until you turn it on, and the setting is saved. The radio drains the battery: while a phone is joined, the Stick stays awake, and a full battery lasts roughly an hour. With no phone joined, it sleeps after 5 idle minutes as usual and turns Wi-Fi back on when it wakes. Only Settings shows that Wi-Fi is on. Turn it off there when you're done.
 
 The Settings screen also shows live **battery %/voltage, charging state, date, uptime, free RAM and chip model**. While Wi-Fi is on, the network's name, password, address, and joined count take the place of charging, date, uptime, and chip.
 The same info prints once a second to `pio device monitor` while Settings is open.
