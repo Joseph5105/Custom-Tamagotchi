@@ -163,14 +163,77 @@ const LOGIN_KEY = "tama-login";  // {host, user, pass, stick}, in this browser's
 const STICK_ID = /^[a-km-np-z2-9]{8}$/;  // the Stick's 8 characters, from net.cpp's PASSWORD_CHARS
 const FIND_MS = 2000;     // retained online flags all arrive within this after subscribing
 
-// What the page knows about the broker and the Stick. status() reads only this.
+// What the page knows about the broker and the Stick. status() and firmwareRow() read only this.
 const link = {
   phase: "login",       // login | connecting | finding | up | refused | lost | stopped
   online: "",           // the online flag: "1", "0", or "" before it arrives
   at: 0,                // the last state's "at": the Stick's clock, local time as Unix seconds
   note: "",             // the last action's outcome, until the next state
   problem: "",
+  fw: 0, fwnew: 0, fwfail: 0,  // the last state's firmware: running, found by its last check, rolled back
+  install: null,        // {version, step, at} while Install runs, step a key of INSTALL_STEPS
+  fwNote: "",           // why the last Install failed, until the next
 };
+
+// ---- Firmware: the newest signed release on Pages, and Install (ARCHITECTURE.md section 16) ----
+
+// The Stick installs only a version its own last check found, so Install asks it to check first,
+// unless its state already says it found that one. Then the Stick restarts, downloads, and
+// restarts into the new firmware, or back into the old one.
+// Each step: what the page sends, what the row says, how long it waits, and what it says after.
+const INSTALLING = (v) => `Installing ${v}. The Stick restarts, downloads it, and restarts again, in about a minute.`;
+const INSTALL_STEPS = {
+  check: {command: () => ({cmd: "check"}),
+          waitMs: 90000,  // a check waits for the Stick's screen to dim, 30 s after a press
+          say: (v) => `Asking the Stick to fetch ${v}…`,
+          late: (v) => `The Stick couldn't fetch ${v}. Try again in a minute.`},
+  start: {command: (version) => ({cmd: "install", version}),
+          waitMs: 30000,  // the Stick restarts at once, or refuses
+          say: INSTALLING,
+          late: () => "The Stick didn't start the install. It needs 50 % battery or USB power."},
+  restart: {waitMs: 300000,  // a download is under a minute, and the broker seconds after the restart
+            say: INSTALLING,
+            late: (v) => `No word from the Stick since it restarted for ${v}.`},
+};
+
+// The newest release on Pages, from fw/manifest.json: a version, 0 for none published,
+// undefined while it loads, null if it couldn't be read.
+let published;
+const versionName = (v) => `${Math.floor(v / 10000)}.${Math.floor(v / 100) % 100}.${v % 100}`;
+const firmwareOffer = () => Math.max(published || 0, link.fwnew);
+
+function loadManifest() {
+  fetch("fw/manifest.json", {cache: "no-store"})
+    .then((reply) => reply.status === 404 ? {version: 0} : reply.ok ? reply.json() : Promise.reject())
+    .then((m) => { published = Number.isInteger(m.version) && m.version >= 0 && m.version < 1e6 ? m.version : null; },
+          () => { published = null; })
+    .finally(paint);
+}
+
+// The Firmware row: its line, and the Install button's state ("" hidden, "on", or "off").
+function firmwareRow() {
+  const offer = firmwareOffer(), name = versionName(offer), go = link.install;
+  const row = (detail, button = "") => ({text: `Firmware ${versionName(link.fw)}. ${detail}`, button});
+  if (go) return row(INSTALL_STEPS[go.step].say(versionName(go.version)));
+  if (offer && link.fwfail === offer) return row(`${name} didn't start, so the Stick went back.`);
+  if (offer > link.fw) {
+    const ready = link.phase === "up" && link.online === "1";
+    return row(`${link.fwNote}Update ${name} available.${ready ? "" : " Install when the Stick is online."}`,
+               ready ? "on" : "off");
+  }
+  if (published === undefined) return row("Checking for updates…");
+  if (published === null) return row("Can't check for updates.");
+  return row("Up to date.");
+}
+
+function paintFirmware() {
+  $("firmware").hidden = !link.fw;
+  if (!link.fw) return;
+  const {text, button} = firmwareRow();
+  $("fwText").textContent = text;
+  $("install").hidden = !button;
+  $("install").disabled = button !== "on";
+}
 
 const loadLogin = () => { try { return JSON.parse(localStorage.getItem(LOGIN_KEY)) ?? {}; } catch { return {}; } };
 
@@ -204,6 +267,7 @@ function status() {
 
 function paint() {
   $("status").textContent = status();
+  paintFirmware();
   updateButtons();
 }
 
@@ -278,9 +342,48 @@ function startMqtt() {
     }, FIND_MS);
   }
 
+  function installStep(step, version) {
+    link.install = {version, step, at: Date.now()};
+    const command = INSTALL_STEPS[step].command?.(version);
+    if (!command) return;
+    client.publish(topics.action, JSON.stringify(command), {qos: 1}, (err) => {
+      if (!err) return;
+      installEnd(`Not sent: ${err.message}. `);
+      paint();
+    });
+  }
+
+  function installEnd(note) {
+    link.install = null;
+    link.fwNote = note;
+  }
+
+  function installLate() {
+    const go = link.install, step = go && INSTALL_STEPS[go.step];
+    if (step && Date.now() - go.at > step.waitMs) installEnd(`${step.late(versionName(go.version))} `);
+  }
+
+  // Each state moves Install on: the check found the version, or the Stick came back from the restart.
+  function installWatch() {
+    const go = link.install;
+    if (!go) return;
+    if (link.fw === go.version || link.fwfail === go.version) installEnd("");  // the row says which
+    else if (go.step === "restart") installEnd(`Couldn't install ${versionName(go.version)}. `);
+    else if (go.step === "check" && link.fwnew === go.version) installStep("start", go.version);
+  }
+
+  $("install").onclick = () => {
+    const offer = firmwareOffer();
+    if (!confirm(`The Stick will restart to install ${versionName(offer)}. Install?`)) return;
+    link.fwNote = "";
+    installStep(link.fwnew === offer ? "start" : "check", offer);
+    paint();
+  };
+
   function connect(login) {
     if (client) client.end(true);
-    Object.assign(link, {phase: "connecting", online: "", at: 0, note: "", problem: ""});
+    Object.assign(link, {phase: "connecting", online: "", at: 0, note: "", problem: "",
+                         fw: 0, fwnew: 0, fwfail: 0, install: null, fwNote: ""});
     paint();
     client = mqtt.connect(`wss://${login.host}:8084/mqtt`, {
       username: login.user, password: login.pass, protocolVersion: 4, clean: true,
@@ -294,12 +397,17 @@ function startMqtt() {
     client.on("message", (topic, payload) => {
       if (!topics) return;
       const text = payload.toString();
-      if (topic === topics.online) link.online = text;
+      if (topic === topics.online) {
+        link.online = text;
+        if (text === "0" && link.install?.step === "start") installStep("restart", link.install.version);
+      }
       if (topic === topics.state && text) {
         try {
           const pet = JSON.parse(text);
           link.at = pet.at;
           link.note = "";
+          Object.assign(link, {fw: pet.fw || 0, fwnew: pet.fwnew || 0, fwfail: pet.fwfail || 0});
+          installWatch();
           show(pet);
         } catch { /* a state that isn't JSON leaves the page as it was */ }
       }
@@ -324,8 +432,12 @@ function startMqtt() {
   loadScript("mqtt.min.js").then(() => loginForm(connect), (err) => {
     Object.assign(link, {phase: "stopped", problem: `${err.message}. Reload to try again.`});
   });
+  loadManifest();
   paint();
-  setInterval(paint, 1000);
+  setInterval(() => {
+    installLate();
+    paint();
+  }, 1000);
 
   return (key) => {
     if (link.phase !== "up") return;

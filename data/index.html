@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'sha256-oYdZcC6GU7SsukjAA35MNTSW2WCHqSgqRbdh9hIvv7M='; connect-src 'self' wss:; worker-src blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'sha256-d2Yb7dckAGjw/3go6zcT18dx6k5aZTTlZekBMOLO6vI='; connect-src 'self' wss:; worker-src blob:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tamagotchi</title>
@@ -11,7 +11,7 @@
          font: 16px system-ui, sans-serif; }
   #look { font-size: 72px; text-align: center; margin-top: 8px; }
   #stage { text-align: center; color: #ff8c00; font-weight: bold; }
-  #age, #notes, #status { text-align: center; color: #9ca3af; font-size: 14px; margin: 4px 0; }
+  #age, #notes, #status, #firmware { text-align: center; color: #9ca3af; font-size: 14px; margin: 4px 0; }
   .stat { display: grid; grid-template-columns: 84px 1fr 32px; gap: 8px; align-items: center; margin: 10px 0; }
   .bar { height: 12px; background: #374151; border-radius: 6px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: #4ade80; }
@@ -27,6 +27,7 @@
   input { font: inherit; padding: 8px; border: 1px solid #374151; border-radius: 6px; background: #111827; color: #eee; }
   #setupStatus { font-size: 14px; }
   #forget { background: #374151; color: #eee; }
+  #install { margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -37,6 +38,7 @@
 <div id="notes"></div>
 <div id="actions"></div>
 <div id="status"></div>
+<div id="firmware" hidden><div id="fwText"></div><button id="install" hidden>Install</button></div>
 <details id="setupBox" hidden>
 <summary>Home Wi-Fi setup, for Online</summary>
 <form id="setup">
