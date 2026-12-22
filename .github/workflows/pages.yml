@@ -1,12 +1,20 @@
 name: Pages
 
 # Publishes the pet's page (data/ plus web/mqtt.min.js) to GitHub Pages, where it reaches the Stick
-# through the MQTT broker (ARCHITECTURE.md section 14). Needs Settings > Pages > Source: GitHub Actions.
+# through the MQTT broker (ARCHITECTURE.md section 14), and the newest release's signed firmware
+# under fw/, where the Stick downloads it (section 16). Needs Settings > Pages > Source: GitHub Actions.
+#
+# A deploy replaces the whole site, so every run publishes the firmware too. A release starts a run
+# through workflow_run: the Release workflow makes the release with its own token, which starts no
+# other workflow, and a run on the tag itself couldn't deploy, since Pages deploys only from main.
 
 on:
   push:
     branches: [main]
     paths: [data/**, web/**, .github/workflows/pages.yml]
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -24,6 +32,10 @@ env:
 
 jobs:
   deploy:
+    # From Release, only a tag's run that published: a pull request's dry run publishes nothing.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -38,7 +50,31 @@ jobs:
         run: |
           mkdir _site
           cp data/index.html data/app.js web/mqtt.min.js _site/
-          ls -l _site
+
+      # The Stick fetches fw/manifest.json, then fw/tama-<version>.bin, the name built from the signed
+      # version (src/update_ota.cpp). Before the first release there is none, and the page says so.
+      - name: Add the newest release's firmware
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          if [[ -z "$tag" ]]; then
+            echo "No release yet: the site has no firmware."
+          else
+            gh release download "$tag" --pattern firmware.bin --pattern manifest.json --dir "$RUNNER_TEMP/fw"
+            cd "$RUNNER_TEMP/fw"
+            version=$(jq -r .version manifest.json)
+            [[ "$version" =~ ^[1-9][0-9]{0,5}$ ]] || { echo "::error::$tag's manifest.json has version '$version'"; exit 1; }
+            # The Stick checks this too, after the signature. A mismatch here would fail every install.
+            echo "$(jq -r .sha256 manifest.json)  firmware.bin" | sha256sum --check --strict
+            mkdir "$GITHUB_WORKSPACE/_site/fw"
+            cp manifest.json "$GITHUB_WORKSPACE/_site/fw/manifest.json"
+            cp firmware.bin "$GITHUB_WORKSPACE/_site/fw/tama-$version.bin"
+            echo "Firmware from $tag: fw/tama-$version.bin"
+          fi
+          ls -lR "$GITHUB_WORKSPACE/_site"
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d  # v6.0.0
 
