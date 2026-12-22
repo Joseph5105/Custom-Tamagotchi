@@ -69,7 +69,7 @@ flowchart LR
 | 8. Wi-Fi companion web app (the Stick's own network, a page at 192.168.4.1) | ✅ Done |
 | 9. Action scenes: a fish for Feed, a ball for Play, bubbles for Clean, and more ([plan](ARCHITECTURE.md#13--action-animations-milestone-9)) | ✅ Done (the motion on the Stick not yet watched by a person) |
 | 10. Online play: the page on GitHub Pages, the Stick through a free EMQX broker ([plan](ARCHITECTURE.md#14--online-play-milestone-10)) | ✅ Done (the operator played from a phone on 2026-12-17) |
-| 11. Security hardening: a patched MQTT library, setup confirmed on the Stick, WPA3, broker rules ([plan](ARCHITECTURE.md#15-️-security-hardening-milestone-11)) | ✅ Done (the broker rules are yours to set in the EMQX console: [steps](ARCHITECTURE.md#setting-the-broker-rules)) |
+| 11. Security hardening: a patched MQTT library, setup confirmed on the Stick, WPA3, broker rules ([plan](ARCHITECTURE.md#15-️-security-hardening-milestone-11)) | ✅ Done (the broker rules are set in the EMQX console and pass `online_check.py`, 2026-12-20: [the rules](ARCHITECTURE.md#setting-the-broker-rules)) |
 | 12. Updates over the internet: signed firmware from GitHub Pages, Install from the page, automatic rollback ([plan](ARCHITECTURE.md#16--updates-over-the-internet-milestone-12)) | 🟡 Signed versions, download, install and rollback (12a, 12b), and the Install button on the page (12c) built. The first install over the internet waits for the v1.3.0 release |
 | 13. Notes: type a message on the page with emoji and stickers, and the cat says it in a speech bubble, with read receipts ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | 🟡 The Stick receives and stores notes (13b). The page's composer, the bubble and read receipts (13c) are planned |
 | 14. Ready to give: quiet hours, setup with only her Wi-Fi, New egg, her own login, a dress rehearsal ([plan](ARCHITECTURE.md#18--ready-to-give-milestone-14-planned)) | ⬜ Planned |
@@ -216,6 +216,8 @@ ls /dev/cu.*
 ~/.platformio/penv/bin/pio run -t upload
 ```
 
+Until the v1.3.0 release has been installed over the internet, don't USB-flash `main` (version 1.3.0) onto the gift Stick: it would block that first update ([12c notes](ARCHITECTURE.md#12c-install-from-the-page)).
+
 Expected result: on a first upload an egg appears and bobs, and 5 minutes later it hatches into a small orange kitten with a jingle. (A Stick with a saved pet shows that pet.) Press A (front) and it hops, and `pio device monitor` prints `BtnA: hop`.
 
 > **Tip:** to type `pio` instead of the full path, add this line to `~/.zshrc` and open a new terminal:
@@ -255,7 +257,7 @@ More commands, such as copying the pet's save off the Stick, are in [ARCHITECTUR
 ```
 Custom-Tamagotchi/
 ├── platformio.ini     # Board, framework, libraries, upload/monitor speed
-├── version.txt        # The firmware's version name (1.2.0). The build and the release read it (12a)
+├── version.txt        # The firmware's version name (1.3.0). The build and the release read it (12a)
 ├── src/
 │   ├── main.cpp       # Entry point: setup() runs once, loop() runs forever. Owns the screen table
 │   ├── display.cpp    # The one full-screen canvas every screen draws into
@@ -387,7 +389,7 @@ Full specs and pinout are in [ARCHITECTURE.md § Hardware](ARCHITECTURE.md#4--ha
 - **Keep `main.cpp` thin** as the project grows. The planned modules and who owns what are in [ARCHITECTURE.md § 7](ARCHITECTURE.md#7--module-map).
 - **Sprites:** draw small (the kitten is 32×40) and scale up when drawing (×2 for a Baby, ×3 for a Child, ×4 grown). Make them with Piskel → image2cpp. Store them as `const` arrays so they live in flash, not RAM.
 - **Save sparingly.** Flash wears out with heavy writing, so save pet state every few minutes or on sleep, not every loop.
-- **Watch the budget.** `pio run` prints RAM and flash use. The last measured normal build, after PR #35, used 69.6% of the program slot (1,369,231 B) and about 61.6 KB of static RAM, about 19% (Notes from 12b in ARCHITECTURE.md). At milestone 8 it was 17% RAM and 62% of the program slot.
+- **Watch the budget.** `pio run` prints RAM and flash use. The normal build after 12c uses 70.1% of the program slot and 18.9% of RAM (61,808 B static); its `firmware.bin` is 1,407,920 B. After PR #35 (Notes from 12b in ARCHITECTURE.md) it was 69.6% (1,369,231 B) and about 19%. At milestone 8 it was 17% RAM and 62% of the program slot.
 - **Commit after each milestone.** Before committing a firmware change, run the device regression (`.claude/skills/verify-tamagotchi/scripts/regress.py`, test build flashed).
 - **Keep the pet rules in `pet.cpp`, free of M5 code,** so `pio test -e native` can test them on your Mac. Run it after any change to `pet.h`, `pet.cpp`, or the save format.
 - **Changing `PetState`'s fields changes the save.** Bump `PET_VERSION`, update the pinned bytes in `test/test_save/`, and teach `eachField()` in `save_format.cpp` the old layout, so an old save still loads (M7 does this for version 1). A version it doesn't know reads as "no save" and the Stick starts a new pet.
