@@ -190,7 +190,7 @@ const INSTALL_STEPS = {
   start: {command: (version) => ({cmd: "install", version}),
           waitMs: 30000,  // the Stick restarts at once, or refuses
           say: INSTALLING,
-          late: () => "The Stick didn't start the install. It needs 50 % battery or USB power."},
+          late: () => "The Stick didn't start the install. It needs 50 % battery or USB power, and allows one try a minute."},
   restart: {waitMs: 300000,  // a download is under a minute, and the broker seconds after the restart
             say: INSTALLING,
             late: (v) => `No word from the Stick since it restarted for ${v}.`},
@@ -368,7 +368,8 @@ function startMqtt() {
     const go = link.install;
     if (!go) return;
     if (link.fw === go.version || link.fwfail === go.version) installEnd("");  // the row says which
-    else if (go.step === "restart") installEnd(`Couldn't install ${versionName(go.version)}. `);
+    // A reconnect replays the retained state from before the restart, so wait for the Stick to be back.
+    else if (go.step === "restart" && go.back) installEnd(`Couldn't install ${versionName(go.version)}. `);
     else if (go.step === "check" && link.fwnew === go.version) installStep("start", go.version);
   }
 
@@ -400,6 +401,7 @@ function startMqtt() {
       if (topic === topics.online) {
         link.online = text;
         if (text === "0" && link.install?.step === "start") installStep("restart", link.install.version);
+        if (text === "1" && link.install?.step === "restart") link.install.back = true;
       }
       if (topic === topics.state && text) {
         try {
