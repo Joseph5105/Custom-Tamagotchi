@@ -87,7 +87,7 @@ This table is the current status. The ✅ marks in Part C's Done-when table, and
 | Heap floor | ✅ Built | — | [heap floor](#the-heap-floor-fix) | [#27](https://github.com/Joseph5105/Custom-Tamagotchi/pull/27) |
 | 12a | ✅ Built, real key in | [§ 16](#16--updates-over-the-internet-milestone-12) | [12a](#12a-versions-and-signed-manifests) | [#29](https://github.com/Joseph5105/Custom-Tamagotchi/pull/29), [#31](https://github.com/Joseph5105/Custom-Tamagotchi/pull/31), [#32](https://github.com/Joseph5105/Custom-Tamagotchi/pull/32) |
 | 12b | ✅ Built, with its safety fixes | [§ 16](#16--updates-over-the-internet-milestone-12) | [12b](#12b-download-install-and-roll-back) | [#33](https://github.com/Joseph5105/Custom-Tamagotchi/pull/33), [#35](https://github.com/Joseph5105/Custom-Tamagotchi/pull/35), [#37](https://github.com/Joseph5105/Custom-Tamagotchi/pull/37), [#38](https://github.com/Joseph5105/Custom-Tamagotchi/pull/38) |
-| 12c | ⬜ Planned | [§ 16](#16--updates-over-the-internet-milestone-12) | [12c](#12c-install-from-the-page) | — |
+| 12c | 🟡 Partly built: the page and the Pages workflow are in. The live check waits for the v1.3.0 tag | [§ 16](#16--updates-over-the-internet-milestone-12) | [12c](#12c-install-from-the-page) | — |
 | 13a | ✅ Settled: voice moves to M15 | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [13a](#13a-spike-can-the-buzzer-speak-) | — |
 | 13b | ✅ Built | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [13b](#13b-the-message-trip-and-its-storage) | [#34](https://github.com/Joseph5105/Custom-Tamagotchi/pull/34) |
 | 13c | ⬜ Planned | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [13c](#13c-the-composer-the-bubble-read-receipts) | — |
@@ -827,7 +827,7 @@ MQTT is the usual messaging protocol for small devices. Each side connects out t
 
 | Piece | Service | Free tier (check at sign-up, tiers change) | Why this one |
 |---|---|---|---|
-| The page | GitHub Pages | Free for public repos, with HTTPS | It lives in this repo. `.github/workflows/pages.yml` publishes `data/index.html`, `data/app.js`, and `web/mqtt.min.js` on each push to `main` that touches them |
+| The page | GitHub Pages | Free for public repos, with HTTPS | It lives in this repo. `.github/workflows/pages.yml` publishes `data/index.html`, `data/app.js`, and `web/mqtt.min.js` on each push to `main` that touches them, and from 12c the newest release's firmware under `fw/` |
 | Messages | EMQX Cloud Serverless | A monthly allowance of session minutes and traffic, far above one Stick and one phone, no credit card | Retained messages hold the last state, and persistent sessions hold queued actions, so no database is needed. The browser speaks MQTT over WebSocket, so no server code is needed. It replaced HiveMQ Cloud Serverless, which was retired before 10b |
 
 **Decision: a broker and a static page. No backend, database, or user accounts.** An earlier proposal used Vercel functions and Supabase. With one owner, those add two accounts and server code. They would store nothing that retained messages and sessions don't already hold. If the pet ever gets more than one owner, accounts can be added in front of the broker without touching the firmware.
@@ -1049,14 +1049,14 @@ The signed bytes are one line, `tama-fw <version> <size> <sha256>\n`, so the Sti
 - **The save across a rollback.** A new image saves the pet at boot, before it is marked valid, so if it rolls back, the old firmware reads what the new one wrote. Before any `PET_VERSION` bump, either the old firmware must load the new save, or the new firmware must not write the new format until it is marked valid. Otherwise a rollback reads a save it doesn't know, starts `Pet: new`, saves that, and her pet is gone.
 - `[state]` gains `fw=` and `upd=idle|check|avail|down|verify|fail`.
 
-**The page's side.** A Firmware row: "1.2.0. Update 1.3.0 available [Install]", then a progress line from the state. Install asks "The Stick will restart. Install?" first.
+**The page's side.** A Firmware row: "Firmware 1.2.0. Update 1.3.0 available. [Install]", then a progress line from the state. Install asks "The Stick will restart to install 1.3.0. Install?" first. As built in 12c, the page reads the newest version from `fw/manifest.json` on Pages and from the state's `fwnew`, and sends `{"cmd":"check"}` first unless `fwnew` already names that version ([Notes from 12c](#12c-install-from-the-page)).
 
 **The release workflow** (`.github/workflows/release.yml`) runs on a pushed `v*` tag:
 1. Check that the tag matches `version.txt`, build `m5stick-c`, and run `check-firmware.sh`.
 2. Hash the image and sign the line with `openssl dgst -sha256 -sign` from `FW_SIGNING_KEY`.
 3. Attach `firmware.bin` and `manifest.json` to a GitHub Release.
 
-`pages.yml` also runs when a release is published. It copies the newest release's two files into `_site/fw/`, so the page and the firmware publish together from one site. Pages allows 1 GB, and each image is about 1.4 MB.
+`pages.yml` also runs when the Release workflow finishes for a tag (`workflow_run`). It copies the newest release's `manifest.json` into `_site/fw/`, and its `firmware.bin` as `_site/fw/tama-<version>.bin`, so the page and the firmware publish together from one site. Every deploy does this, since a deploy replaces the whole site. Pages allows 1 GB, and each image is about 1.4 MB.
 
 **Space.** The two 1.875 MB app slots that M8's `min_spiffs` table made are exactly OTA's slots, so nothing moves. The firmware is 1.35 MB (68 %). The update code adds an estimated 25 KB (a guess: HTTPClient, `Update`, and the PSA ECDSA verify). 12a measured the parser and the PSA check together at about 3.5 KB in the test build, so the guess is mostly HTTPClient and `Update`.
 
@@ -1678,11 +1678,23 @@ Optional, and stronger. These two keep the key away from anything but a release 
 
 ### 12c. Install from the page
 
-- [ ] Depends on: 12b.
-- [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
-- [ ] Edits: `data/app.js` (the Firmware row), `pages.yml` (copy the newest release into `_site/fw/`).
+- [x] Depends on: 12b.
+- [x] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
+- [x] Edits: `data/app.js` (the Firmware row), `pages.yml` (copy the newest release into `_site/fw/`). As built, also `data/index.html` (the row, the Install button, and the CSP's new style hash) and `version.txt` (1.3.0).
 - [ ] You do: push the first tag (`v1.3.0`). That publishes a release, which is a deploy, so it's yours to start.
 - [ ] Live: the Done-when row, with no USB cable.
+
+**Notes from 12c.**
+
+- **The data.** The page reads two sources. `fw/manifest.json` on Pages gives the newest signed `version`. A 404 there means no release yet, and anything else unreadable shows "Can't check for updates." The Stick's state gives `fw`, `fwnew`, and `fwfail`. The page offers the higher of the manifest's version and `fwnew`, so a page whose manifest fetch failed still offers what the Stick found. Names come from the number (10300 is 1.3.0), never from the manifest's unsigned `name`.
+- **Install, step by step.** The Stick installs only the version its own last check found (`not the version checked`), and it checks only when asked: § 16's daily check at an Online check-in isn't built. So a tap sends `{"cmd":"check"}` unless the state's `fwnew` already names the version, waits for a state that does, then sends `{"cmd":"install","version":10300}`. Both at once fail while the Stick's screen is awake: the check waits for the screen to dim, and the install runs at once and finds no checked version. The `online` "0" that the Stick says before its restart moves the row to the restart. The next state ends it: `fw` at the new version is success, `fwfail` at it is a rollback, and anything else is a failed install. Each step has a wait: 90 s for the check, which waits for the screen to dim, 30 s for the restart to begin, and 5 minutes for the download and the new firmware to reach the broker. When one runs out, the row says what didn't happen and offers Install again. The steps live in one table, `INSTALL_STEPS`.
+- **Only while online.** Install is on only while the Stick's flag says online. The Stick keeps `fwnew` in RAM, so a check that ran before a deep sleep is gone after it, and an install queued for the next check-in would be refused.
+- **What the page can't see.** The state carries no `upd` or reason. So a refused install (battery under 50 % with no USB, a second try within a minute of a failure, or any while a new image is pending verify) shows as "The Stick didn't start the install" after 30 s. The battery is the likely reason, so the row names it.
+- **The trigger.** § 16 planned `pages.yml` to run when a release is published. That never fires: the Release workflow makes the release with its own `GITHUB_TOKEN`, and an event from that token starts no other workflow. A run on the tag couldn't deploy either, since the `github-pages` environment allows only `main` (checked 2026-12-22). So `pages.yml` runs on `workflow_run` when Release completes, and deploys only for a tag's run that succeeded. A pull request's dry run starts it too, and the job is skipped. Every deploy, a push to `main` included, adds the newest release's firmware, since a deploy replaces the whole site. Before the first release it adds nothing and logs "No release yet".
+- **The checks before publishing.** `pages.yml` takes the newest release that isn't a draft or a pre-release. It refuses a `version` that isn't 1 to 999999, and an image whose SHA-256 isn't the manifest's, since the Stick would refuse every install of it. It doesn't check the signature: the Release workflow's `verify` job did, and the Stick does.
+- **The version.** `version.txt` says 1.3.0, so `main` is ready for the `v1.3.0` tag, which `release.yml` refuses unless the two match. Until the live check, don't USB-flash `main` on the Stick. A Stick on a local 1.3.0 build raises `fwfloor` to 10300, and the real 1.3.0 then reads as up to date and can't install. If that happens, the live check needs a 1.3.1 tag.
+- **Checked.** In headless Chrome under the page's CSP, with a fake manifest and a stub MQTT client (`fw_row_check.py`, in a PR comment): 36 of 36 checks, covering every row state and both exact commands. Three planted bugs each failed it. `pages.yml`'s two steps ran locally with a fake `gh` (PR comment): no release, a release whose image landed byte for byte as `fw/tama-10300.bin`, and refusals of a wrong SHA-256 and bad versions. The real `gh release list` on this repo returns no release, the "No release yet" path. The normal build grew 5,360 B (1,402,560 to 1,407,920, against `main` 4cf106f), about the 5,373 B the page grew, since the firmware serves the page in Local. It is 71 % of the slot.
+- **For the live check.** After the tag, look for the Release run, then a Pages run from `workflow_run` whose log says `Firmware from v1.3.0: fw/tama-10300.bin`. Pages caches for 10 minutes (`max-age=600`), so the page may say "Up to date." for that long. Then, with the Stick Online on USB or at 50 % battery, the page should go from "Update 1.3.0 available." through Install, "Asking the Stick to fetch 1.3.0…" and "Installing 1.3.0…" to "Firmware 1.3.0. Up to date.", with the same pet.
 
 ## Milestone 13
 

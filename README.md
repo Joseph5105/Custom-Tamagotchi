@@ -24,7 +24,7 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 | 9. Action scenes: a fish for Feed, a ball for Play, bubbles for Clean, and more ([plan](ARCHITECTURE.md#13--action-animations-milestone-9)) | ✅ Done (the motion on the Stick not yet watched by a person) |
 | 10. Online play: the page on GitHub Pages, the Stick through a free EMQX broker ([plan](ARCHITECTURE.md#14--online-play-milestone-10)) | ✅ Done (the operator played from a phone on 2026-12-17) |
 | 11. Security hardening: a patched MQTT library, setup confirmed on the Stick, WPA3, broker rules ([plan](ARCHITECTURE.md#15-️-security-hardening-milestone-11)) | ✅ Done (the broker rules are yours to set in the EMQX console: [steps](ARCHITECTURE.md#setting-the-broker-rules)) |
-| 12. Updates over the internet: signed firmware from GitHub Pages, Install from the page, automatic rollback ([plan](ARCHITECTURE.md#16--updates-over-the-internet-milestone-12)) | 🟡 Signed versions, download, install and rollback built (12a, 12b). The Install button on the page (12c) is next |
+| 12. Updates over the internet: signed firmware from GitHub Pages, Install from the page, automatic rollback ([plan](ARCHITECTURE.md#16--updates-over-the-internet-milestone-12)) | 🟡 Signed versions, download, install and rollback (12a, 12b), and the Install button on the page (12c) built. The first install over the internet waits for the v1.3.0 release |
 | 13. Notes: type a message on the page with emoji and stickers, and the cat says it in a speech bubble, with read receipts ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | 🟡 The Stick receives and stores notes (13b). The page's composer, the bubble and read receipts (13c) are planned |
 | 14. Ready to give: quiet hours, setup with only her Wi-Fi, New egg, her own login, a dress rehearsal ([plan](ARCHITECTURE.md#18--ready-to-give-milestone-14-planned)) | ⬜ Planned |
 | 15. Voice messages through the SPK2 Hat ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | ⬜ Planned (waits for the Hat) |
@@ -117,6 +117,18 @@ The same page also runs on GitHub Pages and reaches the Stick through a free EMQ
 3. In **Broker login**, enter the broker host from the EMQX console, the user `phone`, and its password. Leave **Stick id** empty: the page finds your Stick on the broker and fills it in. Tap **Connect**.
 
 The login stays in this browser only, never in the repo or on GitHub. **Forget this login** clears it. The page says **Online** while the Stick is connected, or **Offline, last seen** with how long ago. On battery the Stick checks in once an hour, so the page can be up to an hour old, and an action you send waits for that check-in. On USB it is live.
+
+### Updating the firmware from the page
+
+When a new firmware is released, the page on GitHub Pages offers it in its **Firmware** line, under the status. The Stick downloads it over the internet and installs it only if its signature checks out, so no USB cable is needed ([how it works](ARCHITECTURE.md#16--updates-over-the-internet-milestone-12)).
+
+1. Check that the page says **Online**. The Stick needs 50 % battery or USB power.
+2. When the page says **Update 1.3.0 available**, tap **Install**, then **OK**.
+3. The Stick restarts, shows **Updating** with a progress bar, and restarts again. After about a minute the page says **Firmware 1.3.0. Up to date.**
+
+If the new firmware doesn't start, the Stick goes back to the old one by itself, and the page says so.
+
+To release a firmware, set `version.txt` to the new version in a PR and merge it. Then push a matching tag, such as `git tag v1.3.0 && git push origin v1.3.0`. The **Release** workflow builds and signs it, and the **Pages** workflow then publishes it next to the page.
 
 ---
 
