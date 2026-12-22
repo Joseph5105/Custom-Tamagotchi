@@ -2,11 +2,57 @@
 
 A virtual pet built from scratch for the **M5StickC Plus SE** (ESP32), written in C++ with PlatformIO and VS Code.
 
+The pet is a pixel-art kitten that hatches from an egg, grows up, and needs feeding, play, cleaning, and sleep. You look after it with the Stick's buttons, or from a phone. The phone can reach it in two ways: on the Stick's own Wi-Fi network, or from anywhere through a free online message broker. The Stick is being built as a gift for someone far away, so it also takes firmware updates over the internet, and notes typed on the phone are on the way.
+
 For diagrams of how the system works and the full hardware specs, see **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
 ---
 
+## How it works at a glance
+
+The Stick runs the pet. A phone shows the same pet on a web page and sends care actions to it. Settings' **Net** item picks one of three modes: **Off**, **Local**, or **Online**. Only one mode runs at a time.
+
+```mermaid
+flowchart LR
+    subgraph LOCAL["Local: no internet needed"]
+        PHONE1["📱 Phone"] -- "joins the Wi-Fi Tamagotchi-XXXX<br/>opens http://192.168.4.1" --> STICK1["🟧 Stick<br/>runs its own network<br/>and serves the page"]
+    end
+
+    subgraph ONLINE["Online: from anywhere"]
+        PHONE2["📱 Phone"] -- "1. loads the page" --> PAGES["GitHub Pages<br/>the page, and signed firmware"]
+        PHONE2 -- "2. sends actions, reads the pet" --> BROKER["EMQX broker<br/>free, holds messages"]
+        STICK2["🟧 Stick on home Wi-Fi"] -- "publishes the pet, takes actions" --> BROKER
+        STICK2 -. "downloads an update" .-> PAGES
+    end
+
+    classDef out fill:#6b21a8,stroke:#c084fc,color:#fff
+    classDef svc fill:#1e3a8a,stroke:#60a5fa,color:#fff
+    classDef brain fill:#c2410c,stroke:#fdba74,color:#fff
+    class PHONE1,PHONE2 out
+    class PAGES,BROKER svc
+    class STICK1,STICK2 brain
+```
+
+- **Local** needs only the Stick and a phone. The page lives inside the firmware, and every request stays in the room. Steps: [Wi-Fi companion app](#wi-fi-companion-app).
+- **Online** works away from home. The page is on GitHub Pages, and the phone and the Stick both connect out to the broker, so the Stick never opens a port to the internet. Steps: [Playing from anywhere](#playing-from-anywhere).
+- **Updates** come from GitHub Pages too. The Stick installs only firmware signed with the project's key, and it goes back to the old firmware if the new one fails. Details: [ARCHITECTURE.md § 16](ARCHITECTURE.md#16--updates-over-the-internet-milestone-12).
+
+### Where to read next
+
+| You want to | Go to |
+|---|---|
+| Use the pet: buttons, care, growing up, Wi-Fi | [Using the pet](#using-the-pet) |
+| Build the firmware and put it on the Stick | [Getting Started](#getting-started) |
+| Find a file, or a command | [Project Structure](#project-structure), [Everyday Commands](#everyday-commands) |
+| Fix a problem | [Troubleshooting](#troubleshooting) |
+| Understand how a part works, and why | [ARCHITECTURE.md](ARCHITECTURE.md): start with its [How to use this doc](ARCHITECTURE.md#how-to-use-this-doc) table |
+| See every milestone with its design and its records | [ARCHITECTURE.md, Milestone status](ARCHITECTURE.md#milestone-status) |
+
+---
+
 ## Status
+
+✅ means done, 🟡 means partly built, and ⬜ means planned. The [milestone status table in ARCHITECTURE.md](ARCHITECTURE.md#milestone-status) has each part of each milestone, with links to its design and its pull requests.
 
 | Milestone | State |
 |---|---|
@@ -31,7 +77,11 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 
 ---
 
-## Controls
+## Using the pet
+
+This part is for whoever holds the Stick. The Stick has three buttons: **A** on the front, **B** on the right side, and **PWR** on the left side.
+
+### Controls
 
 | Screen | Button | Does |
 |---|---|---|
@@ -96,7 +146,7 @@ An egg takes no care: it refuses every action, and nothing decays. Hatching and 
 
 The Stick can run its own Wi-Fi network, so a phone can look after the pet:
 
-1. Hold A for Settings, press B three times to reach **Wi-Fi**, and press A. It reads **On**.
+1. Hold A for Settings, press B three times to reach **Net**, and press A. It reads **Local**.
 2. Settings now shows the network's name (`Tamagotchi-XXXX`), its **password**, the address to open, and how many devices joined.
 3. On your phone, join that network with that password, then open **http://192.168.4.1**.
 
@@ -132,7 +182,11 @@ To release a firmware, set `version.txt` to the new version in a PR and merge it
 
 ---
 
-## Requirements
+## For developers
+
+This part is for building the firmware and changing the code.
+
+### Requirements
 
 **Hardware**
 - M5StickC Plus SE (ESP32-PICO-D4, 4 MB flash)
@@ -146,7 +200,7 @@ To release a firmware, set `version.txt` to the new version in a PR and merge it
 
 ---
 
-## Getting Started
+### Getting Started
 
 ```bash
 # 1. Get the code and open it
@@ -172,7 +226,7 @@ Expected result: on a first upload an egg appears and bobs, and 5 minutes later 
 
 ---
 
-## Everyday Commands
+### Everyday Commands
 
 | Task | Command | VS Code UI |
 |---|---|---|
@@ -192,13 +246,16 @@ If you can't find the toolbar icons, open the **PlatformIO sidebar** (the ant-he
 
 > ⚠️ Close the serial monitor before uploading. Only one program can use the USB port at a time.
 
+More commands, such as copying the pet's save off the Stick, are in [ARCHITECTURE.md § 22](ARCHITECTURE.md#22--command-cheat-sheet).
+
 ---
 
-## Project Structure
+### Project Structure
 
 ```
 Custom-Tamagotchi/
 ├── platformio.ini     # Board, framework, libraries, upload/monitor speed
+├── version.txt        # The firmware's version name (1.2.0). The build and the release read it (12a)
 ├── src/
 │   ├── main.cpp       # Entry point: setup() runs once, loop() runs forever. Owns the screen table
 │   ├── display.cpp    # The one full-screen canvas every screen draws into
@@ -210,11 +267,20 @@ Custom-Tamagotchi/
 │   ├── power.cpp      # Dim, screen off, deep sleep, and the wake (button A or the hourly timer)
 │   ├── sound.cpp      # The non-blocking melody player and the jingles. The only code that uses the speaker
 │   ├── pet.cpp        # The pet's rules: decay rates, catch-up, the action table, and the growth table (no M5 code)
-│   ├── net.cpp        # Wi-Fi: the Stick's own WPA2 network and the web server (GET /api/pet, POST /api/action)
+│   ├── net.cpp        # Wi-Fi: Local (the Stick's own WPA2/WPA3 network and the web server: GET /api/pet, POST /api/action) or Online (home Wi-Fi and the MQTT link)
 │   ├── web_api.cpp    # The web app's rules: the action parser, the action queue, the pet as JSON (no M5 code)
+│   ├── anim.cpp       # The action scenes as data, and sceneAt(), which samples them (no M5 code, M9)
+│   ├── messages.cpp   # Notes from the phone: the chunk parser, reassembly, and the note slots (no M5 code, 13b)
+│   ├── note_store.cpp # The notes' place in the spiffs partition, on the Stick (13b)
+│   ├── update.cpp     # Signed firmware manifests: the parser and the signature check (no M5 code, 12a)
+│   ├── update_crypto_psa.cpp    # The Stick's signature check, through mbedTLS (12a)
+│   ├── update_crypto_native.cpp # The same check on the Mac and in CI, through OpenSSL (12a)
+│   ├── update_ota.cpp # The Stick's side of an update: check, download, install, roll back (12b)
 │   └── screens/
 │       ├── pet_screen.cpp       # The pet in its form (bob, blink, hop, squeak), its condition, and the action bar
 │       ├── stats_screen.cpp     # The Stats screen
+│       ├── setup_prompt.cpp     # "Save Wi-Fi setup?" over any screen (11b)
+│       ├── update_screen.cpp    # "Updating 47 %", drawn straight onto the panel (12b)
 │       └── settings_screen.cpp  # The Settings screen and Set clock
 ├── include/
 │   ├── pet.h          # The pet model: PetState, petNew, petTick, petCatchUp, petApply, petGrowUp
@@ -231,33 +297,47 @@ Custom-Tamagotchi/
 │   ├── display.h      # The shared canvas
 │   ├── input.h        # InputEvents
 │   ├── screen.h       # ScreenId + Screen {enter, update, exit}
+│   ├── anim.h         # Scene, Track, Beat, sceneAt()
+│   ├── messages.h     # The note chunk header, Notes, notesBegin()
+│   ├── update.h       # updateParseManifest, updateVerifyManifest, updateCheckImage
+│   ├── update_ota.h   # updateBoot, updateBootInstall, updateWatch
+│   ├── update_key.h   # The public half of the firmware signing key
+│   ├── broker_ca.h    # The root certificate the broker's chain ends at
+│   ├── pages_ca.h     # The root certificates GitHub Pages' chain ends at, for updates
+│   ├── watched_tls.h  # The TLS client that feeds the loop watchdog while it connects
 │   └── settings.h     # Settings values + apply
 ├── data/              # The web page (index.html, app.js), built into the firmware and published to GitHub Pages
 ├── web/               # mqtt.min.js (MQTT.js 5.18.0), for the page on GitHub Pages only
-├── test/              # Unit tests run on your Mac (pio test -e native): the pet, the save, the calendar, the idle rules, the web app
+├── test/              # Unit tests run on your Mac (pio test -e native): the pet, the save, the calendar, the idle rules, the web app, the HTTP checks, the MQTT frames, the scenes, the updates, and the notes
+├── tools/             # Scripts: the doc checks, the security check, the firmware check, the version hook, the signer, and shot.py
+├── .github/workflows/ # ci.yml (tests and checks), pages.yml (publishes the page), release.yml (builds and signs a release)
 ├── .claude/skills/    # verify-tamagotchi: drives the real Stick over serial to prove changes
 ├── assets/            # Preview images
 ├── lib/               # Your own modules/libraries (optional)
+│   └── PubSubClient/  # The MQTT client, vendored with a length check (11a)
 ├── .pio/              # Build output + downloaded libraries (auto-made, git-ignored)
 ├── ARCHITECTURE.md    # Diagrams + hardware specs
 └── README.md          # This file
 ```
 
-### Configuration (`platformio.ini`)
+#### Configuration (`platformio.ini`)
+
+The real file has more comments. These are the settings that matter:
 
 ```ini
 [platformio]
 default_envs = m5stick-c       # plain `pio run` builds and uploads the normal firmware
 
 [env:m5stick-c]
-platform = espressif32
+platform = espressif32@9.0.0
 board = m5stick-c          # Covers the Plus / Plus SE
 framework = arduino
 upload_speed = 1500000     # Lower this to 115200 if uploads fail
 monitor_speed = 115200     # Must match Serial.begin() in code
-lib_deps = m5stack/M5Unified   # Pulls in M5GFX as well
+lib_deps = m5stack/M5Unified@0.3.1   # Pulls in M5GFX as well. PubSubClient is vendored in lib/
 board_build.partitions = min_spiffs.csv   # two 1.875 MB app slots: Wi-Fi made the firmware 1.2 MB
 board_build.embed_files = data/index.html data/app.js   # the web page, inside firmware.bin
+extra_scripts = pre:tools/version_hook.py pre:tools/test_key_guard.py   # version.txt into FW_VERSION, and refuse a build on the test key
 
 [env:m5stick-c-test]           # Test build: serial chars act as buttons (src/input.cpp)
 extends = env:m5stick-c
@@ -267,15 +347,15 @@ build_flags = -DTAMA_TEST_HOOK
 platform = native
 test_framework = unity
 test_build_src = yes
-build_src_filter = -<*> +<pet.cpp> +<save_format.cpp> +<web_api.cpp>   # the rest of src/ needs M5Unified
-build_flags = -std=c++20
+build_src_filter = -<*> +<pet.cpp> +<save_format.cpp> +<web_api.cpp> +<anim.cpp> +<update.cpp> +<update_crypto_native.cpp> +<messages.cpp>   # the rest of src/ needs M5Unified
+build_flags = -std=c++20 -fsanitize=address -fno-omit-frame-pointer   # plus OpenSSL's include and lib paths (brew install openssl)
 ```
 
 To add a library, append it to `lib_deps`. PlatformIO downloads it on the next build.
 
 ---
 
-## Hardware Quick Reference
+### Hardware Quick Reference
 
 | Thing | How to use it in code (M5Unified) |
 |---|---|
@@ -297,7 +377,7 @@ Full specs and pinout are in [ARCHITECTURE.md § Hardware](ARCHITECTURE.md#4--ha
 
 ---
 
-## Development Guidelines
+### Development Guidelines
 
 - **Never block the loop.** Use `millis()` timers instead of long `delay()` calls, so buttons and animations stay responsive. Sound goes through `sound.h`, which plays a melody a note per loop.
   ```cpp
@@ -307,7 +387,7 @@ Full specs and pinout are in [ARCHITECTURE.md § Hardware](ARCHITECTURE.md#4--ha
 - **Keep `main.cpp` thin** as the project grows. The planned modules and who owns what are in [ARCHITECTURE.md § 7](ARCHITECTURE.md#7--module-map).
 - **Sprites:** draw small (the kitten is 32×40) and scale up when drawing (×2 for a Baby, ×3 for a Child, ×4 grown). Make them with Piskel → image2cpp. Store them as `const` arrays so they live in flash, not RAM.
 - **Save sparingly.** Flash wears out with heavy writing, so save pet state every few minutes or on sleep, not every loop.
-- **Watch the budget.** `pio run` prints RAM and flash use. Current usage is 17% RAM and 62% of the program slot.
+- **Watch the budget.** `pio run` prints RAM and flash use. The last measured normal build, after PR #35, used 69.6% of the program slot (1,369,231 B) and about 61.6 KB of static RAM, about 19% (Notes from 12b in ARCHITECTURE.md). At milestone 8 it was 17% RAM and 62% of the program slot.
 - **Commit after each milestone.** Before committing a firmware change, run the device regression (`.claude/skills/verify-tamagotchi/scripts/regress.py`, test build flashed).
 - **Keep the pet rules in `pet.cpp`, free of M5 code,** so `pio test -e native` can test them on your Mac. Run it after any change to `pet.h`, `pet.cpp`, or the save format.
 - **Changing `PetState`'s fields changes the save.** Bump `PET_VERSION`, update the pinned bytes in `test/test_save/`, and teach `eachField()` in `save_format.cpp` the old layout, so an old save still loads (M7 does this for version 1). A version it doesn't know reads as "no save" and the Stick starts a new pet.
