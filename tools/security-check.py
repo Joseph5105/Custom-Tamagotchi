@@ -55,8 +55,25 @@ def check_pinned_actions():
 
 
 def check_workflow_permissions():
-    return [wf.name for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml"))
-            if not re.search(r"^permissions:", wf.read_text(), re.M)]
+    bad = []
+    for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+        text = wf.read_text()
+        if not re.search(r"^permissions:", text, re.M):
+            bad.append(f"{wf.name}: no top-level permissions")
+        if re.search(r"permissions:\s*write-all", text):
+            bad.append(f"{wf.name}: write-all")
+    return bad
+
+
+def check_workflow_injection():
+    # Fields an outsider controls must not be pasted into a workflow, and no workflow may run a fork's
+    # code with this repo's token.
+    bad = []
+    for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+        for n, line in enumerate(wf.read_text().splitlines(), 1):
+            if re.search(r"\$\{\{\s*github\.(event\.|head_ref)", line) or "pull_request_target" in line:
+                bad.append(f"{wf.name}:{n}")
+    return bad
 
 
 def check_no_cors():
@@ -74,6 +91,9 @@ def check_page_csp():
     bad = []
     if 'http-equiv="Content-Security-Policy"' not in page:
         bad.append("data/index.html has no CSP meta")
+    csp = re.search(r'http-equiv="Content-Security-Policy"\s+content="([^"]*)"', page)
+    if csp and re.search(r"'unsafe-inline'|'unsafe-eval'|script-src[^;]*(\*|https?:(?=[\s;]))", csp.group(1)):
+        bad.append("data/index.html's CSP allows inline, eval or any script source")
     if re.search(r"<script(?![^>]*\bsrc=)[^>]*>\s*\S", page):
         bad.append("data/index.html has an inline script")
     if re.search(r"<[^>]+\son[a-z]+\s*=", page):
@@ -130,7 +150,7 @@ def check_secrets():
     for v in values:
         hits_tree += sum(1 for p in files if v in read(p))
         log = subprocess.run(["git", "-C", str(ROOT), "log", "--all", "-p", "-S", v, "--format=%H"],
-                             capture_output=True, text=True).stdout
+                             capture_output=True, text=True, check=True).stdout
         hits_history += sum(1 for line in log.splitlines() if re.fullmatch(r"[0-9a-f]{40}", line))
     print(f"  checked {len(values)} secret values: {hits_tree} hits in tracked files, {hits_history} commits in history")
     return ["secret value found"] * (hits_tree + hits_history)
@@ -144,6 +164,7 @@ def main():
     checks = [
         ("actions-pinned", check_pinned_actions),
         ("workflow-permissions", check_workflow_permissions),
+        ("workflow-injection", check_workflow_injection),
         ("no-cors-headers", check_no_cors),
         ("tls-verified", check_tls_verified),
         ("page-csp", check_page_csp),
