@@ -243,9 +243,15 @@ void updateBoot() {
 void updateWatch(bool mqttUp) {
   if (healthy || !healthClock.healthy(mqttUp, millis())) return;
   healthy = true;
-  // The deadline stops first. If it already fired, its rollback is under way and wins.
-  if (pendingVerify && (!deadline || esp_timer_stop(deadline) == ESP_OK) &&
-      esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+  // The deadline stops first. If it already fired, its rollback is under way and wins, so this
+  // image must not raise the floor or clear fwtry: the old one would refuse it, or never learn it failed.
+  if (pendingVerify) {
+    if (deadline && esp_timer_stop(deadline) != ESP_OK) return;
+    deadline = nullptr;  // stopped: a retry doesn't stop it again
+    if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
+      healthy = false;  // try again next loop
+      return;
+    }
     pendingVerify = false;
     Serial.printf("Update: %u marked valid\n", FW_VERSION);
   }

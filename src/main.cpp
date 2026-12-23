@@ -98,8 +98,13 @@ static void save(const char* why) {
   }
 }
 
+// The stage a lit screen last showed. RTC memory outlives deep sleep, so a stage the pet reached
+// during a dark timer wake is still news at the next lit boot. A power-off or reset forgets it.
+RTC_DATA_ATTR static uint8_t shownStage = 0xFF;
+
 // The pet hatched or grew: say so, play its jingle, and save at once.
 static void grew(Stage was) {
+  shownStage = static_cast<uint8_t>(pet.stage);
   Serial.printf("Stage: %s -> %s, form %s\n", stageName(was), stageName(pet.stage), formName(pet.form));
   if (const Note* tune = STAGE_JINGLES[static_cast<uint8_t>(pet.stage)]) soundPlay(tune);
   save("stage");
@@ -173,8 +178,12 @@ void setup() {
   else Serial.println("Watchdog: not set");
   applySettings();
   if (care) soundPlay(jingle::Care);
-  // It hatched or grew while the Stick was off. A dark timer wake keeps that for later.
-  if (lit && saved && pet.stage != saved->stage) grew(saved->stage);
+  // It hatched or grew while the Stick was off. A dark timer wake keeps that for the next lit boot.
+  if (lit && saved) {
+    const Stage shown = shownStage <= static_cast<uint8_t>(Stage::Elder) ? Stage(shownStage) : saved->stage;
+    if (pet.stage != shown) grew(shown);
+  }
+  if (lit) shownStage = static_cast<uint8_t>(pet.stage);
 
   displayBegin();
   screen(current).enter();
@@ -279,6 +288,7 @@ void loop() {
   const PetState before = pet;
   if (in.newPet) {
     pet = petNew(clockNow());
+    shownStage = static_cast<uint8_t>(pet.stage);
     Serial.println("Pet: new");
   }
   if (in.webFeed) {

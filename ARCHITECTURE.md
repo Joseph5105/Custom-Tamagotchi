@@ -1980,6 +1980,10 @@ Optional, and stronger. These two keep the key away from anything but a release 
 - [ ] You do: add the user `her` and its rules in the EMQX console.
 - [ ] Device: `web_check.py` sends a setup with only `ssid`, `pass`, and `tz`, and the Stick reaches the broker with the saved login. New egg is held, and the `[state]` after it shows `stage=Egg` with the same `wifi=`.
 - [ ] Live: `online_check.py` logs in as `her`.
+- [ ] From the 2026-12-22 scan, to decide here:
+  - **The egg ages in the box.** After New egg, the clock runs, and each hourly wake catches the pet up. A week in transit hatches it and leaves it up to 7 days uncared for, so she unwraps a sick pet heading for Scruffy. A "held" flag could pause ageing until her first button press or setup.
+  - **An unreadable save becomes a new egg.** If `loadPet()` can't decode the `pet` key (a rollback after a `PET_VERSION` bump, or an NVS format change from a newer platform), boot writes a new egg over it. Copying the old blob to `petold` first would keep a way back. Keep `espressif32` pinned across releases sent over the air.
+  - **A rolled-back version is refused for good.** `fwfail` clears only when that version runs healthy, so a release that rolled back for a passing reason (her router down for 10 minutes) can never install again without a new release. A retry after some hours, or when the page asks, would fix it.
 
 ### 14c. The dress rehearsal
 
