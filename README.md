@@ -132,7 +132,7 @@ The pet is saved to flash. Turn the Stick off and on and it comes back as you le
 
 ### Growing up
 
-A new pet is an egg. It hatches 5 minutes later and grows by age: Baby, Child at 1 day, Teen at 3 days, Adult at 6 days, Elder at 14 days. The kitten gets bigger as it grows. At 6 days, its care mistakes so far pick the adult it becomes:
+A new pet is an egg, and it waits in its box: it doesn't age until the first press of A, B or PWR, or the first action from the phone. It hatches 5 minutes after that and grows by age: Baby, Child at 1 day, Teen at 3 days, Adult at 6 days, Elder at 14 days. The kitten gets bigger as it grows. At 6 days, its care mistakes so far pick the adult it becomes:
 
 | Care mistakes | Adult |
 |---|---|
@@ -176,7 +176,7 @@ When a new firmware is released, the page on GitHub Pages offers it in its **Fir
 2. When the page says **Update 1.3.0 available**, tap **Install**, then **OK**.
 3. The Stick restarts, shows **Updating** with a progress bar, and restarts again. After about a minute the page says **Firmware 1.3.0. Up to date.**
 
-If the new firmware doesn't start, the Stick goes back to the old one by itself, and the page says so.
+If the new firmware doesn't start, the Stick goes back to the old one by itself, and the page says so. If that was a passing problem, such as the Wi-Fi going down during the restart, tap **Try again** to install the same version once more.
 
 To release a firmware, set `version.txt` to the new version in a PR and merge it. Then push a matching tag, such as `git tag v1.3.0 && git push origin v1.3.0`. The **Release** workflow builds and signs it, and the **Pages** workflow then publishes it next to the page.
 
@@ -218,7 +218,7 @@ ls /dev/cu.*
 
 Until the v1.3.0 release has been installed over the internet, don't USB-flash `main` (version 1.3.0) onto the gift Stick: it would block that first update ([12c notes](ARCHITECTURE.md#12c-install-from-the-page)).
 
-Expected result: on a first upload an egg appears and bobs, and 5 minutes later it hatches into a small orange kitten with a jingle. (A Stick with a saved pet shows that pet.) Press A (front) and it hops, and `pio device monitor` prints `BtnA: hop`.
+Expected result: on a first upload an egg appears and bobs. It waits until you press a button, and 5 minutes after that it hatches into a small orange kitten with a jingle. (A Stick with a saved pet shows that pet.) Press A (front) and it hops, and `pio device monitor` prints `BtnA: hop`.
 
 > **Tip:** to type `pio` instead of the full path, add this line to `~/.zshrc` and open a new terminal:
 > ```bash

@@ -8,6 +8,7 @@ From 12b the Stick installs new firmware with no USB cable (ARCHITECTURE.md § 1
 - **Install**: the same check again, then `tama-<version>.bin`: its length, its SHA-256, and ESP-IDF's own image check, before the bootloader is pointed at it.
 - **Health and rollback**: the new image boots pending verify, and marks itself valid once the pet loaded and the screen drew, and in Online once MQTT came up or 90 s passed. A crash or a reset before that makes the bootloader go back, and the old firmware reports `fwfail`.
 - **Anti-rollback**: `fwfloor` in NVS, raised to each version that runs healthy, only upward.
+- **Retry**: a version that rolled back (`fwfail`) is refused with `already failed`, unless the install command says `"retry":true`, which the page's Try again sends and the hook's `R` sends. `ota_check.py`'s `retry` case installs the crashing 1.4.0 again with `R`, after `already-failed`, and it rolls back again.
 
 ## How to get to it (user POV)
 
