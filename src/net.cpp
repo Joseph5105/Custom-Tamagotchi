@@ -415,7 +415,10 @@ static bool failedToStart(esp_err_t err) {
 // The access point is configured before the radio starts, so it never beacons as an open network.
 static void startLocal() {
   esp_err_t err = driverOn(WIFI_MODE_AP);
-  if (!err && loadText("wifipass", password, sizeof(password)) != PASSWORD_LEN) err = makePassword();
+  if (!err && loadText("wifipass", password, sizeof(password)) != PASSWORD_LEN) {
+    err = makePassword();
+    if (!err) err = esp_wifi_set_mode(WIFI_MODE_AP);  // makePassword left the radio a station
+  }
 
   wifi_config_t conf = {};
   memcpy(conf.ap.ssid, netName(), strlen(netName()));
