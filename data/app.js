@@ -68,7 +68,7 @@ function show(pet) {
     return row;
   }));
   const notes = [];
-  if (pet.stage === "Egg") notes.push("It hatches 5 minutes after it was laid.");
+  if (pet.stage === "Egg") notes.push("It hatches 5 minutes after its first button press.");
   if (pet.asleep) notes.push("Asleep.");
   if (pet.sick) notes.push("Sick: give it medicine.");
   if (pet.poops) notes.push(`${pet.poops} poop${pet.poops > 1 ? "s" : ""}.`);

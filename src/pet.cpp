@@ -177,6 +177,11 @@ void petCatchUp(PetState& s, uint32_t nowEpoch) {
   petTick(s, minutes);
 }
 
+void petHold(PetState& s, uint32_t nowEpoch) {
+  if (nowEpoch < s.lastTickEpoch) s.lastTickEpoch = nowEpoch;
+  else s.lastTickEpoch += (nowEpoch - s.lastTickEpoch) / 60 * 60;
+}
+
 void petClockMoved(PetState& s, uint32_t was, uint32_t now) {
   s.lastTickEpoch += now - was;
 }

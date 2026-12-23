@@ -361,6 +361,37 @@ static void test_a_week_away_is_not_capped_and_a_minute_more_is() {
   TEST_ASSERT_TRUE(longer == week);
 }
 
+// ---- A held pet: a new egg still in its box (ARCHITECTURE.md section 10)
+
+static void test_a_held_egg_lives_none_of_a_month_and_its_last_tick_keeps_up() {
+  PetState s = petNew(START_EPOCH);
+  const PetState laid = s;
+  petHold(s, START_EPOCH + 30 * 24 * 3600 + 59);
+  TEST_ASSERT_EQUAL_UINT32(START_EPOCH + 30 * 24 * 3600, s.lastTickEpoch);
+  s.lastTickEpoch = laid.lastTickEpoch;
+  TEST_ASSERT_TRUE_MESSAGE(s == laid, "only lastTickEpoch may change");
+}
+
+static void test_a_released_egg_lives_only_the_time_since_its_release() {
+  const uint32_t released = START_EPOCH + 3 * 24 * 3600 + 30;
+  PetState held = petNew(START_EPOCH);
+  petHold(held, released);
+  petCatchUp(held, released + HATCH_MINUTES * 60);
+  PetState laidThen = petNew(START_EPOCH + 3 * 24 * 3600);
+  petCatchUp(laidThen, released + HATCH_MINUTES * 60);
+  TEST_ASSERT_EQUAL_STRING("Baby", stageName(held.stage));
+  TEST_ASSERT_TRUE_MESSAGE(held == laidThen, "the same pet as one laid when it was released");
+}
+
+static void test_a_held_egg_under_a_clock_that_went_backwards_counts_from_now() {
+  PetState s = petNew(START_EPOCH);
+  const PetState laid = s;
+  petHold(s, START_EPOCH - 3600);
+  TEST_ASSERT_EQUAL_UINT32(START_EPOCH - 3600, s.lastTickEpoch);
+  s.lastTickEpoch = laid.lastTickEpoch;
+  TEST_ASSERT_TRUE(s == laid);
+}
+
 // ---- Needs care (the hourly timer wake beeps for it)
 
 static void test_a_new_pet_needs_no_care() {
@@ -716,6 +747,9 @@ int main() {
   RUN_TEST(test_setting_the_clock_moves_the_last_tick_so_the_pet_lives_no_step);
   RUN_TEST(test_a_month_away_counts_only_the_last_7_days);
   RUN_TEST(test_a_week_away_is_not_capped_and_a_minute_more_is);
+  RUN_TEST(test_a_held_egg_lives_none_of_a_month_and_its_last_tick_keeps_up);
+  RUN_TEST(test_a_released_egg_lives_only_the_time_since_its_release);
+  RUN_TEST(test_a_held_egg_under_a_clock_that_went_backwards_counts_from_now);
   RUN_TEST(test_a_new_pet_needs_no_care);
   RUN_TEST(test_any_stat_under_25_needs_care);
   RUN_TEST(test_a_sleeping_pet_low_on_energy_needs_nothing_it_is_resting);

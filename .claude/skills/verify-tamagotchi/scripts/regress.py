@@ -15,7 +15,10 @@ the minutes the run took. Recipes that check exact pet stats finish well inside 
 their `n`, before the first real-time tick. They check `age` too, so a stray tick fails loudly.
 
 From milestone 7 a new pet is an Egg. boot() hatches it with five of the hook's one-minute
-warps (`m`), so most recipes start from a Baby aged HATCH minutes.
+warps (`m`), so most recipes start from a Baby aged HATCH minutes. Since the 2026-12-22 scan a
+new egg is held in its box: it lives no real time until the first A, B or PWR press or phone
+action. Warps still tick it, and most recipes press a button soon after boot(). A recipe that
+counts real minutes before any press releases the pet first.
 
 From milestone 8, if the user left Wi-Fi on, the run turns it off first, so every recipe starts
 from the same Stick, and the NVS write-back turns it on again. The HTTP side of the web app has
@@ -37,7 +40,7 @@ VOLUME = ["Off", "Low", "Med", "High"]
 ICONS = ["Feed", "Play", "Clean", "Sleep", "Stats"]  # action bar, left to right, healthy pet
 PET_NUMBERS = ("full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age", "mistakes",
                "epoch", "last", "board", "usb", "usb_ma", "bat_ma", "sound", "bob_ms", "loop_ms",
-               "sta", "heap", "heap_min", "heap_block", "fps")
+               "sta", "heap", "heap_min", "heap_block", "fps", "held")
 PET_FIELDS = ("stage", "form", "full", "happy", "hyg", "energy", "poops", "asleep", "sick", "age",
               "mistakes", "last")
 STATE = re.compile(r"\[state\] (.*)")
@@ -868,6 +871,7 @@ def power_sleep(s):
     healthy pet, catches it up, and sleeps again without lighting the screen. After the sleeps
     the pet has lived exactly the minutes the RTC counted, as after a reset."""
     boot(s)
+    press(s, "p", "Pet: released by a press")  # a held egg would live none of the sleeps
     press(s, "t", "[hook] t")  # an hour passes for the pet, and that alone is not saved
     before = is_state(s, full=65, age=HATCH + 60, power="awake", usb=1)
     press(s, "u", "[hook] u")
@@ -991,6 +995,29 @@ def egg(s):
     is_state(s, stage="Baby", form="Baby", full=80, happy=80, hyg=100, energy=100, age=HATCH)
     boot(s, new_pet=False)
     is_state(s, stage="Baby", form="Baby", age=HATCH)
+
+
+def held_egg(s):
+    """Section 10: a new egg is held in its box. Kept in reset over 2 minutes, as in a box, it
+    lives none of them, and its last tick keeps up with the clock. A phone action releases it as a
+    press would, and from then it lives the time the Stick is off."""
+    boot(s, new_pet=False)
+    press(s, "n", "Pet: new, held")
+    before = is_state(s, stage="Egg", age=0, held=1)
+    lines = boot(s, new_pet=False, hold=HOLD_S)
+    check(any("Pet: loaded, held, caught up 0 min" in line for line in lines), f"boot printed {lines}")
+    after = is_state(s, stage="Egg", age=0, held=1)
+    rtc = after["clock"] != "millis"  # without the RTC no time passes while the Stick is off
+    if rtc:
+        check(after["last"] - before["last"] >= 120, f"the last tick stayed behind: {before} -> {after}")
+        check(after["last"] <= after["epoch"] < after["last"] + 60, f"not kept up to now: {after}")
+    press(s, "w", "Web: 202 feed", "Pet: released by the phone", "Action: Feed (refused)")
+    is_state(s, stage="Egg", age=0, held=0)
+    lines = boot(s, new_pet=False, hold=HOLD_S)
+    st = is_state(s, held=0)
+    if rtc:
+        check(any("Pet: loaded, caught up" in line for line in lines), f"boot printed {lines}")
+        check(2 <= st["age"] <= 4 and st["stage"] == "Egg", f"{HOLD_S} s off: 2 to 4 minutes, got {st}")
 
 
 def do(s, name):
@@ -1551,6 +1578,7 @@ def main():
                    ("power-sleep", lambda: power_sleep(s)),
                    ("power-care", lambda: power_care(s)),
                    ("egg", lambda: egg(s)),
+                   ("held-egg", lambda: held_egg(s)),
                    ("grow-and-neglect", lambda: grow_and_neglect(s)),
                    ("neglect-recovers", lambda: neglect_recovers(s)),
                    ("wifi-toggle", lambda: wifi_toggle(s)),
