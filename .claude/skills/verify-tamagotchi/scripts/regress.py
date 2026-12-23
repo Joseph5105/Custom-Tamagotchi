@@ -1020,6 +1020,35 @@ def held_egg(s):
         check(2 <= st["age"] <= 4 and st["stage"] == "Egg", f"{HOLD_S} s off: 2 to 4 minutes, got {st}")
 
 
+def unreadable_save(s):
+    """Section 10: a save this firmware can't read is kept in petold before the boot writes a new
+    egg over it. A petold it can read comes back, caught up and not held, and petold goes. The hook's
+    X rewrites the pet's save as version 3, as a newer firmware's, and O rewrites petold as version
+    2 again, as if this firmware were that newer one."""
+    boot(s)
+    press(s, "b", "Pet: released by a press")
+    press(s, "t", "[hook] t")  # an hour older than any egg, and saved by X
+    pet = is_state(s, stage="Baby", age=HATCH + 60, held=0)
+    press(s, "X", "Test: pet saved as v3")
+    lines = boot(s, new_pet=False)
+    for text in ("Pet: save unreadable (33 B, v3), kept as petold", "Pet: new, held"):
+        check(any(text in line for line in lines), f"boot never printed {text!r}: {lines}")
+    is_state(s, stage="Egg", age=0, held=1)
+    lines = boot(s, new_pet=False)  # petold waits for a firmware that reads it
+    check(any("Pet: loaded, held" in line for line in lines) and not any("petold" in line for line in lines),
+          f"boot printed {lines}")
+    press(s, "O", "Test: petold saved as v2")
+    lines = boot(s, new_pet=False)
+    check(any("Pet: restored from petold" in line for line in lines), f"boot printed {lines}")
+    after = is_state(s, stage="Baby", held=0)
+    same = {k: after[k] for k in PET_FIELDS if k not in ("age", "last")}
+    check(same == {k: pet[k] for k in PET_FIELDS if k not in ("age", "last")} and 0 <= after["age"] - pet["age"] <= 2,
+          f"not the same pet: {pet} -> {after}")
+    lines = boot(s, new_pet=False)
+    check(any("Pet: loaded, caught up" in line for line in lines) and not any("petold" in line for line in lines),
+          f"petold came back: {lines}")
+
+
 def do(s, name):
     """Show the bar, press B until it lands on `name`, and do that action."""
     press(s, "b", "Bar: show")
@@ -1579,6 +1608,7 @@ def main():
                    ("power-care", lambda: power_care(s)),
                    ("egg", lambda: egg(s)),
                    ("held-egg", lambda: held_egg(s)),
+                   ("unreadable-save", lambda: unreadable_save(s)),
                    ("grow-and-neglect", lambda: grow_and_neglect(s)),
                    ("neglect-recovers", lambda: neglect_recovers(s)),
                    ("wifi-toggle", lambda: wifi_toggle(s)),

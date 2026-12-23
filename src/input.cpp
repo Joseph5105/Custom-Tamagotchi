@@ -29,6 +29,8 @@ InputEvents readInput() {
   //   J = U, but the install's first Wi-Fi join at boot fails, as a router refusing it once does
   //   H = the loop hangs, busy on its core, until something resets the Stick
   //   L = the next connect's DNS lookup takes 21 s more, as three DNS servers timing out do
+  //   X = the pet is saved, then its save becomes version 3, as a newer firmware's that this one
+  //   can't read, O = petold's save becomes version 2 again, as if this firmware were the newer one
   // One event per loop, so a burst like "bbb" acts as three separate presses.
   if (Serial.available()) {
     char c = Serial.read();
@@ -56,6 +58,8 @@ InputEvents readInput() {
       case 'H': in.hang = true;     break;
       case 'L': in.slowLookup = true; break;
       case 'r': in.readNote = true; break;
+      case 'X': in.saveFromNewer = true; break;
+      case 'O': in.oldReadable = true; break;
       case 's': break;
       default: return in;  // ignore newlines and anything else
     }

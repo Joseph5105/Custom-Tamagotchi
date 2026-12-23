@@ -345,6 +345,15 @@ void loop() {
   }
 #ifdef TAMA_TEST_HOOK
   if (in.updateTiming) updateTimingAtBoot();
+  if (in.saveFromNewer) {
+    save("hook");
+    const bool ok = testSaveVersion("pet", PET_VERSION + 1);
+    Serial.printf("Test: pet %s v%u\n", ok ? "saved as" : "not saved as", PET_VERSION + 1);
+  }
+  if (in.oldReadable) {
+    const bool ok = testSaveVersion("petold", PET_VERSION);
+    Serial.printf("Test: petold %s v%u\n", ok ? "saved as" : "missing, not saved as", PET_VERSION);
+  }
 #endif
   if (in.readNote) notesReadNewest();
   if (in.mqttFeed) {
