@@ -27,6 +27,7 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `U` | update install | hands `{"cmd":"install","version":<the version K found>}` to the same handler. The Updating screen shows, the image downloads into the other slot, and on success `Update: <version> in app1, restarting`. A refusal prints `Update: failed, <why>` and the pet screen comes back |
 | `T` | update timing | streams the first 1,371,328 bytes of `mozilla.github.io/pdf.js/build/pdf.worker.mjs` through the Pages roots into the other slot, then throws them away: `Update: timing <n> of 1371328 B from mozilla.github.io in <ms> ms, heap_min <bytes>, block <bytes>` |
 | `r` | read a note | marks the newest unread note read, as 13c's Read will (13b). Prints `Notes: read, read=<id>, notes=<unread>`, or `Notes: none to read` |
+| `V` `J` `Z` `H` `L` | scene and test keys | see `features/README.md` |
 | `s` | screenshot | prints the canvas as the last loop drew it, between `[shot begin] w=135 h=240 scene=<name\|none> t=<ms>` and `[shot end] crc=<8 hex digits>`. A scene frame's header adds `at=<ms into the scene> props=<prop>:<x>,<y>/...`. `tools/shot.py` turns it into a PNG. Use drive.py's `shot:` step |
 
 `[state]` fields added in M5: `epoch=` is the clock's time (local time counted as Unix seconds), `clock=rtc` when that time came from the RTC and `millis` when the RTC had none, `last=` is the pet's `lastTickEpoch`, and `board=` is `M5.getBoard()` (4 is M5StickCPlus).
@@ -45,7 +46,7 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 
 `[state]` field added in 10b: `mqtt=<off|wait|up>`, the broker link. `off` when Online isn't joined or no broker is saved, `wait` until the next connect, `up` while connected. Neither build prints the broker's host, user, or password: the host's first label is the cluster's id. Both builds print it, so it comes before the test build's `scene=` and `fps=`.
 
-`[state]` fields added in 12b: `fw=` (the running version, such as 10200) and `upd=<idle|check|avail|down|verify|fail>`, the update's phase. Each boot prints `Update: slot <app0|app1>[ pending verify], floor <fwfloor>, from <host>`. A new image prints `Update: <version> marked valid` once healthy, and `Update: floor <version>` when the floor rises.
+`[state]` fields added in 12b: `fw=` (the running version, such as 10300) and `upd=<idle|check|avail|down|verify|fail>`, the update's phase. Each boot prints `Update: slot <app0|app1>[ pending verify], floor <fwfloor>, from <host>`. A new image prints `Update: <version> marked valid` once healthy, and `Update: floor <version>` when the floor rises.
 
 `[state]` fields added in 13b: `notes=` (unread notes kept) and `read=` (the newest read note's id, 8 hex digits, `00000000` for none), after `upkey=`. Both builds print them. Boot prints `Notes: <k> kept, <u> unread, loaded in <ms> ms`, and each chunk on `tama/<id>/msg` a `Msg:` line. See [`features/messages.md`](features/messages.md).
 
@@ -157,7 +158,7 @@ Every change also passes [`features/security.md`](features/security.md): run `py
 
 1. Undo setting changes the run made (see each recipe), so the user's saved brightness and volume come back.
 2. A hand-driven recipe that sends `n` replaces the user's pet. Copy the NVS first (`esptool --port <port> --after no-reset read-flash 0x9000 0x5000 <file>`) and write it back afterward, as `regress.py` does. `regress.py` needs no extra step.
-3. Flash the normal build back so the Stick ignores stray serial input:
+3. Flash the normal build back so the Stick ignores stray serial input. Until the v1.3.0 release has been installed over the internet, flash only a 1.2.0 build (such as main before PR #41): any 1.3.0 build raises `fwfloor` and blocks that first update (ARCHITECTURE.md, 12c notes).
    ```bash
    PLATFORMIO_SETTING_ENABLE_TELEMETRY=no ~/.platformio/penv/bin/pio run -e m5stick-c -t upload
    ```
