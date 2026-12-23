@@ -447,8 +447,9 @@ void test_release_artifacts_verify() {
   printf("release artifacts: version %u, %u bytes, signature and sha256 verified\n", m.version, m.size);
 }
 
-static std::string refusal(uint32_t want, uint32_t available, uint32_t failed, uint32_t sinceMs, bool pending) {
-  const char* why = updateInstallRefusal(want, available, failed, sinceMs, pending);
+static std::string refusal(uint32_t want, uint32_t available, uint32_t failed, uint32_t sinceMs, bool pending,
+                           bool retry = false) {
+  const char* why = updateInstallRefusal(want, available, failed, sinceMs, pending, retry);
   return why ? why : "ok";
 }
 
@@ -463,6 +464,18 @@ void test_install_needs_the_checked_version_once_a_minute() {
   TEST_ASSERT_EQUAL_STRING("one install a minute", refusal(10300, 10300, 0, 0, false).c_str());
   TEST_ASSERT_EQUAL_STRING("one install a minute", refusal(10300, 10300, 0, 59999, false).c_str());
   TEST_ASSERT_EQUAL_STRING("not marked valid yet", refusal(10300, 10300, 0, NONE, true).c_str());
+}
+
+// The page's Try again: a version that rolled back may install again, and only that rule gives way.
+void test_a_retry_may_install_the_version_that_failed_and_nothing_else_changes() {
+  constexpr uint32_t NONE = UINT32_MAX;
+  TEST_ASSERT_EQUAL_STRING("ok", refusal(10400, 10400, 10400, NONE, false, true).c_str());
+  TEST_ASSERT_EQUAL_STRING("ok", refusal(10400, 10400, 10400, 60000, false, true).c_str());
+  TEST_ASSERT_EQUAL_STRING("ok", refusal(10300, 10300, 0, NONE, false, true).c_str());
+  TEST_ASSERT_EQUAL_STRING("not the version checked", refusal(10400, 0, 10400, NONE, false, true).c_str());
+  TEST_ASSERT_EQUAL_STRING("not the version checked", refusal(10400, 10500, 10400, NONE, false, true).c_str());
+  TEST_ASSERT_EQUAL_STRING("one install a minute", refusal(10400, 10400, 10400, 59999, false, true).c_str());
+  TEST_ASSERT_EQUAL_STRING("not marked valid yet", refusal(10400, 10400, 10400, NONE, true, true).c_str());
 }
 
 void test_healthy_a_minute_after_mqtt_first_came_up() {
@@ -512,6 +525,7 @@ int main() {
   RUN_TEST(test_random_mutations_never_change_what_is_accepted);
   RUN_TEST(test_release_artifacts_verify);
   RUN_TEST(test_install_needs_the_checked_version_once_a_minute);
+  RUN_TEST(test_a_retry_may_install_the_version_that_failed_and_nothing_else_changes);
   RUN_TEST(test_healthy_a_minute_after_mqtt_first_came_up);
   RUN_TEST(test_a_drop_keeps_the_first_up_but_needs_mqtt_up_to_mark);
   RUN_TEST(test_the_minute_survives_millis_wrapping);

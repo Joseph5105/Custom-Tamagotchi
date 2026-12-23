@@ -475,6 +475,19 @@ class Cases:
         back = self.rolled_back(CRASH)
         return f"{dl}; 1.4.0 crashed before MQTT; the bootloader went back to 1.3.0 in app1: {back}"
 
+    def retry(self):
+        """After already-failed, the hook's R sends the install with "retry":true, as the page's Try
+        again does: 1.4.0, which rolled back, installs again, crashes again, and rolls back again."""
+        self.serve("sign.key", CRASH)
+        self.check(f"Update: available {NUM[CRASH]}")
+        lines = self.install("restarting", INSTALL_S, fail_on=["Update: failed"], hook="R")
+        again = f"installing {NUM[CRASH]} after a restart, again after it didn't start"
+        if not any(again in l for l in lines) or not any(f"MQTT: 202 install {NUM[CRASH]} retry" in l for l in lines):
+            raise Fail(f"R didn't install the version that failed: {[l for l in lines if 'install' in l]}")
+        self.lines_until("Crash: test image", BOOT_S + 20)
+        back = self.rolled_back(CRASH)
+        return f"R: {again}; it crashed and the bootloader went back again: {back}"
+
     def no_mqtt(self):
         """1.5.0 never brings MQTT up. It stays awake, a deep sleep's wake keeps it pending or not
         (the finding), and the 600 s deadline rolls it back."""
@@ -804,6 +817,7 @@ def main():
                 ("same-version", c.refused_at_check("sign.key", GOOD, "not newer")),
                 ("rollback", c.rollback),
                 ("already-failed", c.refused_install("U", "already failed", version=CRASH)),
+                ("retry", c.retry),
                 ("no-mqtt", c.no_mqtt),
                 ("hang", c.hang),
             ]

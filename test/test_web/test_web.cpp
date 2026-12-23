@@ -450,6 +450,35 @@ static void test_check_and_install_commands_parse() {
   TEST_ASSERT_TRUE(c && c->version == 999999);
   c = command("{\"cmd\":\"install\",\"version\":1}");
   TEST_ASSERT_TRUE(c && c->version == 1);
+  TEST_ASSERT_TRUE(c && !c->retry);
+}
+
+static void test_an_install_may_ask_to_retry_with_exactly_true() {
+  std::optional<UpdateCommand> c = command("{\"cmd\":\"install\",\"version\":10300,\"retry\":true}");
+  TEST_ASSERT_TRUE(c && c->kind == UpdateCommand::Install && c->version == 10300 && c->retry);
+  c = command(" { \"cmd\" : \"install\" , \"version\" : 10300 ,\n \"retry\" : true } \n");
+  TEST_ASSERT_TRUE(c && c->version == 10300 && c->retry);
+  const char* BAD[] = {
+    "{\"cmd\":\"install\",\"version\":10300,\"retry\":false}",
+    "{\"cmd\":\"install\",\"version\":10300,\"retry\":1}",
+    "{\"cmd\":\"install\",\"version\":10300,\"retry\":\"true\"}",
+    "{\"cmd\":\"install\",\"version\":10300,\"retry\":True}",
+    "{\"cmd\":\"install\",\"version\":10300,\"retry\":truex}",
+    "{\"cmd\":\"install\",\"version\":10300,\"retry\":true,\"retry\":true}",
+    "{\"cmd\":\"install\",\"version\":10300,\"retry\":}",
+    "{\"cmd\":\"install\",\"version\":10300,\"retry\"}",
+    "{\"cmd\":\"install\",\"version\":10300,}",
+    "{\"cmd\":\"install\",\"retry\":true,\"version\":10300}",
+    "{\"cmd\":\"check\",\"retry\":true}",
+    "{\"cmd\":\"install\",\"version\":10300,\"retry\":true}}",
+    "{\"cmd\":\"install\",\"version\":10300,\"Retry\":true}",
+  };
+  for (const char* b : BAD) TEST_ASSERT_FALSE_MESSAGE(command(b).has_value(), b);
+  // Every truncation of a retry is refused
+  const std::string good = "{\"cmd\":\"install\",\"version\":10300,\"retry\":true}";
+  for (size_t n = 0; n < good.size(); n++) TEST_ASSERT_FALSE(command(good.substr(0, n)).has_value());
+  // It fits a message: the longest version with retry is under ACTION_BODY_MAX
+  TEST_ASSERT_LESS_OR_EQUAL(ACTION_BODY_MAX, strlen("{\"cmd\":\"install\",\"version\":999999,\"retry\":true}"));
 }
 
 static void test_anything_but_one_exact_command_is_refused() {
@@ -487,6 +516,7 @@ static void test_a_command_message_is_handed_over_and_queues_no_action() {
   Posted p = message(q, "tama/k7m2qz9x/action", "{\"cmd\":\"install\",\"version\":10300}");
   TEST_ASSERT_EQUAL(202, p.status);
   TEST_ASSERT_TRUE(p.command && p.command->kind == UpdateCommand::Install && p.command->version == 10300);
+  TEST_ASSERT_FALSE(p.command->retry);
   TEST_ASSERT_FALSE(p.action.has_value());
   TEST_ASSERT_TRUE(q.empty());
   p = message(q, "tama/k7m2qz9x/action", "{\"cmd\":\"check\"}");
@@ -542,6 +572,7 @@ int main() {
   RUN_TEST(test_an_action_message_goes_through_the_post_parser);
   RUN_TEST(test_a_message_on_another_topic_queues_nothing);
   RUN_TEST(test_check_and_install_commands_parse);
+  RUN_TEST(test_an_install_may_ask_to_retry_with_exactly_true);
   RUN_TEST(test_anything_but_one_exact_command_is_refused);
   RUN_TEST(test_a_command_message_is_handed_over_and_queues_no_action);
   RUN_TEST(test_retries_wait_15_s_then_double_up_to_10_min);

@@ -46,12 +46,15 @@ std::optional<Action> parseAction(const char* body, size_t size);
 // A firmware command on tama/<id>/action (ARCHITECTURE.md section 16): {"cmd":"check"} fetches the
 // signed manifest, {"cmd":"install","version":10300} installs that version. Only the version comes
 // from the message, and an install goes ahead only if the signed manifest names the same one.
+// {"cmd":"install","version":10300,"retry":true} installs it even though it rolled back before.
 struct UpdateCommand {
   enum Kind : uint8_t { Check, Install } kind;
   uint32_t version;  // 1 to 999999 for Install, 0 for Check
+  bool retry;        // Install only: a version that didn't start may install again
 };
-// Exactly {"cmd":"check"} or {"cmd":"install","version":<decimal, no leading zero>}, with spaces
-// allowed between the tokens. Empty for anything else.
+// Exactly {"cmd":"check"}, or {"cmd":"install","version":<decimal, no leading zero>} with
+// ,"retry":true or nothing after the version, with spaces allowed between the tokens. Empty for
+// anything else.
 std::optional<UpdateCommand> parseUpdateCommand(const char* body, size_t size);
 
 struct Posted {

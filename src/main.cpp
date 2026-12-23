@@ -337,10 +337,11 @@ void loop() {
     for (;;) __asm__ __volatile__("nop");
   }
 #endif
-  if (in.updateInstall || in.updateInstallOther || in.updateInstallJoinFails) {
-    char install[48];
-    const int n = snprintf(install, sizeof(install), "{\"cmd\":\"install\",\"version\":%lu}",
-                           (unsigned long)updateFirmware().available + (in.updateInstallOther ? 100 : 0));
+  if (in.updateInstall || in.updateInstallOther || in.updateInstallJoinFails || in.updateInstallRetry) {
+    char install[64];
+    const int n = snprintf(install, sizeof(install), "{\"cmd\":\"install\",\"version\":%lu%s}",
+                           (unsigned long)updateFirmware().available + (in.updateInstallOther ? 100 : 0),
+                           in.updateInstallRetry ? ",\"retry\":true" : "");
     netMqttMessage(install, n);
   }
 #ifdef TAMA_TEST_HOOK

@@ -176,7 +176,7 @@ std::optional<Action> parseAction(const char* body, size_t size) {
 std::optional<UpdateCommand> parseUpdateCommand(const char* body, size_t size) {
   Reader r{body, body + size};
   if (!r.take("{") || !r.take("\"cmd\"") || !r.take(":")) return std::nullopt;
-  UpdateCommand c{UpdateCommand::Check, 0};
+  UpdateCommand c{UpdateCommand::Check, 0, false};
   if (r.take("\"install\"")) {
     if (!r.take(",") || !r.take("\"version\"") || !r.take(":")) return std::nullopt;
     r.spaces();
@@ -187,6 +187,10 @@ std::optional<UpdateCommand> parseUpdateCommand(const char* body, size_t size) {
     }
     if (r.at == digits || *digits == '0' || (r.at < r.end && *r.at >= '0' && *r.at <= '9')) return std::nullopt;
     c.kind = UpdateCommand::Install;
+    if (r.take(",")) {
+      if (!r.take("\"retry\"") || !r.take(":") || !r.take("true")) return std::nullopt;
+      c.retry = true;
+    }
   } else if (!r.take("\"check\"")) {
     return std::nullopt;
   }

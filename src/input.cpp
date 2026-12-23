@@ -22,6 +22,7 @@ InputEvents readInput() {
   //   q = the broker sends {"action":"feed"} on tama/<id>/action, through the same code as MQTT
   //   K = the broker sends {"cmd":"check"}, U = {"cmd":"install"} for the version K found,
   //   V = {"cmd":"install"} for 100 above the version K found (or 100, before any check),
+  //   R = U with "retry":true, which may install the version that last failed (fwfail),
   //   T = restart, then time a 1.37 MB download from github.io into the other slot, as an install
   //   would, and throw it away, Z = deep sleep now, whatever keeps the Stick awake
   //   r = the newest unread note is read, as 13c's Read will mark it
@@ -52,6 +53,7 @@ InputEvents readInput() {
       case 'K': in.updateCheck = true; break;
       case 'U': in.updateInstall = true; break;
       case 'V': in.updateInstallOther = true; break;
+      case 'R': in.updateInstallRetry = true; break;
       case 'T': in.updateTiming = true; break;
       case 'Z': in.sleepNow = true; break;
       case 'J': in.updateInstallJoinFails = true; break;
