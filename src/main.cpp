@@ -26,9 +26,15 @@
 constexpr uint32_t SAVE_EVERY_MS = 5 * 60000;
 // A timer wake in Online checks in with the broker (ARCHITECTURE.md section 14), and sleeps again
 // by this time since boot at the latest, so Wake: timer to Power: sleep stays under 8 s. While a
-// note's chunks come in (ARCHITECTURE.md section 17) it waits up to the longer time.
+// note's or a voice's chunks come in (ARCHITECTURE.md section 17) it waits up to the longer time, and
+// while a voice's keep coming, each within VOICE_FLOW_MS of the last, up to the hard cap.
 constexpr uint32_t CHECK_IN_MAX_MS = 7000;
 constexpr uint32_t CHECK_IN_NOTE_MAX_MS = 20000;
+constexpr uint32_t CHECK_IN_VOICE_MAX_MS = 60000;
+
+// A voice message came (15b): two rising notes and a high one. No rest, so it never stops a clip.
+static const Note VOICE_CHIME[] = {{1568, 90}, {2093, 90}, {2637, 160}, {0, 0}};
+static uint32_t voiceSeen = 0;  // the kept voice main last told her about
 
 PetState pet;
 static uint32_t lastSaveMs = 0;  // when main last asked storage to save the pet
@@ -65,7 +71,7 @@ static void printState() {
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
                 " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s heap_block=%lu"
-                " upkey=%s fw=%u upd=%s notes=%u read=%08lx held=%d"
+                " upkey=%s fw=%u upd=%s notes=%u read=%08lx held=%d voice=%08lx heard=%08lx"
 #ifdef TAMA_TEST_HOOK
                 " scene=%s fps=%u"
 #endif
@@ -83,7 +89,7 @@ static void printState() {
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink(),
                 (unsigned long)ESP.getMaxAllocHeap(), UPDATE_KEY_IS_TEST ? "test" : "real",
                 FW_VERSION, UPDATE_PHASE_NAMES[static_cast<uint8_t>(updatePhase())], notesUnread(),
-                (unsigned long)notesReadId(), held
+                (unsigned long)notesReadId(), held, (unsigned long)voicesKept(), (unsigned long)voicesHeard()
 #ifdef TAMA_TEST_HOOK
                 , scene ? scene->name : "none", displayFps()
 #endif
@@ -130,7 +136,9 @@ static void release(const char* by) {
 static void grew(Stage was) {
   shownStage = static_cast<uint8_t>(pet.stage);
   Serial.printf("Stage: %s -> %s, form %s\n", stageName(was), stageName(pet.stage), formName(pet.form));
-  if (const Note* tune = STAGE_JINGLES[static_cast<uint8_t>(pet.stage)]) soundPlay(tune);
+  // Evolve's rest would stop a voice clip for a moment, so a clip playing keeps the jingle quiet.
+  const Note* tune = STAGE_JINGLES[static_cast<uint8_t>(pet.stage)];
+  if (tune && !voicePlaying()) soundPlay(tune);
   save("stage");
 }
 
@@ -163,6 +171,17 @@ extern const uint8_t SPIKE_16K[] asm("_binary_assets_voice_spike_16k_ima_start")
 extern const uint8_t SPIKE_16K_END[] asm("_binary_assets_voice_spike_16k_ima_end");
 static const uint8_t* const SPIKE[][2] = {
   {SPIKE_8K, SPIKE_8K_END}, {SPIKE_12K, SPIKE_12K_END}, {SPIKE_16K, SPIKE_16K_END}};
+
+// The hook's v: the 12 kHz spike clip as a voice message, a chunk a loop, as the broker hands them over.
+static uint32_t hookVoiceId = 0;  // 0 when none is being sent
+static uint16_t hookVoiceNext = 0;
+
+static void hookVoiceSend() {
+  const size_t n = SPIKE_12K_END - SPIKE_12K;
+  uint8_t chunk[CHUNK_MAX];
+  netMsg(chunk, msgChunk(MsgKind::Voice, SPIKE_12K, n, hookVoiceId, hookVoiceNext, chunk));
+  if (size_t(++hookVoiceNext) * CHUNK_DATA_MAX >= n) hookVoiceId = 0;
+}
 #endif
 
 void setup() {
@@ -207,6 +226,8 @@ void setup() {
   const bool lit = wake != Wake::Timer || care;
   checkingIn = wake == Wake::Timer && settings.wifi == WifiMode::Online;
   notesBegin();
+  voicesBegin();
+  voiceSeen = voicesKept();
   powerBegin(wake, lit);
   updateBootInstall();  // before the canvas and the speaker take their heap
   // A loop that stops for 30 s panics, and the Stick restarts: a valid image boots again and
@@ -275,16 +296,20 @@ void loop() {
   // until it ends.
   bool checkInHolds = false;
   if (checkingIn) {
-    checkInHolds = netCheckingIn() && (now < CHECK_IN_MAX_MS || (notesAssembling() && now < CHECK_IN_NOTE_MAX_MS));
+    checkInHolds = netCheckingIn() &&
+                   (now < CHECK_IN_MAX_MS ||
+                    ((notesAssembling() || voicesAssembling()) && now < CHECK_IN_NOTE_MAX_MS) ||
+                    (voicesFlowing() && now < CHECK_IN_VOICE_MAX_MS));
     if (!checkInHolds) {
       checkingIn = false;
       Serial.printf("Check-in: ended at %lu ms, wifi %s, mqtt=%s\n", (unsigned long)now, netStatus(), netLink());
     }
   }
   // A setup from the page waits for A (ARCHITECTURE.md section 15). Its question keeps the screen lit.
-  // A new firmware pending verify never sleeps: its deadline counts from this boot.
+  // A new firmware pending verify never sleeps: its deadline counts from this boot. A voice clip
+  // plays to its end with the screen lit, for the Talk beat.
   const bool asking = netSetupWaiting();
-  if (asking || updateInstallWanted()) powerKeepAwake(now);
+  if (asking || updateInstallWanted() || voicePlaying()) powerKeepAwake(now);
   const PowerState power = powerUpdate(in, now, netStations() > 0 || checkInHolds || updatePendingVerify());
 #ifdef TAMA_TEST_HOOK
   if (in.sleepNow) Serial.println("Power: sleep now (test hook Z)");
@@ -374,8 +399,24 @@ void loop() {
     const uint8_t* const* clip = SPIKE[in.voiceClip - 1];
     voicePlay(clip[0], clip[1] - clip[0]);
   }
+  if (in.voiceMsg) {
+    hookVoiceId = esp_random() | 1;
+    hookVoiceNext = 0;
+  }
+  if (hookVoiceId) hookVoiceSend();
 #endif
   if (in.readNote) notesReadNewest();
+  if (in.listen) petListen(now);
+  // A voice message came: the bubble shows (pet_screen), and a chime plays if the screen is on to
+  // see it. On a dark timer wake or with the screen off, the bubble waits quietly for her.
+  if (voicesKept() != voiceSeen) {
+    voiceSeen = voicesKept();
+    if (voicesWaiting()) {
+      const bool lit = powerState() != PowerState::Off;
+      if (lit) soundPlay(VOICE_CHIME);
+      Serial.printf("Voice: new %08lx, %s\n", (unsigned long)voiceSeen, lit ? "chime" : "no chime, the screen is off");
+    }
+  }
   if (in.mqttFeed) {
     static const char FEED[] = "{\"action\":\"feed\"}";
     netMqttMessage(FEED, sizeof(FEED) - 1);

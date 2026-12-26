@@ -30,7 +30,13 @@ extern PetState pet;
 // A scene plays only on the pet screen. Prints "Action: <name>" or "Action: <name> (refused)".
 void petAct(Action a, uint32_t nowMs);
 
-// The scene playing now, or nullptr. main leaves web actions queued while one plays.
+// Listen (milestone 15b, ARCHITECTURE.md section 17): plays the kept voice message and marks it heard,
+// as A does while its bubble waits and A on the bar's Listen does. Buzzes when there is none.
+// While it plays, the pet talks (anim.h, TALK) on the pet screen.
+void petListen(uint32_t nowMs);
+
+// The scene playing now, or nullptr: TALK while a voice clip plays. main leaves web actions queued
+// while one plays, so no jingle's rest cuts the voice.
 const Scene* petScene(uint32_t nowMs);
 
 // The setup question (ARCHITECTURE.md section 15), drawn over whatever screen is up. main calls it
