@@ -74,7 +74,7 @@ function show(pet) {
   if (pet.poops) notes.push(`${pet.poops} poop${pet.poops > 1 ? "s" : ""}.`);
   notes.push(`Care mistakes: ${pet.mistakes}`);
   $("notes").textContent = notes.join(" ");
-  can = pet.can;
+  can = Array.isArray(pet.can) ? pet.can : [];
   stateShown();
   updateButtons();
 }
@@ -252,15 +252,25 @@ function voiceChunks(clip, id) {
 
 // ---- On the Stick's own Wi-Fi: HTTP ----
 
+// The poll and the refresh after a tap can overlap, so a reply older than the last one answered is dropped.
+let polls = 0, answered = 0;
+
 async function refresh() {
+  const poll = ++polls;
+  let pet = null;
   try {
     const reply = await fetch("/api/pet", {cache: "no-store"});
     if (!reply.ok) throw new Error(reply.status);
-    show(await reply.json());
-    $("status").textContent = `Updated ${new Date().toLocaleTimeString()}`;
-  } catch {
+    pet = await reply.json();
+  } catch {}
+  if (poll < answered) return;
+  answered = poll;
+  if (!pet) {
     $("status").textContent = "Can't reach the Stick. Is its Wi-Fi on, and is this phone joined to it?";
+    return;
   }
+  show(pet);
+  $("status").textContent = `Updated ${new Date().toLocaleTimeString()}`;
 }
 
 async function postAction(key) {
@@ -503,8 +513,9 @@ async function startRecording() {
   }
   voice.step = "asking";
   paintVoice();
+  let stream = null;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    stream = await navigator.mediaDevices.getUserMedia({audio: true});
     const recorder = new MediaRecorder(stream), parts = [];
     recorder.ondataavailable = (event) => parts.push(event.data);
     recorder.onstop = () => {
@@ -521,6 +532,7 @@ async function startRecording() {
     };
     Object.assign(voice, {step: "recording", clip: null, started: Date.now()});
   } catch (err) {
+    for (const track of stream?.getTracks() ?? []) track.stop();  // the recorder failed, so free the microphone
     voice.step = voice.clip ? "ready" : "idle";
     voice.note = err.name === "NotAllowedError" ? "The microphone is blocked. Allow it for this page in the browser's settings, then Record again."
       : err.name === "NotFoundError" ? "No microphone found." : `Can't record: ${err.message}.`;
@@ -609,9 +621,22 @@ function startMqtt() {
   let client = null, topics = null;
   canSend = () => link.phase === "up";
 
+  // The broker grants a subscribe 128 when the login's rules don't let it read the topic. A dropped
+  // connection fails the subscribe too, with no SUBACK, and the reconnect subscribes again.
+  function subscribe(filters) {
+    const asker = client;
+    asker.subscribe(filters, {qos: 1}, (err, subs, suback) => {
+      if (asker !== client || !suback?.granted?.some((qos) => qos & 128)) return;
+      asker.end(true);
+      Object.assign(link, {phase: "stopped", problem: "This login can't read the Stick. Check its rules on the broker, then connect again."});
+      $("loginBox").open = true;
+      paint();
+    });
+  }
+
   function follow(id) {
     topics = {state: `tama/${id}/state`, action: `tama/${id}/action`, msg: `tama/${id}/msg`, online: `tama/${id}/online`};
-    client.subscribe([topics.state, topics.online], {qos: 1});
+    subscribe([topics.state, topics.online]);
     link.phase = "up";
     link.stick = id;
   }
@@ -620,7 +645,7 @@ function startMqtt() {
   function find(login) {
     const finder = client, seen = new Set();
     link.phase = "finding";
-    finder.subscribe("tama/+/online", {qos: 1});
+    subscribe("tama/+/online");
     const onFlag = (topic) => {
       const id = topic.split("/")[1];
       if (topic.endsWith("/online") && STICK_ID.test(id)) seen.add(id);
@@ -628,7 +653,8 @@ function startMqtt() {
     finder.on("message", onFlag);
     setTimeout(() => {
       finder.removeListener("message", onFlag);
-      if (finder !== client) return;  // a newer login replaced this connection
+      // A newer login replaced this connection, or it dropped and the reconnect searches again.
+      if (finder !== client || !finder.connected) return;
       finder.unsubscribe("tama/+/online");
       if (seen.size === 1) {
         login.stick = [...seen][0];
@@ -714,6 +740,7 @@ function startMqtt() {
 
   function connect(login) {
     if (client) client.end(true);
+    topics = null;
     Object.assign(link, {phase: "connecting", online: "", at: 0, note: "", problem: "",
                          fw: 0, fwnew: 0, fwfail: 0, install: null, fwNote: "", stick: "", voice: 0, heard: 0});
     paint();

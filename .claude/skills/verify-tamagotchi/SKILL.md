@@ -154,6 +154,12 @@ python3 -m venv .claude/page-venv && .claude/page-venv/bin/pip install paho-mqtt
 .claude/page-venv/bin/python .claude/skills/verify-tamagotchi/scripts/page_check.py
 ```
 
+`page_link_check.py` needs no broker and no secrets. It runs the page with the real `mqtt.min.js` against a broker faked inside the page, and over HTTP with scripted replies. It checks a refused subscribe, a new login, a drop during the search, a state with no `can`, and overlapping polls.
+
+```bash
+<python with playwright> .claude/skills/verify-tamagotchi/scripts/page_link_check.py
+```
+
 The recipes overwrite the user's pet, so `regress.py` saves it first. Before any recipe, esptool copies the NVS partition (`0x9000`, 20 KB: the settings and the pet save) to `regress-<timestamp>-nvs.bin`. At the end it puts the brightness and volume back through Settings, then writes the NVS copy back and reads it again before any boot (`-nvs-readback.bin`). The two sha1s must match, and the log records both. The last two lines, `restore` and `restore-pet`, check that the user's settings and the same pet came back. The pet then catches up on the minutes the run took, as it would after being off. After that verified restore, it deletes both `.bin` files: once a home Wi-Fi or a broker is saved, they hold those passwords in plain text, and the Stick already holds the same bytes. The log keeps the sha1s. `web_check.py` and `online_check.py --stick` restore and delete the same way. If the run dies halfway, the copy stays, so put the pet back by hand:
 
 ```bash
