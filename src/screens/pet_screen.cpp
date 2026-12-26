@@ -110,6 +110,7 @@ static const Scene* scene = nullptr;      // the last scene started, which plays
 static uint32_t sceneStart = 0;
 static bool onScreen = false;             // from enter() to exit(): an action can start its scene
 static Face talkShown = Face::Normal;     // the face Talk last drew
+static bool talking = false;              // Talk played since the last idle loop
 static uint32_t keptShown = 0;            // the voice kept, and whether it waited, when last drawn
 static bool waitingShown = false;
 
@@ -361,6 +362,7 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
   // A scene redraws every loop and drops short presses. The bob and the blink wait for it. Talk
   // redraws only when the face changes, so the loop stays quick for the voice it plays.
   if (const Scene* playing = petScene(now)) {
+    talking = talking || playing == &TALK;
     bool dirty = playing != &TALK || talkFace(voiceLevel()) != talkShown;
     if (barShown && now - barInputAt >= BAR_TIMEOUT_MS) {
       hideBar("timeout");
@@ -371,8 +373,9 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
   }
 
   bool dirty = false;
-  if (scene) {
+  if (scene || talking) {
     scene = nullptr;
+    talking = false;
     lastBob = now;  // the bob's pause for the scene is no gap in it
     dirty = true;
   }
@@ -435,7 +438,10 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
   }
 
   // A voice message came, went, or was heard: the bubble and the bar's Listen follow it
-  if (voicesKept() != keptShown || voicesWaiting() != waitingShown) dirty = true;
+  if (voicesKept() != keptShown || voicesWaiting() != waitingShown) {
+    if (barShown && !itemShown(selected)) selected = nextShown(selected);  // Listen left with the voice
+    dirty = true;
+  }
 
   // Redraw when a hop or blink starts or ends
   bool animating = now < hopUntil || now < blinkUntil;
