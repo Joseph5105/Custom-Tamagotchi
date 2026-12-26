@@ -320,17 +320,20 @@ void Voices::load() {
   kept_ = Kept{};
   seq_ = 0;
   Kept older{};
+  // A voice starts only at an end of the region: at sector 0, or where it ends at the last sector.
+  // The sectors inside a voice found are its clip, so a header there is clip bytes, not a voice.
   for (uint8_t s = 0; s < VOICE_SECTORS; ++s) {
     uint8_t h[SLOT_HEADER];
     if (!flash_.read(s * SECTOR, h, sizeof h)) continue;
     const uint32_t length = get32(h + 16);
     if (get32(h) != VOICE_MAGIC || h[24] != static_cast<uint8_t>(MsgKind::Voice) || length == 0 ||
-        length > VOICE_CLIP_MAX || s + voiceSectors(length) > VOICE_SECTORS) {
+        length > VOICE_CLIP_MAX || (s != 0 && s + voiceSectors(length) != VOICE_SECTORS)) {
       continue;
     }
     uint32_t crc;
     if (!flashCrc(flash_, s * SECTOR + SLOT_HEADER, length, crc) || crc != get32(h + 12)) continue;
     const Kept found{true, h[READ_AT] != 0xFF, s, voiceSectors(length), get32(h + 4), get32(h + 8), crc, length};
+    s = static_cast<uint8_t>(s + found.sectors - 1);
     if (found.seq > seq_) seq_ = found.seq;
     if (!kept_.on || found.seq > kept_.seq) {
       older = kept_;

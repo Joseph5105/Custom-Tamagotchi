@@ -1,5 +1,7 @@
 #include <Preferences.h>
+#include <esp_partition.h>
 #include "save_format.h"
+#include "save_mirror.h"
 #include "settings.h"
 #include "storage.h"
 
@@ -7,6 +9,30 @@ static constexpr const char* NAMESPACE = "tama";
 
 static Preferences prefs;
 static SaveBlob onFlash{};  // the pet blob flash holds, as far as this boot knows
+
+// The save mirror (include/save_mirror.h) in the core dump partition's last 8 KB. min_spiffs.csv puts
+// that partition at 0x3F0000, 64 KB. A core dump is written from the partition's start and reaches
+// these sectors only past 56 KB. Any other place means another partition table, so the mirror stays off.
+constexpr uint32_t COREDUMP_AT = 0x3F0000, COREDUMP_SIZE = 0x10000;
+constexpr uint32_t MIRROR_AT = COREDUMP_SIZE - MIRROR_BYTES;
+
+class MirrorFlash : public NoteFlash {
+ public:
+  const esp_partition_t* part = nullptr;
+
+  bool read(uint32_t at, void* out, size_t n) override {
+    return at + n <= MIRROR_BYTES && esp_partition_read(part, MIRROR_AT + at, out, n) == ESP_OK;
+  }
+  bool write(uint32_t at, const void* in, size_t n) override {
+    return at + n <= MIRROR_BYTES && esp_partition_write(part, MIRROR_AT + at, in, n) == ESP_OK;
+  }
+  bool erase(uint32_t at, size_t n) override {
+    return at + n <= MIRROR_BYTES && esp_partition_erase_range(part, MIRROR_AT + at, n) == ESP_OK;
+  }
+};
+
+static MirrorFlash mirrorFlash;
+static SaveMirror mirror(mirrorFlash);
 
 static void moveM8WifiKey(bool m8Wifi, WifiMode mode) {
   prefs.begin(NAMESPACE, false);
@@ -82,11 +108,51 @@ uint32_t loadNumber(const char* key) {
   return value;
 }
 
+// The mirror takes what NVS holds now: the pet blob this boot knows, "held", and "fwfloor". It
+// writes only when that changed. prefs must be open.
+static void mirrorSync() {
+  if (!mirrorFlash.part || onFlash == SaveBlob{}) return;
+  const uint32_t floor = prefs.isKey("fwfloor") ? prefs.getULong("fwfloor", 0) : 0;
+  const std::optional<Mirrored> m = mirrored(onFlash.data(), onFlash.size(), prefs.isKey(HELD_KEY), floor);
+  if (!mirror.write(*m)) Serial.printf("Mirror: write failed, seq %lu\n", (unsigned long)mirror.seq());
+}
+
 void saveNumber(const char* key, uint32_t value) {
   prefs.begin(NAMESPACE, false);
   if (value) prefs.putULong(key, value);
   else if (prefs.isKey(key)) prefs.remove(key);
+  if (strcmp(key, HELD_KEY) == 0 || strcmp(key, "fwfloor") == 0) mirrorSync();
   prefs.end();
+}
+
+// Before the pet loads: finds the mirror, and after an NVS wipe writes its pet, held and floor back.
+static void mirrorBegin() {
+  const esp_partition_t* part =
+    esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, nullptr);
+  if (!part || part->address != COREDUMP_AT || part->size != COREDUMP_SIZE) {
+    Serial.println("Mirror: off, no core dump partition at 0x3F0000");
+    return;
+  }
+  mirrorFlash.part = part;
+  const std::optional<Mirrored> m = mirror.load();
+  if (!m) {
+    Serial.println("Mirror: empty");
+    return;
+  }
+  prefs.begin(NAMESPACE, false);
+  const uint32_t floor = prefs.isKey("fwfloor") ? prefs.getULong("fwfloor", 0) : 0;
+  const MirrorRestore r = mirrorRestore(*m, prefs.isKey("pet"), prefs.isKey("petold"), floor);
+  bool ok = true;
+  if (r.floor) ok &= prefs.putULong("fwfloor", m->floor) == sizeof(uint32_t);
+  if (r.held) ok &= prefs.putULong(HELD_KEY, 1) == sizeof(uint32_t);
+  if (r.pet) ok &= prefs.putBytes("pet", m->save.data(), m->size) == m->size;
+  prefs.end();
+  if (r.pet) {
+    Serial.printf("Pet: restored from the mirror, seq %lu, %u B%s, floor %lu%s\n", (unsigned long)mirror.seq(),
+                  m->size, m->held ? ", held" : "", (unsigned long)m->floor, ok ? "" : ", a write failed");
+  } else {
+    Serial.printf("Mirror: seq %lu\n", (unsigned long)mirror.seq());
+  }
 }
 
 // The longest save petold keeps: 8 times today's. A longer one reads as 0 bytes and is lost.
@@ -104,6 +170,7 @@ static const uint8_t* readBlob(const char* key, uint8_t (&out)[KEEP_MAX], size_t
 }
 
 std::optional<PetState> loadPet() {
+  mirrorBegin();
   uint8_t old[KEEP_MAX], cur[KEEP_MAX];
   size_t oldSize, curSize;
   prefs.begin(NAMESPACE, true);
@@ -143,13 +210,15 @@ std::optional<PetState> loadPet() {
 
 SaveResult savePet(const PetState& s) {
   SaveBlob blob = encodeSave(s);
-  if (blob == onFlash) return SaveResult::Unchanged;
+  const bool changed = blob != onFlash;
   prefs.begin(NAMESPACE, false);
-  bool ok = prefs.putBytes("pet", blob.data(), blob.size()) == blob.size();
+  const bool ok = !changed || prefs.putBytes("pet", blob.data(), blob.size()) == blob.size();
+  if (ok) {
+    onFlash = blob;
+    mirrorSync();  // also when unchanged: the first boot of this firmware mirrors the pet it finds
+  }
   prefs.end();
-  if (!ok) return SaveResult::Failed;
-  onFlash = blob;
-  return SaveResult::Written;
+  return !ok ? SaveResult::Failed : changed ? SaveResult::Written : SaveResult::Unchanged;
 }
 
 #ifdef TAMA_TEST_HOOK

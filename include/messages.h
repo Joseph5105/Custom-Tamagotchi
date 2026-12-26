@@ -207,8 +207,10 @@ std::variant<MsgChunk, Took> parseVoiceChunk(const uint8_t* bytes, size_t n);
 class Voices {
  public:
   explicit Voices(NoteFlash& flash) : flash_(flash) {}  // flash's 0 is the voice region's first byte
-  // Reads the header at each sector's start. A voice is kept only when its header is whole and its
-  // bytes match its CRC. Two kept, from a power cut as a voice completed: the newer stays.
+  // Reads the header at each sector's start where a voice can begin: sector 0, or where it would end
+  // at the last sector, skipping the sectors inside a voice found. A voice is kept only when its
+  // header is whole and its bytes match its CRC. Two kept, from a power cut as a voice completed: the
+  // newer stays.
   void load();
   // A chunk from tama/<id>/msg of kind 2. `at` and `ms` as for Notes::take(). A voice starts at its
   // chunk 0, within the start limit, and the rest come in any order. A chunk 0 with another id drops

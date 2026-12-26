@@ -6,6 +6,7 @@
 #include <esp_timer.h>
 #include <psa/crypto.h>
 #include <memory>
+#include "messages.h"
 #include "net.h"
 #include "pages_ca.h"
 #include "power.h"
@@ -65,6 +66,9 @@ static const char* problem = "";
 static bool checkWanted = false;
 static uint32_t installWanted = 0;  // the version to install, 0 for none
 static bool installRetry = false;   // its command said "retry": it may be the version that failed
+static_assert(UPDATE_INSTALL_HOLD_MS == NOTE_IDLE_MS, "an install waits as long as a message may idle");
+static uint32_t installWantedMs = 0;  // when its command came
+static bool installHeld = false;      // the hold for a message coming in is logged
 static uint32_t lastCheckMs = 0;
 static bool checkedOnce = false;
 static uint32_t available = 0;      // a newer signed version the last check found
@@ -279,6 +283,8 @@ void updateCommand(const UpdateCommand& c) {
   if (c.kind == UpdateCommand::Install) {
     installWanted = c.version;
     installRetry = c.retry;
+    installWantedMs = millis();
+    installHeld = false;
   } else if (checkedOnce && millis() - lastCheckMs < CHECK_EVERY_MS) {
     Serial.println("Update: check skipped, one ran under a minute ago");
   } else {
@@ -289,6 +295,14 @@ void updateCommand(const UpdateCommand& c) {
 bool updateCheckWanted() { return checkWanted; }
 
 bool updateInstallWanted() { return installWanted != 0; }
+
+bool updateInstallReady(bool arriving) {
+  if (!installWanted) return false;
+  if (!updateInstallHolds(arriving, millis() - installWantedMs)) return true;
+  if (!installHeld) Serial.println("Update: install waits for a message coming in");
+  installHeld = true;
+  return false;
+}
 
 void updateCheck() {
   checkWanted = false;

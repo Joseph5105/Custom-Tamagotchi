@@ -451,6 +451,42 @@ void test_two_whole_voices_after_a_power_cut_keep_the_newer() {
   TEST_ASSERT_TRUE(holds(g, reloaded(g), b));
 }
 
+// A voice header as Voices writes it, with a high seq, over the 32 bytes at h. Its CRC is of the
+// `length` bytes that follow it.
+static void plantHeader(uint8_t* h, uint32_t id, uint32_t length) {
+  const uint32_t fields[6] = {VOICE_MAGIC, 0x7FFFFFFF, id, crc32(h + SLOT_HEADER, length), length, AT};
+  memset(h, 0xFF, SLOT_HEADER);
+  for (int i = 0; i < 24; ++i) h[i] = static_cast<uint8_t>(fields[i / 4] >> 8 * (i % 4));
+  h[24] = static_cast<uint8_t>(MsgKind::Voice);
+}
+
+// R9: a clip whose bytes hold a valid header at a sector start, placed where a voice ending at the
+// last sector would start. At the next boot it is part of the kept voice, not a second, newer one.
+void test_a_header_planted_inside_a_kept_clip_is_not_a_voice() {
+  Voice v = makeVoice(1, LONGEST);  // all 16 sectors, from sector 0
+  constexpr uint32_t SECTOR_AT = 12, LENGTH = 13000;  // 4 sectors: it would end at the last one
+  plantHeader(&v.bytes[SECTOR_AT * SECTOR - SLOT_HEADER], 0xBAD, LENGTH);
+  v.crc = crc32(v.bytes.data(), v.bytes.size());
+  FakeFlash f;
+  Voices voices(f);
+  voices.load();
+  sendVoice(voices, v);
+  TEST_ASSERT_TRUE(holds(f, voices, v));
+  const Voices after = reloaded(f);
+  TEST_ASSERT_TRUE(holds(f, after, v));
+  TEST_ASSERT_EQUAL_HEX32(VOICE_MAGIC, get32(&f.mem[0]));
+}
+
+// A whole header where no voice can start (not sector 0, and not ending at the last sector), as an
+// old clip's bytes may leave, is not a voice. One that ends at the last sector is.
+void test_only_a_header_where_a_voice_can_start_is_read() {
+  FakeFlash f;
+  plantHeader(&f.mem[5 * SECTOR], 0xBAD, 1000);
+  TEST_ASSERT_EQUAL_HEX32(0, reloaded(f).keptId());
+  plantHeader(&f.mem[15 * SECTOR], 0x600D, 1000);
+  TEST_ASSERT_EQUAL_HEX32(0x600D, reloaded(f).keptId());
+}
+
 void test_a_flash_failure_drops_only_the_voice_coming_in() {
   FakeFlash base;
   const Voice a = makeVoice(1, SHORT), b = makeVoice(2, SHORT);
@@ -598,6 +634,8 @@ int main() {
   RUN_TEST(test_a_new_chunk_0_takes_over_the_voice_coming_in);
   RUN_TEST(test_a_power_cut_at_every_operation_leaves_one_whole_voice);
   RUN_TEST(test_two_whole_voices_after_a_power_cut_keep_the_newer);
+  RUN_TEST(test_a_header_planted_inside_a_kept_clip_is_not_a_voice);
+  RUN_TEST(test_only_a_header_where_a_voice_can_start_is_read);
   RUN_TEST(test_a_flash_failure_drops_only_the_voice_coming_in);
   RUN_TEST(test_heard_marks_the_kept_voice_and_survives_a_reset_until_a_new_one);
   RUN_TEST(test_a_failed_heard_write_leaves_it_unheard);

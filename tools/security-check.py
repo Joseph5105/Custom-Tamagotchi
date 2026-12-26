@@ -23,6 +23,12 @@ KNOWN_STRCPY = {
     ("src/net.cpp", "strcpy(tz, saved.tz);"),
 }
 
+# The ESP32 platform every release sent over the air is built with (ARCHITECTURE.md section 16). A
+# newer one can bring a newer NVS format, and a rollback from it then finds NEW_VERSION_FOUND, so the
+# Arduino core erases all of NVS before setup(). The save mirror brings the pet and fwfloor back, but
+# the Wi-Fi and broker logins are lost. Change this only for a release flashed by USB.
+OTA_PLATFORM = "espressif32@9.0.0"
+
 UNBOUNDED = re.compile(r"\b(strcpy|strcat|sprintf|vsprintf|gets)\s*\(")
 PRIVATE_KEY = re.compile(r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----")
 USES = re.compile(r"^\s*-?\s*uses:\s*(\S+)", re.M)
@@ -101,6 +107,15 @@ def check_page_csp():
     return bad
 
 
+def check_platform_pinned():
+    bad = []
+    for n, line in enumerate(read("platformio.ini").splitlines(), 1):
+        m = re.match(r"\s*platform\s*=\s*(\S+)", line)
+        if m and m.group(1) not in ("native", OTA_PLATFORM):
+            bad.append(f"platformio.ini:{n}: {m.group(1)}, over-the-air releases use {OTA_PLATFORM}")
+    return bad
+
+
 def check_unbounded_strings():
     bad = []
     for p in tracked():
@@ -169,6 +184,7 @@ def main():
         ("tls-verified", check_tls_verified),
         ("page-csp", check_page_csp),
         ("bounded-strings", check_unbounded_strings),
+        ("platform-pinned", check_platform_pinned),
         ("no-key-material", check_no_key_material),
     ]
     if args.secrets:

@@ -166,6 +166,8 @@ The recipes overwrite the user's pet, so `regress.py` saves it first. Before any
 ~/.platformio/packages/tool-esptool/esptool --port /dev/cu.usbserial-<id> write-flash 0x9000 .claude/verify-evidence/regress-<timestamp>-nvs.bin
 ```
 
+The save mirror (ARCHITECTURE.md § 10) keeps the pet, `held` and `fwfloor` in 0x3FE000 to 0x3FFFFF. It brings them back only when NVS has no `pet` and no `petold`, so an NVS copy written back keeps its own pet, and the mirror follows it at that boot's save. Erasing NVS alone (`erase-region 0x9000 0x5000`) now restores the last pet: `Pet: restored from the mirror`. To start from nothing, erase `0x3FE000 0x2000` too.
+
 ## Security check
 
 Every change also passes [`features/security.md`](features/security.md): run `python3 tools/security-check.py --secrets`, and answer its seven questions with evidence in the PR. A change isn't verified until both are done.
