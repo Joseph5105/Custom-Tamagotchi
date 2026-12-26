@@ -374,26 +374,33 @@ static void test_the_topics_are_named_after_the_id() {
   TEST_ASSERT_EQUAL_STRING("tama/k7m2qz9x/msg", t.msg);
 }
 
-static std::string stateOf(const PetState& s, uint32_t at, Firmware fw = {10200, 0, 0}, uint8_t notes = 0,
-                           uint32_t read = 0) {
+static std::string stateOf(const PetState& s, uint32_t at, Firmware fw = {10200, 0, 0}, Inbox inbox = {}) {
   char out[STATE_JSON_MAX];
-  const size_t n = stateJson(s, fw, at, notes, read, out, sizeof(out));
+  const size_t n = stateJson(s, fw, at, inbox, out, sizeof(out));
   TEST_ASSERT_TRUE_MESSAGE(n > 0, "stateJson didn't fit in STATE_JSON_MAX");
   return std::string(out, n);
 }
 
-static void test_the_state_json_is_the_pet_json_plus_the_firmware_at_and_the_notes() {
+static void test_the_state_json_is_the_pet_json_plus_the_firmware_at_and_the_inbox() {
   const PetState s = hatched();
   const std::string pet = json(s);
   const std::string head = pet.substr(0, pet.size() - 1);
-  TEST_ASSERT_EQUAL_STRING((head + ",\"fw\":10200,\"at\":1765000123,\"notes\":0,\"read\":0}").c_str(),
-                           stateOf(s, 1765000123).c_str());
-  TEST_ASSERT_EQUAL_STRING((head + ",\"fw\":10200,\"fwnew\":10300,\"at\":7,\"notes\":0,\"read\":0}").c_str(),
+  const std::string none = ",\"notes\":0,\"read\":0,\"voice\":0,\"heard\":0}";
+  TEST_ASSERT_EQUAL_STRING((head + ",\"fw\":10200,\"at\":1765000123" + none).c_str(), stateOf(s, 1765000123).c_str());
+  TEST_ASSERT_EQUAL_STRING((head + ",\"fw\":10200,\"fwnew\":10300,\"at\":7" + none).c_str(),
                            stateOf(s, 7, {10200, 10300, 0}).c_str());
-  TEST_ASSERT_EQUAL_STRING((head + ",\"fw\":10200,\"fwfail\":10300,\"at\":7,\"notes\":0,\"read\":0}").c_str(),
+  TEST_ASSERT_EQUAL_STRING((head + ",\"fw\":10200,\"fwfail\":10300,\"at\":7" + none).c_str(),
                            stateOf(s, 7, {10200, 0, 10300}).c_str());
-  TEST_ASSERT_EQUAL_STRING((head + ",\"fw\":10200,\"at\":7,\"notes\":2,\"read\":3735928559}").c_str(),
-                           stateOf(s, 7, {10200, 0, 0}, 2, 0xDEADBEEF).c_str());
+  TEST_ASSERT_EQUAL_STRING(
+      (head + ",\"fw\":10200,\"at\":7,\"notes\":2,\"read\":3735928559,\"voice\":0,\"heard\":0}").c_str(),
+      stateOf(s, 7, {10200, 0, 0}, {2, 0xDEADBEEF, 0, 0}).c_str());
+  // A voice kept and not heard, then heard: the page shows Delivered, then Heard.
+  TEST_ASSERT_EQUAL_STRING(
+      (head + ",\"fw\":10200,\"at\":7,\"notes\":0,\"read\":0,\"voice\":2882400001,\"heard\":0}").c_str(),
+      stateOf(s, 7, {10200, 0, 0}, {0, 0, 0xABCDEF01, 0}).c_str());
+  TEST_ASSERT_EQUAL_STRING(
+      (head + ",\"fw\":10200,\"at\":7,\"notes\":0,\"read\":0,\"voice\":2882400001,\"heard\":2882400001}").c_str(),
+      stateOf(s, 7, {10200, 0, 0}, {0, 0, 0xABCDEF01, 0xABCDEF01}).c_str());
 }
 
 static void test_the_longest_state_fits_and_a_short_buffer_is_never_overrun() {
@@ -405,15 +412,17 @@ static void test_the_longest_state_fits_and_a_short_buffer_is_never_overrun() {
   big.lastTickEpoch = UINT32_MAX;
   big.poops = MAX_POOPS;
   const Firmware fw{UINT32_MAX, UINT32_MAX, UINT32_MAX};
-  const std::string tail = ",\"at\":4294967295,\"notes\":255,\"read\":4294967295}";
-  const std::string all = stateOf(big, UINT32_MAX, fw, UINT8_MAX, UINT32_MAX);
+  const Inbox inbox{UINT8_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
+  const std::string tail =
+      ",\"at\":4294967295,\"notes\":255,\"read\":4294967295,\"voice\":4294967295,\"heard\":4294967295}";
+  const std::string all = stateOf(big, UINT32_MAX, fw, inbox);
   TEST_ASSERT_TRUE(all.size() < STATE_JSON_MAX);
   TEST_ASSERT_TRUE(all.find(tail) == all.size() - tail.size());
 
   // Every length short of the whole: nothing written past cap, and 0 returned
   for (size_t cap = 0; cap <= all.size(); cap++) {
     std::string out(cap + 8, '#');
-    TEST_ASSERT_EQUAL(0, stateJson(big, fw, UINT32_MAX, UINT8_MAX, UINT32_MAX, out.data(), cap));
+    TEST_ASSERT_EQUAL(0, stateJson(big, fw, UINT32_MAX, inbox, out.data(), cap));
     for (size_t i = cap; i < out.size(); i++) TEST_ASSERT_EQUAL('#', out[i]);
   }
 }
@@ -567,7 +576,7 @@ int main() {
   RUN_TEST(test_each_mode_change_leaves_one_mode_running);
   RUN_TEST(test_the_settings_item_steps_off_local_online_and_back);
   RUN_TEST(test_the_topics_are_named_after_the_id);
-  RUN_TEST(test_the_state_json_is_the_pet_json_plus_the_firmware_at_and_the_notes);
+  RUN_TEST(test_the_state_json_is_the_pet_json_plus_the_firmware_at_and_the_inbox);
   RUN_TEST(test_the_longest_state_fits_and_a_short_buffer_is_never_overrun);
   RUN_TEST(test_an_action_message_goes_through_the_post_parser);
   RUN_TEST(test_a_message_on_another_topic_queues_nothing);
