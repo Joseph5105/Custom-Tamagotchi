@@ -96,8 +96,8 @@ This table is the current status. The ✅ marks in Part C's Done-when table, and
 | 14a | ⬜ Planned | [§ 18](#18--ready-to-give-milestone-14-planned) | [14a](#14a-quiet-hours-and-at-in-utc) | — |
 | 14b | ⬜ Planned | [§ 18](#18--ready-to-give-milestone-14-planned) | [14b](#14b-setup-with-only-her-wi-fi) | — |
 | 14c | ⬜ Planned | [§ 18](#18--ready-to-give-milestone-14-planned) | [14c](#14c-the-dress-rehearsal) | — |
-| 15a | ⬜ Planned, waits for the SPK2 Hat | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15a](#15a-sound-through-the-spk2-hat) | — |
-| 15b | ⬜ Planned | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15b](#15b-voice-messages) | — |
+| 15a | 🟡 Built: the operator listens through the Hat | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15a](#15a-sound-through-the-spk2-hat) | — |
+| 15b | 🟡 Built: the device and live checks wait for the operator | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15b](#15b-voice-messages) | — |
 
 <a id="color-key"></a>
 
@@ -321,8 +321,9 @@ flowchart TD
 | `test/test_pet/`, `test/test_save/`, `test/test_calendar/`, `test/test_idle/`, `test/test_web/` | Native unit tests for the pet model, the save blob, the calendar math, the idle rules, and the web app's rules, run on the Mac with `pio test -e native` |
 | `include/sprites.h` | The 32×40 kitten and a palette for each adult and the Elder. The 16×20 egg. The 10×10 icons, drawn ×2: the action bar, Medicine, and the poop |
 | `include/anim.h`, `src/anim.cpp` | The action scenes as data (`SCENES`), and `sceneAt()`, which says what to draw at a time into a scene. Plain C++ (§ 13) |
-| `include/messages.h`, `src/messages.cpp` | Notes from the phone: the chunk header parser, the reassembly, the start limit, and the note slots. Plain C++ (§ 17) |
+| `include/messages.h`, `src/messages.cpp` | Notes and voices from the phone: the chunk header parser, the reassembly, the start limit, the note slots, and the voice slot. Plain C++ (§ 17) |
 | `src/note_store.cpp` | The notes' 64 KB of the spiffs partition on the Stick, written with `esp_partition_write` (§ 17) |
+| `src/voice_store.cpp` | The voice's 64 KB of the spiffs partition, mapped into memory so the clip plays from flash, and Listen (§ 17) |
 | `include/update.h`, `src/update.cpp` | The signed manifest: the parser, the signature check, and the image's length and SHA-256 check. Plain C++ (§ 16) |
 | `src/update_crypto_psa.cpp`, `src/update_crypto_native.cpp` | The ECDSA check itself: mbedTLS's PSA API on the Stick, OpenSSL on the Mac and in CI |
 | `include/update_ota.h`, `src/update_ota.cpp` | The Stick's side of an update: the check over HTTPS, the install at boot, the health mark, the rollback deadline, and `fwfloor` (§ 16) |
@@ -567,7 +568,7 @@ flowchart TB
 | `power` | `src/power.cpp` ✅, `include/idle.h` ✅ | Idle timers, the backlight, entering deep sleep, the wake cause | Save the pet (`main` saves before it sleeps) |
 | `net` | `src/net.cpp` ✅, `src/web_api.cpp` ✅ | Wi-Fi, the web server, the web action queue | Change `PetState` directly (`main` applies each queued action) |
 | `anim` | `include/anim.h` ✅, `src/anim.cpp` ✅ (M9) | The scenes as data, and `sceneAt()` | Draw anything. `pet_screen` draws what `sceneAt()` returns |
-| `messages` | `include/messages.h` ✅, `src/messages.cpp` ✅, `src/note_store.cpp` ✅ (13b) | Note reassembly and the note slots in flash | Touch NVS or the pet |
+| `messages` | `include/messages.h` ✅, `src/messages.cpp` ✅, `src/note_store.cpp` ✅ (13b), `src/voice_store.cpp` ✅ (15b) | Note and voice reassembly, the note slots and the voice slot in flash | Touch NVS or the pet |
 | `update` | `include/update.h` ✅, `src/update.cpp` ✅, `src/update_ota.cpp` ✅ (12a, 12b) | Manifest checks, the download, the install, the health mark, `fwfloor` | Act on anything the signature doesn't cover |
 
 The diagram above predates M9. The three rows after `net` are the modules added since: `anim` is called by `pet_screen`, `messages` gets its chunks from `net`, and `update` gets its commands from `net` through `main`.
@@ -1280,7 +1281,7 @@ Sections 17 to 19 cover what is designed but not finished: notes from the phone 
 
 Milestone 13 lets the giver type a message on the page, with any emoji and stickers, and the cat on her Stick says it in a speech bubble. Voice messages follow in milestone 15, once the SPK2 Hat arrives. They travel the same way, so 13 builds the shared part.
 
-**Status.** 13b is built: the `msg` topic, the chunks, the reassembly, and the note slots in flash, described below under "How it travels" and "Where notes live" (Notes from 13b). 13c is planned: the composer on the page, the bubble and the Read action on the Stick, and read receipts on the page. Voice (M15) waits for the SPK2 Hat.
+**Status.** 13b is built: the `msg` topic, the chunks, the reassembly, and the note slots in flash, described below under "How it travels" and "Where notes live" (Notes from 13b). 13c is planned: the composer on the page, the bubble and the Read action on the Stick, and read receipts on the page. Voice is built (15b, under "Voice" below and Notes from 15b) and waits for its device and live checks.
 
 **A note's trip.** The steps marked 13c are planned. The rest is built.
 
@@ -1324,12 +1325,12 @@ The page draws the text with the system font, wraps it to the bubble, picks the 
 - Each MQTT message is a 12-byte header, little-endian: `kind` u8 (1 note, 2 voice), `count` u8, `index` u16, `id` u32 (never 0), and `crc32` u32 of the whole message, the same in every chunk. Then up to 1,024 B. A note is 13 of them, and starts at chunk 0.
 - `PubSubClient`'s buffer grows from 512 B to 1,100 B, in the vendored copy from 11a.
 - The Stick writes each chunk into its slot and keeps a bitmap. When every chunk is in and the CRC matches, it writes the slot's header last, so a note cut off halfway never shows as complete.
-- A check-in stays awake while chunks arrive, up to 20 s instead of 7.
+- A check-in stays awake while chunks arrive, up to 20 s instead of 7. While a voice's chunks keep coming, each within 5 s of the last, it stays up to 60 s.
 
 **Where notes live.** The 128 KB `spiffs` partition, unused since M8, without a file system (`esp_partition_write`):
 - The first 64 KB hold 4 note slots of 16 KB. At most 3 notes are kept, so a note always comes into a slot that holds none, and the oldest goes only when a new note completes. Each slot's header holds `magic`, `seq`, `id`, `crc32`, `length`, `at` (the Stick's clock when the note came in), `kind`, and `read`.
 - At most 4 notes start at once, then 1 every 5 minutes, since each start can erase each of its slot's 4 sectors once and a sector lasts about 100,000 erases.
-- The other 64 KB are kept for M15's voice clip.
+- The other 64 KB hold the voice message (below).
 
 **Reading it on the Stick.**
 - A new note shows a 💌 above the cat and plays a short chime, except in quiet hours (§ 18).
@@ -1342,10 +1343,39 @@ The page draws the text with the system font, wraps it to the bubble, picks the 
 
 **Space and cost.** About 8 KB of firmware (a guess), 600 B more heap for the bigger buffer, and 64 KB of the partition. A note is about 13 KB of broker traffic, which barely touches EMQX's free tier.
 
-**Voice in M15.** M15 builds on the same transport, slots, and Talk beat:
-- `kind` 2 on `tama/<id>/msg`, played through the SPK2 Hat with `M5.Speaker.playRaw()`, and the Listen action.
-- The page records with `MediaRecorder`, resamples, and shows a preview.
-- A clip is IMA ADPCM, 4 bits a sample (Notes from 15a). 64 KB holds 8.1 s at 16 kHz, 10.8 s at 12 kHz, or 16.1 s at 8 kHz. The operator picks the rate by ear (risk 9).
+**Voice (15b).** The giver records up to 10.7 s on the page, and the cat says it through the SPK2 Hat. It uses the same topic, chunk header, and start limit as a note.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor G as The giver
+    participant P as 📱 Page (Pages URL)
+    participant B as EMQX broker
+    participant S as 🟧 Stick
+    actor O as The owner
+
+    G->>P: Record, Stop, Preview
+    P->>P: Resample to 12 kHz, peak to -1 dBFS, IMA ADPCM
+    P->>B: Up to 64 chunks, kind 2, QoS 1. Sent once all are acked
+    B-->>S: The chunks, at once or at the next check-in
+    S->>S: Write them beside the kept voice. Check the CRC. Header last
+    S->>B: The state's voice names it
+    B-->>P: Delivered
+    S->>O: A speech bubble in the corner, and a chime if the screen is on
+    O->>S: A plays it. The cat's mouth moves with it
+    S->>B: The state's heard names it
+    B-->>P: Heard ✓
+```
+
+- **The clip.** 15a's IMA ADPCM clip at 12 kHz, 6,083 B a second. The longest is 65,504 B, the voice region less its 32-byte header: 129,192 samples, 10.77 s, 64 chunks. The page stops recording at that length.
+- **Recording.** Only the online page records: `getUserMedia` needs HTTPS, and the Stick's own page is plain HTTP, so there the Voice section says to use the online page. The page resamples to 12 kHz, scales the peak to -1 dBFS, and encodes as `tools/voice_encode.py` does. Its encoder gives the same bytes as the Python one for the same samples, and Preview plays the encoded clip, decoded in the page, so what she hears is what the giver heard.
+- **One voice kept, in the partition's second 64 KB.** 16 sectors of 4 KB. The kept voice sits at one end, and a new one is written at the other, so two voices of up to 8 sectors each (5.3 s) never touch. The kept one plays until the new one completes and its header is written. A longer new voice overlaps the kept one, which is dropped when the new voice's first erase reaches its sectors. From then until the new one completes, she has no voice, and if it never completes, none. That is the price of 10.7 s in 64 KB.
+- **The header** is a note slot's 32 bytes at the start of the voice's first sector, little-endian: `magic` u32 ("VOIC"), `seq`, `id`, `crc32`, `length`, `at` (u32 each), `kind` u8 (2), `heard` u8 (0xFF unheard, 0 heard), then 6 bytes of 0xFF. The magic goes last. At boot the Stick reads the 16 sector starts, keeps the valid voice with the highest `seq` whose CRC matches, and clears the magic of any older one, which a power cut can leave.
+- **Taking chunks.** Chunk 0 starts a voice: its first 12 bytes are the clip's header, which gives the length. The Stick refuses a clip over 65,504 B (`bad clip`), a count that isn't the length's, and a size that isn't the index's. Any other chunk of an unknown id is an orphan. A chunk with the kept voice's id and CRC is a duplicate, so a redelivery never erases it. One voice assembles at a time, and a new chunk 0 takes over. Each sector is erased once per voice, and the CRC is read back from flash before the header goes in. Voices have their own start limit: 4, then 1 every 5 minutes, so a flood erases a sector at most 16 times an hour.
+- **Listening.** While a voice waits unheard, a speech bubble shows in the top right corner. A plays it, and so does **Listen** on the bar, which stays while a voice is kept, so she can hear it again. Before playing, the Stick checks the CRC of the bytes the speaker will read, straight from flash through a memory mapping. While it plays, the cat talks: its mouth opens for each block of 505 samples whose mean loudness is 1,500 or more, timed by the clock, as the speaker plays it. The screen stays on until it ends. Web actions wait, and a stage jingle stays quiet, since a jingle's rest would stop the clip. An erase under the clip stops it first.
+- **The chime.** A new voice plays three rising notes if the screen is on. On a check-in with the screen dark, the bubble waits quietly. Quiet hours (14a) will silence it too.
+- **Heard receipts.** The state gains `voice` (the kept voice's id, 0 for none) and `heard` (the same id once she has listened, else 0). Listening writes 0 over the header's `heard` byte, which flash allows without an erase. A new voice starts unheard. The page shows Sent when the broker has acked every chunk, Delivered when `voice` is its id, and Heard ✓ when `heard` is.
+- **Who sends.** The same rules as notes: only `phone` and `her` may publish `tama/+/msg`.
 
 ## 18. 🎁 Ready to Give (milestone 14, planned)
 
@@ -1391,8 +1421,8 @@ The Stick is going to someone far away. After that, nobody can plug it into this
 | 6 | How long does EMQX's free tier keep the session of a Stick that sleeps for an hour? | 10b's spike sends an action during an hour of sleep. The fallback is a retained inbox with sequence numbers (§ 14 plan, 10b). |
 | 7 | Does TLS need the clock set before it accepts the broker's certificate? | 10b's spike connects with the RTC unset. If that fails, the Stick sets the clock over NTP first, which 10a already builds. |
 | 8 | Can a scene hold 20 frames a second while a jingle plays? | 9b measures `fps` during Feed. If the full-canvas push is the limit, push only the rows that the scene changed. |
-| 9 | ✅ Can the buzzer play speech well enough? No: too quiet (13a, 2026-12-17). The SPK2 Hat is on order. Still open for M15: which rate sounds good enough on the Hat? IMA ADPCM fits 8.1 s at 16 kHz in 64 KB, 10.8 s at 12 kHz, and 16.1 s at 8 kHz | 15a's spike plays one phrase at each rate on the Hat, and the operator listens (Notes from 15a) |
-| 10 | Does EMQX Serverless hold 13 queued QoS 1 messages of 1 KB (a note; a voice clip is more) for a sleeping Stick, and how big can one message be? | 13b sends a note to a persistent session that stays away for an hour |
+| 9 | ✅ Can the buzzer play speech well enough? No: too quiet (13a, 2026-12-17). The SPK2 Hat is on order. For M15: which rate sounds good enough on the Hat? IMA ADPCM fits 8.1 s at 16 kHz in 64 KB, 10.8 s at 12 kHz, and 16.1 s at 8 kHz. 15b uses 12 kHz, the operator's pick, and the operator still listens on the Hat | 15a's spike plays one phrase at each rate on the Hat, and the operator listens (Notes from 15a) |
+| 10 | Does EMQX Serverless hold 13 queued QoS 1 messages of 1 KB (a note; a voice is up to 64) for a sleeping Stick, and how big can one message be? | 13b sends a note to a persistent session that stays away for an hour |
 | 11 | Does the heap hold an HTTPS download while the rest of the firmware runs? | 12b measures `heap_min` with MQTT dropped first. If it's tight, the download happens right after a reboot, before the pet's screens start. *12b: only just, with MQTT dropped: 60.9 to 66.8 KB during the handshake to GitHub's CDN, two runs at or under the floor. The fix took the fallback: an install restarts and downloads before the canvas, lowest 135.6 to 138.6 KB in 10 runs (Notes from 12b)* |
 | 12 | Does the ESP32's access point run WPA2/WPA3 transition mode with the operator's phone? | 11c tries it. If a phone fails, WPA2 with PMF capable stays. *11c: the Mac joins with WPA3 (macOS reports `wpa3_transition`). The operator's phone and a WPA2-only device are still unchecked (Notes from 11c)* |
 | 13 | Who keeps the signing key? Losing it means no more OTA until a USB flash brings a new public key. Leaking it means anyone can sign an update | The operator makes it once (`openssl ecparam -genkey -name prime256v1`), puts it in the repo secret, and keeps an offline copy |
@@ -1434,8 +1464,8 @@ Each milestone ends in a state you can check. "Native" tests run on the Mac with
 | **14a** | Quiet hours and `at` in UTC | `settings`, `screens/settings_screen`, `main`, `sound`, `web_api`, `data/app.js` | Native: `quietNow()` across midnight and with quiet hours off. Device: a time-warped care wake inside quiet hours prints `Care: quiet` and plays nothing, and outside them it beeps. Live: a page in another time zone shows the right "last seen" |
 | **14b** | Setup with only her Wi-Fi, New egg, her login, the first-run card | `web_api`, `net`, `data/`, `screens/settings_screen`, `pet`, `README.md` | Native: empty broker fields keep the saved ones. Device: a setup with only an SSID and password reaches the broker. New egg gives a fresh Egg and keeps Wi-Fi and broker. Live: the `her` login sees the same pet and can't publish `state` |
 | **14c** | The dress rehearsal | no new code | Live, end to end, on a network that is not the giver's (a phone hotspot standing in for her home): the handoff checklist from step 2, a note with stickers, one update over the internet, and a night of quiet hours with the battery at the end recorded |
-| **15a** | Sound through the SPK2 Hat | `sound`, `settings` | Device: with the Hat on, jingles and a test clip play through it, and with it off they play on the buzzer. The operator listens |
-| **15b** | Voice messages | `messages`, `data/app.js`, `anim`, `pet_screen` | Live: a recording on the Pages URL plays on the Stick through the Hat, with the Talk beat. The operator listens |
+| **15a** | Sound through the SPK2 Hat | `main`, new `adpcm`, new `voice`, `tools/voice_encode.py` | Device: jingles and a test clip play through the Hat. The gift always has the Hat on, and without it the Stick is silent (the operator's call, 15b). The operator listens |
+| **15b** | Voice messages | `messages`, new `voice_store`, `net`, `web_api`, `data/app.js`, `data/index.html`, `anim`, `pet_screen`, `main` | Native: voice reassembly, the slot at either end, power cuts, heard. Live: a recording on the Pages URL plays on the Stick through the Hat, with the Talk beat, and the page shows Delivered, then Heard ✓. The operator listens |
 
 ## Notes from milestones 3a to 8
 
@@ -2017,13 +2047,13 @@ Optional, and stronger. These two keep the key away from anything but a release 
 
 - [ ] Depends on: the Hat arriving, and 14b.
 - [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
-- [ ] Edits: `sound` (pick the Hat when it answers, the buzzer otherwise), `settings`.
-- [ ] Device: the Done-when row. The test build stays silent on both.
+- [x] Edits: `main` turns the Hat on for good, new `adpcm` and `voice`, `tools/voice_encode.py`. The Hat can't be detected (Notes from 15a), so the gift always has it on, and without it the Stick is silent (the operator's call, in 15b).
+- [ ] Device: the Done-when row.
 - [ ] Review: the operator listens to a jingle and a clip through the Hat.
 
 **Notes from 15a (spike).** Built on `feat/m15-voice`. Nothing here has run on the Stick yet.
 
-- **The Hat is always on.** `cfg.external_speaker.hat_spk2 = true` in `setup()` makes `M5.Speaker` an I²S output on G25 (data), G26 (bit clock), and G0 (word select), at 48 kHz. The Hat has no I²C, so the firmware can't tell whether it is there. Every sound goes to the Hat, and the buzzer on G2 is never used. `src/sound.cpp` is unchanged, since it only calls `M5.Speaker`. So the Done-when row's "with it off they play on the buzzer" can't hold: without the Hat the Stick is silent. That needs the operator's call.
+- **The Hat is always on.** `cfg.external_speaker.hat_spk2 = true` in `setup()` makes `M5.Speaker` an I²S output on G25 (data), G26 (bit clock), and G0 (word select), at 48 kHz. The Hat has no I²C, so the firmware can't tell whether it is there. Every sound goes to the Hat, and the buzzer on G2 is never used. `src/sound.cpp` is unchanged, since it only calls `M5.Speaker`. So the Done-when row's old "with it off they play on the buzzer" couldn't hold: without the Hat the Stick is silent. The operator's call, in 15b: the gift always has the Hat, and the row says so now.
 - **The clip.** IMA ADPCM, mono, 4 bits a sample, in `include/adpcm.h`. A 12-byte header, little-endian: `magic` "IMA1", `rate` u32 (8,000 to 16,000 Hz), `samples` u32. Then blocks of Microsoft's IMA ADPCM layout (WAV format 0x11): sample 0 as i16, the step index as u8 (0 to 88), a zero byte, then a nibble for each later sample, two to a byte, the earlier in the low 4 bits. A whole block is 256 B and 505 samples. The last block holds the rest, 4 + m / 2 bytes for m samples. Each block starts from its own header, so a damaged block can't spread, and blocks decode in any order.
 - **One decoding.** The decoder uses the IMA reference's adds and shifts, not a multiply, and clamps. `tools/voice_encode.py` keeps its state with that same arithmetic, so the clip it writes plays exactly as it predicts. 15b's page encoder must use it too. Any encoder may choose its nibbles its own way. `voice_encode.py --check` decodes the clip with ffmpeg's `adpcm_ima_wav`, an IMA decoder written by others, and every sample of the three spike clips matched. `test_adpcm` checks the Stick's decoder against hand-worked samples and against a clip from `voice_encode.py` (`test/test_adpcm/make_vectors.py`).
 - **The encoder.** `tools/voice_encode.py in.aiff out.ima --rate 12000` reads 16-bit WAV or AIFF, mixes to mono, resamples with a windowed-sinc low-pass at 0.45 of the lower rate, and scales the peak to -1 dBFS. `--preview out.wav` writes what the Stick will play, to hear on the Mac first.
@@ -2043,11 +2073,26 @@ Optional, and stronger. These two keep the key away from anything but a release 
 
 ### 15b. Voice messages
 
-- [ ] Depends on: 13c and 15a.
-- [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
-- [ ] Edits: `messages` (`kind` 2 and the voice slot), `data/app.js` (record, resample, preview, send), `anim` (Talk with the clip's loudness), `pet_screen` (the Listen action).
-- [ ] Live: the Done-when row.
+- [x] Depends on: 15a. 13c's bubble and Read aren't built yet, so the voice's speech bubble and Listen stand on their own.
+- [x] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
+- [x] Edits: `messages` (`kind` 2 and the voice slot), new `src/voice_store.cpp`, `net` and `web_api` (the state's `voice` and `heard`), `data/app.js` and `data/index.html` (record, resample, preview, send, receipts), `anim` (Talk with the clip's loudness), `pet_screen` (the bubble and Listen), `main` (the chime, the check-in, the hook).
+- [ ] Device: `v` and `l` on the test build, with the recipe in verify-tamagotchi's `features/voice.md`.
+- [ ] Live: the Done-when row, with `voice_check.py` first.
 - [ ] Review: the operator records a message and hears it on the Stick.
+
+**Notes from 15b.** Built on `feat/m15-voice`. Nothing here has run on the Stick or on a phone yet. The design is in § 17 under "Voice".
+
+- **Where it lives** (`include/messages.h`, `src/messages.cpp`). `Voices` is plain C++ like `Notes`, on the same `NoteFlash`, so `test_voices` runs it on a fake flash that can cut the power at any write or erase. `src/voice_store.cpp` gives it the partition's second 64 KB, and maps that 64 KB into memory once at boot, so a clip plays straight from flash with no 64 KB buffer. Writes and erases through `esp_partition_*` keep the mapping's cache in step, and Listen checks the CRC through the mapping before it plays.
+- **The slot at either end.** One region can't hold a 10.7 s voice and keep the old one whole while the new one comes in. Putting the new voice at the end the kept one isn't at keeps the old one for every voice up to 5.3 s, and for longer ones until the new voice's erases reach it. `test_voices` checks both, a power cut at every step, and that two whole voices after a cut keep the newer.
+- **The state** gains `"voice"` and `"heard"` after `"read"`, as numbers. `[state]` gains `voice=<id hex>` and `heard=<id hex>` after `held=`. The state goes out again when either changes.
+- **The Talk beat.** `voice.cpp` keeps the mean loudness of the last 8 blocks it decoded, and `voiceLevel()` picks the block the speaker is at by the clock. `talkFace()` opens the mouth at 1,500 or more: in the spike's clip, speech runs 1,500 to 8,600 and the pauses stay under 800, which opens it on 64 of 118 blocks.
+- **A clip stopped at once.** `voiceStop()` stops the speaker's channel and queues nothing more, and its buffers are freed 100 ms later, after the speaker has let them go. An erase under the playing clip calls it.
+- **The page's encoder.** It ports `voice_encode.py`'s resample, peak, and encoder to JavaScript, and Python's compensated `sum()` with them (Python 3.12 and later). For the same samples the clips are byte for byte the same. From a recording, the floats differ in the last bits only through the browser's `Math.sin` and `Math.cos`, and the 16-bit samples come out the same at 48 and 44.1 kHz. The longest recording takes about 40 ms to encode in Chrome on the Mac. `voice_page_check.py` checks it all in headless Chrome with a fake microphone.
+- **The hook.** `v` sends the 12 kHz spike clip as a voice message, one chunk a loop, through the same code as MQTT. `l` is Listen. Serial prints `Msg: <took>, voice chunk <i> of <id>, <n> B, <ms> ms, <k> erased, voice=<id>` for each chunk, `Voice: new <id>, chime` when one completes, and `Voice: listen <id>, heard=<id>` when she listens.
+- **Cost.** Against 15a (ae9ffce), both builds grew 21,568 B: the page the Stick serves is 15,544 B of it (`app.js` 20,132 to 35,242 B), and the firmware 6,024 B. The normal build is 72 % of the slot, the test build 77 %. Static RAM grew 144 B in the normal build. A clip plays from the mapping, so the heap while one plays is 15a's 6,060 B of buffers.
+- **msg_check.py's** `refused` case sent kind 2 as a bad kind. Kind 2 is a voice now, so it sends kind 3.
+- **Still open.** On the Stick: the mapping's cache after an erase, the chunks' flash time, `heap_min` while a clip plays, the Talk beat by eye, the chime, and a check-in taking 64 chunks. On phones: Safari's recording through `decodeAudioData`, a 12 kHz `AudioBuffer`, and the silent switch. On EMQX: 64 queued chunks for a sleeping Stick (risk 10).
+
 ---
 
 # Part D: Reference
@@ -2067,12 +2112,12 @@ flowchart TD
     SRC --> RULES["pet.cpp · anim.cpp · web_api.cpp<br/>plain C++, tested on the Mac"]
     SRC --> NETF["net.cpp<br/>Local, Online, MQTT"]
     SRC --> UPD["update.cpp · update_ota.cpp<br/>update_crypto_psa.cpp · update_crypto_native.cpp"]
-    SRC --> MSG["messages.cpp · note_store.cpp<br/>adpcm.cpp · voice.cpp"]
+    SRC --> MSG["messages.cpp · note_store.cpp · voice_store.cpp<br/>adpcm.cpp · voice.cpp"]
     SRC --> SCR["📁 screens/<br/>pet_screen · stats_screen · settings_screen<br/>setup_prompt · update_screen"]
     SRC -.-> NOTE["screens/note_screen<br/>13c"]
     ROOT --> INC["📁 include/<br/>a header for each module, plus sprites.h,<br/>broker_ca.h · pages_ca.h · update_key.h · watched_tls.h"]
     ROOT --> LIB["📁 lib/PubSubClient/<br/>the vendored MQTT client"]
-    ROOT --> TEST["📁 test/<br/>test_pet · test_save · test_calendar · test_idle · test_web<br/>test_http · test_mqtt_frame · test_anim · test_update · test_messages<br/>test_adpcm · test_voice"]
+    ROOT --> TEST["📁 test/<br/>test_pet · test_save · test_calendar · test_idle · test_web<br/>test_http · test_mqtt_frame · test_anim · test_update · test_messages<br/>test_adpcm · test_voice · test_voices"]
     ROOT --> DATA["📁 data/<br/>index.html · app.js<br/>in firmware.bin and on Pages"]
     ROOT --> WEB["📁 web/<br/>mqtt.min.js, Pages only"]
     WEB -.-> STK["web/stickers/<br/>13c"]

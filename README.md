@@ -73,7 +73,7 @@ flowchart LR
 | 12. Updates over the internet: signed firmware from GitHub Pages, Install from the page, automatic rollback ([plan](ARCHITECTURE.md#16--updates-over-the-internet-milestone-12)) | 🟡 Signed versions, download, install and rollback (12a, 12b), and the Install button on the page (12c) built. The first install over the internet waits for the v1.3.0 release |
 | 13. Notes: type a message on the page with emoji and stickers, and the cat says it in a speech bubble, with read receipts ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | 🟡 The Stick receives and stores notes (13b). The page's composer, the bubble and read receipts (13c) are planned |
 | 14. Ready to give: quiet hours, setup with only her Wi-Fi, New egg, her own login, a dress rehearsal ([plan](ARCHITECTURE.md#18--ready-to-give-milestone-14-planned)) | ⬜ Planned |
-| 15. Voice messages through the SPK2 Hat ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | ⬜ Planned (waits for the Hat) |
+| 15. Voice messages through the SPK2 Hat ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | 🟡 Built: record on the online page, Listen on the Stick, through the Hat (15a, 15b). The checks on the Stick and from a phone wait for the operator |
 
 ---
 
@@ -85,12 +85,12 @@ This part is for whoever holds the Stick. The Stick has three buttons: **A** on 
 
 | Screen | Button | Does |
 |---|---|---|
-| 🐱 Pet | **A** (front), short press | Kitten hops |
+| 🐱 Pet | **A** (front), short press | Kitten hops. While a voice message waits (a speech bubble in the corner), play it instead |
 | 🐱 Pet | **B** (right side) | Show the action bar |
 | 🐱 Pet | **PWR** (left side), click | Squeak |
 | 🐱 Pet | **Hold A** for 1 s | Open ⚙️ Settings (also with the bar shown) |
-| 🐱 Pet, bar shown | **B** | Select the next icon: Feed, Play, Clean, Sleep, (Medicine,) Stats, then back to Feed |
-| 🐱 Pet, bar shown | **A** | Do the selected action and hide the bar. On Stats, open 📊 Stats |
+| 🐱 Pet, bar shown | **B** | Select the next icon: Feed, Play, Clean, Sleep, (Medicine,) (Listen,) Stats, then back to Feed |
+| 🐱 Pet, bar shown | **A** | Do the selected action and hide the bar. On Stats, open 📊 Stats. On Listen, play the voice message again |
 | 🐱 Pet, bar shown | **PWR** | Hide the bar |
 | 📊 Stats | **A**, **hold A**, or **PWR** | Return to the kitten |
 | ⚙️ Settings | **B** | Move to the next item: Bright, Volume, Time, Net, New pass |
@@ -167,6 +167,18 @@ The same page also runs on GitHub Pages and reaches the Stick through a free EMQ
 3. In **Broker login**, enter the broker host from the EMQX console, the user `phone`, and its password. Leave **Stick id** empty: the page finds your Stick on the broker and fills it in. Tap **Connect**.
 
 The login stays in this browser only, never in the repo or on GitHub. **Forget this login** clears it. The page says **Online** while the Stick is connected, or **Offline, last seen** with how long ago. On battery the Stick checks in once an hour, so the page can be up to an hour old, and an action you send waits for that check-in. On USB it is live.
+
+### Voice messages
+
+From the page on GitHub Pages you can send a voice message of up to 10 seconds, and the cat says it through the SPK2 Hat ([how it works](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)). The Stick always needs the Hat on: without it the Stick makes no sound at all.
+
+1. On the page, under the pet, tap **Record** and allow the microphone. Speak, then tap **Stop**, or let the countdown run out.
+2. Tap **Preview** to hear exactly what the Stick will play. **Re-record** starts over.
+3. Tap **Send**. The line below says **Sent**, then **Delivered** once the Stick has it, and **Heard ✓** with her time once she has listened.
+
+On the Stick, a new voice message plays a short chime if the screen is on, and a speech bubble shows in the top right corner until she listens. She presses **A** to play it, and the cat's mouth moves with the voice. The bar's **Listen** icon plays it again later. The Stick keeps only the newest voice message. On battery, a message arrives at the next hourly check-in.
+
+Recording works only on the GitHub Pages page: browsers allow the microphone only on a secure (https) page, and the Stick's own page at 192.168.4.1 is not one.
 
 ### Updating the firmware from the page
 
@@ -272,8 +284,9 @@ Custom-Tamagotchi/
 │   ├── net.cpp        # Wi-Fi: Local (the Stick's own WPA2/WPA3 network and the web server: GET /api/pet, POST /api/action) or Online (home Wi-Fi and the MQTT link)
 │   ├── web_api.cpp    # The web app's rules: the action parser, the action queue, the pet as JSON (no M5 code)
 │   ├── anim.cpp       # The action scenes as data, and sceneAt(), which samples them (no M5 code, M9)
-│   ├── messages.cpp   # Notes from the phone: the chunk parser, reassembly, and the note slots (no M5 code, 13b)
+│   ├── messages.cpp   # Notes and voice messages from the phone: the chunk parser, reassembly, the note slots, and the voice slot (no M5 code, 13b, 15b)
 │   ├── note_store.cpp # The notes' place in the spiffs partition, on the Stick (13b)
+│   ├── voice_store.cpp # The voice message's place in the spiffs partition, and Listen (15b)
 │   ├── adpcm.cpp      # Voice clips: the IMA ADPCM format and decoder (no M5 code, 15a)
 │   ├── voice.cpp      # Plays a voice clip through the SPK2 Hat, a few blocks at a time (15a)
 │   ├── update.cpp     # Signed firmware manifests: the parser and the signature check (no M5 code, 12a)
@@ -314,7 +327,7 @@ Custom-Tamagotchi/
 │   └── settings.h     # Settings values + apply
 ├── data/              # The web page (index.html, app.js), built into the firmware and published to GitHub Pages
 ├── web/               # mqtt.min.js (MQTT.js 5.18.0), for the page on GitHub Pages only
-├── test/              # Unit tests run on your Mac (pio test -e native): the pet, the save, the calendar, the idle rules, the web app, the HTTP checks, the MQTT frames, the scenes, the updates, the notes, and voice clips
+├── test/              # Unit tests run on your Mac (pio test -e native): the pet, the save, the calendar, the idle rules, the web app, the HTTP checks, the MQTT frames, the scenes, the updates, the notes, voice clips, and voice messages
 ├── tools/             # Scripts: the doc checks, the security check, the firmware check, the version hook, the signer, shot.py, and voice_encode.py
 ├── .github/workflows/ # ci.yml (tests and checks), pages.yml (publishes the page), release.yml (builds and signs a release)
 ├── .claude/skills/    # verify-tamagotchi: drives the real Stick over serial to prove changes

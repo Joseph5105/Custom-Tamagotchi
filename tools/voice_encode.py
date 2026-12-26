@@ -33,7 +33,7 @@ BLOCK_BYTES = 256
 BLOCK_SAMPLES = 1 + (BLOCK_BYTES - 4) * 2  # 505
 RATE_MIN, RATE_MAX = 8000, 16000
 VOICE_BYTES = 64 * 1024  # the spiffs partition's half kept for voice (ARCHITECTURE.md section 17)
-SLOT_HEADER = 32  # as a note slot's header, which 15b's voice slot is likely to copy
+SLOT_HEADER = 32  # the voice slot's header, as a note slot's (include/messages.h)
 PEAK = 32767 * 10 ** (-1 / 20)  # -1 dBFS
 
 STEPS = [
