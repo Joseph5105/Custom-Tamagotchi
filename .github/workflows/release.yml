@@ -27,6 +27,7 @@ on:
       - tools/update-key-header.py
       - tools/signing-key.sh
       - tools/check-firmware.sh
+      - tools/release-requirements.txt
 
 permissions:
   contents: read
@@ -57,15 +58,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            ~/.platformio
-            ~/.cache/pip
-          key: pio-release-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
-
+      # No cache: the sign job signs whatever this job builds, so it starts clean, and pip installs
+      # only the hashes in tools/release-requirements.txt.
       - name: Install PlatformIO
-        run: pip install platformio==6.2.0
+        run: pip install --require-hashes --no-cache-dir -r tools/release-requirements.txt
 
       - name: Check the tag against version.txt
         run: |
