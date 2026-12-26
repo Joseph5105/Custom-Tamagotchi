@@ -12,7 +12,7 @@ A diagnostic of main at `6280aa8`, made on 2026-12-26. Every finding was checked
 
 | # | Bug | Severity | Area | Status |
 |---|---|---|---|---|
-| B1 | A boot-time NVS wipe loses the pet | Medium | Firmware, storage | Fixed #50 (device: mirror survives a crash; wipe test not run) |
+| B1 | A boot-time NVS wipe loses the pet | Medium | Firmware, storage | Fixed #50 (device: NVS erased, pet restored from the mirror with its floor) |
 | B2 | Actions past the queue's 4 are acked, then dropped | Low | Firmware, MQTT | Fixed #48 (device: 6th action resent at reconnect) |
 | B3 | An oversized QoS 1 message is never acked, so it comes back forever | Low | Firmware, MQTT | Fixed #48 (unit test) |
 | B4 | An install restart abandons a note or voice that is arriving | Low | Firmware, update | Fixed #50 (unit test; needs a published release to see on device) |
