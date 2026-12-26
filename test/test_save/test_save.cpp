@@ -196,6 +196,27 @@ static void test_a_stage_or_form_past_the_last_one_means_no_save() {
   TEST_ASSERT_FALSE(decodeSave(blob.data(), blob.size()).has_value());
 }
 
+// A save with a valid CRC and stats past their range, as only a firmware bug could write, loads in range.
+static void test_stats_and_poops_past_their_range_load_at_the_most() {
+  PetState s = knownPet();
+  s.fullness = 250;
+  s.happiness = 101;
+  s.hygiene = 255;
+  s.energy = 200;
+  s.poops = 200;
+  const SaveBlob blob = encodeSave(s);
+  const std::optional<PetState> back = decodeSave(blob.data(), blob.size());
+  TEST_ASSERT_TRUE(back.has_value());
+  TEST_ASSERT_EQUAL_UINT8(STAT_MAX, back->fullness);
+  TEST_ASSERT_EQUAL_UINT8(STAT_MAX, back->happiness);
+  TEST_ASSERT_EQUAL_UINT8(STAT_MAX, back->hygiene);
+  TEST_ASSERT_EQUAL_UINT8(STAT_MAX, back->energy);
+  TEST_ASSERT_EQUAL_UINT8(MAX_POOPS, back->poops);
+  s.fullness = s.happiness = s.hygiene = s.energy = STAT_MAX;
+  s.poops = MAX_POOPS;
+  TEST_ASSERT_TRUE(*back == s);  // every other field as saved
+}
+
 static void test_a_blob_of_the_wrong_size_means_no_save() {
   uint8_t longer[SAVE_SIZE + 1] = {};
   memcpy(longer, KNOWN_BLOB, SAVE_SIZE);
@@ -292,6 +313,7 @@ int main() {
   RUN_TEST(test_any_changed_byte_means_no_save);
   RUN_TEST(test_an_unknown_version_means_no_save);
   RUN_TEST(test_a_stage_or_form_past_the_last_one_means_no_save);
+  RUN_TEST(test_stats_and_poops_past_their_range_load_at_the_most);
   RUN_TEST(test_a_blob_of_the_wrong_size_means_no_save);
   RUN_TEST(test_a_readable_save_loads_and_nothing_is_kept_or_restored);
   RUN_TEST(test_no_save_is_a_new_egg_and_nothing_is_kept);

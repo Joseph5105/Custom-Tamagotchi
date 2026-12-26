@@ -1,4 +1,5 @@
 #include "save_format.h"
+#include <algorithm>
 #include <type_traits>
 
 namespace {
@@ -89,6 +90,9 @@ std::optional<PetState> decodeSave(const uint8_t* data, size_t size) {
     v = static_cast<std::remove_reference_t<decltype(v)>>(bits);
   });
   s.version = PET_VERSION;
+  // Only a firmware bug could save these out of range, but the screens draw by them.
+  for (uint8_t* stat : {&s.fullness, &s.happiness, &s.hygiene, &s.energy}) *stat = std::min(*stat, STAT_MAX);
+  s.poops = std::min(s.poops, MAX_POOPS);
   if (static_cast<uint8_t>(s.stage) == GONE) {
     s.stage = Stage::Egg;
     s.form = Form::Egg;
