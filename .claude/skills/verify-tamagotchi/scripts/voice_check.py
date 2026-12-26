@@ -115,9 +115,18 @@ def main():
         p = Client(log, env, "phone", f"phone-voice-{uuid.uuid4().hex[:6]}", transport="websockets")
         check(p.up() == "Success", "phone login")
         p.sub("tama/+/online")
+        p.sub("tama/+/state")
         time.sleep(FIND_S)
         # As the page does: any retained flag names a Stick, asleep (0) or up (1).
-        online = {m[0].split("/")[1] for m in p.got if m[0].endswith("/online") and STICK_ID.fullmatch(m[0].split("/")[1])}
+        flags = {m[0].split("/")[1]: m[1] for m in p.got
+                 if m[0].endswith("/online") and STICK_ID.fullmatch(m[0].split("/")[1])}
+        online = set(flags)
+        if len(online) > 1:  # a stale flag from an old id stays retained: take the Stick that is up
+            up = {dev for dev, flag in flags.items() if flag in ("1", b"1")}
+            # All asleep: the Stick whose retained state has this firmware's voice field
+            states = {m[0].split("/")[1]: m[1] for m in p.got if m[0].endswith("/state")}
+            raw = lambda v: v.encode() if isinstance(v, str) else (v or b"")
+            online = up or {dev for dev in flags if b'"voice"' in raw(states.get(dev))}
         check(len(online) == 1, f"want one Stick on the broker, found {len(online)}")
         dev = online.pop()
         log.secrets.append((dev, "<stick>"))
