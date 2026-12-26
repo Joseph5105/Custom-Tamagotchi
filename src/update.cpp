@@ -261,3 +261,7 @@ const char* updateInstallRefusal(uint32_t want, uint32_t available, uint32_t fai
   if (want != available) return "not the version checked";
   return nullptr;
 }
+
+bool updateInstallHolds(bool arriving, uint32_t sinceCommandMs) {
+  return arriving && sinceCommandMs < UPDATE_INSTALL_HOLD_MS;
+}

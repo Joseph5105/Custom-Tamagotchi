@@ -43,6 +43,7 @@ static uint32_t loopGapMs = 0;   // the longest time between two loops since the
 static bool checkingIn = false;  // a timer wake in Online, until its check-in ends
 static bool asked = false;       // the setup question showed in the last loop
 static bool held = false;        // a new egg still in its box: it lives no time (HELD_KEY)
+static bool litSession = false;  // the screen has been lit since this boot: not a dark timer wake
 
 // What reaching each stage plays. Only a new pet is an Egg, and it is quiet.
 static const Note* const STAGE_JINGLES[] = {  // in Stage order
@@ -308,9 +309,14 @@ void loop() {
   // A setup from the page waits for A (ARCHITECTURE.md section 15). Its question keeps the screen lit.
   // A new firmware pending verify never sleeps: its deadline counts from this boot. A voice clip
   // plays to its end with the screen lit, for the Talk beat.
+  // A note or a voice coming in holds the sleep on a lit session, or its chunks after the wake would
+  // be orphans. NOTE_IDLE_MS bounds it. A dark timer wake's check-in has its own caps above.
   const bool asking = netSetupWaiting();
+  const bool arriving = notesAssembling() || voicesAssembling();
+  if (powerState() == PowerState::Awake) litSession = true;
   if (asking || updateInstallWanted() || voicePlaying()) powerKeepAwake(now);
-  const PowerState power = powerUpdate(in, now, netStations() > 0 || checkInHolds || updatePendingVerify());
+  const PowerState power = powerUpdate(in, now, netStations() > 0 || checkInHolds || updatePendingVerify() ||
+                                                    (litSession && arriving));
 #ifdef TAMA_TEST_HOOK
   if (in.sleepNow) Serial.println("Power: sleep now (test hook Z)");
   if (power == PowerState::Sleep || in.sleepNow) {
@@ -331,11 +337,14 @@ void loop() {
   // waits until the screen dims, so its signature check never holds play.
   updateWatch(strcmp(netLink(), "up") == 0);
   if (std::optional<UpdateCommand> c = netNextCommand()) updateCommand(*c);
+  // An install waits while a message is coming in (updateInstallHolds()), so the restart drops none.
   if (updateInstallWanted()) {
-    screen(current).exit();
-    save("update");
-    updateInstall();
-    screen(current).enter();
+    if (updateInstallReady(arriving)) {
+      screen(current).exit();
+      save("update");
+      updateInstall();
+      screen(current).enter();
+    }
   } else if (updateCheckWanted() && power != PowerState::Awake) {
     updateCheck();
   }

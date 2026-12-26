@@ -61,6 +61,13 @@ constexpr uint32_t UPDATE_INSTALL_EVERY_MS = 60000;
 const char* updateInstallRefusal(uint32_t want, uint32_t available, uint32_t failed, uint32_t sinceInstallMs,
                                  bool pending, bool retry);
 
+// An install restarts the Stick, which drops a note or a voice coming in, so it waits while one is
+// (`arriving`), up to UPDATE_INSTALL_HOLD_MS after its command. Then it goes ahead, and that message is
+// lost. NOTE_IDLE_MS (include/messages.h) drops a message idle that long, so the bound only cuts off one
+// whose chunks keep coming.
+constexpr uint32_t UPDATE_INSTALL_HOLD_MS = 120000;
+bool updateInstallHolds(bool arriving, uint32_t sinceCommandMs);
+
 // A new image marks itself valid once MQTT is up and has been for UPDATE_HEALTHY_AFTER_MS, with the
 // loop still running to ask, so a hang in its first minute online rolls it back as well. Each loop
 // tells it whether MQTT is up now. A link that drops and comes back keeps the first time it came up.

@@ -478,6 +478,15 @@ void test_a_retry_may_install_the_version_that_failed_and_nothing_else_changes()
   TEST_ASSERT_EQUAL_STRING("not marked valid yet", refusal(10400, 10400, 10400, NONE, true, true).c_str());
 }
 
+// B4: an install restart would drop a note or a voice coming in, so it waits, but not for ever.
+void test_an_install_waits_for_a_message_coming_in_up_to_two_minutes() {
+  TEST_ASSERT_FALSE(updateInstallHolds(false, 0));  // nothing coming in: at once
+  TEST_ASSERT_TRUE(updateInstallHolds(true, 0));
+  TEST_ASSERT_TRUE(updateInstallHolds(true, UPDATE_INSTALL_HOLD_MS - 1));
+  TEST_ASSERT_FALSE(updateInstallHolds(true, UPDATE_INSTALL_HOLD_MS));  // then it goes ahead
+  TEST_ASSERT_EQUAL_UINT32(120000, UPDATE_INSTALL_HOLD_MS);
+}
+
 void test_healthy_a_minute_after_mqtt_first_came_up() {
   HealthClock c;
   TEST_ASSERT_FALSE(c.healthy(false, 5000));
@@ -526,6 +535,7 @@ int main() {
   RUN_TEST(test_release_artifacts_verify);
   RUN_TEST(test_install_needs_the_checked_version_once_a_minute);
   RUN_TEST(test_a_retry_may_install_the_version_that_failed_and_nothing_else_changes);
+  RUN_TEST(test_an_install_waits_for_a_message_coming_in_up_to_two_minutes);
   RUN_TEST(test_healthy_a_minute_after_mqtt_first_came_up);
   RUN_TEST(test_a_drop_keeps_the_first_up_but_needs_mqtt_up_to_mark);
   RUN_TEST(test_the_minute_survives_millis_wrapping);

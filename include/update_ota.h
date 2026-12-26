@@ -31,6 +31,9 @@ bool updatePendingVerify();
 void updateCommand(const UpdateCommand& c);
 bool updateCheckWanted();
 bool updateInstallWanted();
+// An install wanted that may restart now. `arriving`: a note or a voice is coming in, which holds it
+// (updateInstallHolds()). Logs the hold once.
+bool updateInstallReady(bool arriving);
 // Blocks the loop, and drops the MQTT link first, so one TLS session runs at a time.
 void updateCheck();
 // Refuses a version other than the last check's, one that already failed unless the command said
