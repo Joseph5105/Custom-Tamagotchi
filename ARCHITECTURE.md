@@ -1345,7 +1345,7 @@ The page draws the text with the system font, wraps it to the bubble, picks the 
 **Voice in M15.** M15 builds on the same transport, slots, and Talk beat:
 - `kind` 2 on `tama/<id>/msg`, played through the SPK2 Hat with `M5.Speaker.playRaw()`, and the Listen action.
 - The page records with `MediaRecorder`, resamples, and shows a preview.
-- With the Hat, clips can be 16 kHz. At 64 KB that is 4 s, so M15 decides between that and taking more of the partition (risk 9).
+- A clip is IMA ADPCM, 4 bits a sample (Notes from 15a). 64 KB holds 8.1 s at 16 kHz, 10.8 s at 12 kHz, or 16.1 s at 8 kHz. The operator picks the rate by ear (risk 9).
 
 ## 18. 🎁 Ready to Give (milestone 14, planned)
 
@@ -1391,7 +1391,7 @@ The Stick is going to someone far away. After that, nobody can plug it into this
 | 6 | How long does EMQX's free tier keep the session of a Stick that sleeps for an hour? | 10b's spike sends an action during an hour of sleep. The fallback is a retained inbox with sequence numbers (§ 14 plan, 10b). |
 | 7 | Does TLS need the clock set before it accepts the broker's certificate? | 10b's spike connects with the RTC unset. If that fails, the Stick sets the clock over NTP first, which 10a already builds. |
 | 8 | Can a scene hold 20 frames a second while a jingle plays? | 9b measures `fps` during Feed. If the full-canvas push is the limit, push only the rows that the scene changed. |
-| 9 | ✅ Can the buzzer play speech well enough? No: too quiet (13a, 2026-12-17). The SPK2 Hat is on order. Still open for M15: is 4 s at 16 kHz enough, or does voice need more of the partition? | M15 decides once the Hat is here (§ 17) |
+| 9 | ✅ Can the buzzer play speech well enough? No: too quiet (13a, 2026-12-17). The SPK2 Hat is on order. Still open for M15: which rate sounds good enough on the Hat? IMA ADPCM fits 8.1 s at 16 kHz in 64 KB, 10.8 s at 12 kHz, and 16.1 s at 8 kHz | 15a's spike plays one phrase at each rate on the Hat, and the operator listens (Notes from 15a) |
 | 10 | Does EMQX Serverless hold 13 queued QoS 1 messages of 1 KB (a note; a voice clip is more) for a sleeping Stick, and how big can one message be? | 13b sends a note to a persistent session that stays away for an hour |
 | 11 | Does the heap hold an HTTPS download while the rest of the firmware runs? | 12b measures `heap_min` with MQTT dropped first. If it's tight, the download happens right after a reboot, before the pet's screens start. *12b: only just, with MQTT dropped: 60.9 to 66.8 KB during the handshake to GitHub's CDN, two runs at or under the floor. The fix took the fallback: an install restarts and downloads before the canvas, lowest 135.6 to 138.6 KB in 10 runs (Notes from 12b)* |
 | 12 | Does the ESP32's access point run WPA2/WPA3 transition mode with the operator's phone? | 11c tries it. If a phone fails, WPA2 with PMF capable stays. *11c: the Mac joins with WPA3 (macOS reports `wpa3_transition`). The operator's phone and a WPA2-only device are still unchecked (Notes from 11c)* |
@@ -2021,6 +2021,26 @@ Optional, and stronger. These two keep the key away from anything but a release 
 - [ ] Device: the Done-when row. The test build stays silent on both.
 - [ ] Review: the operator listens to a jingle and a clip through the Hat.
 
+**Notes from 15a (spike).** Built on `feat/m15-voice`. Nothing here has run on the Stick yet.
+
+- **The Hat is always on.** `cfg.external_speaker.hat_spk2 = true` in `setup()` makes `M5.Speaker` an I²S output on G25 (data), G26 (bit clock), and G0 (word select), at 48 kHz. The Hat has no I²C, so the firmware can't tell whether it is there. Every sound goes to the Hat, and the buzzer on G2 is never used. `src/sound.cpp` is unchanged, since it only calls `M5.Speaker`. So the Done-when row's "with it off they play on the buzzer" can't hold: without the Hat the Stick is silent. That needs the operator's call.
+- **The clip.** IMA ADPCM, mono, 4 bits a sample, in `include/adpcm.h`. A 12-byte header, little-endian: `magic` "IMA1", `rate` u32 (8,000 to 16,000 Hz), `samples` u32. Then blocks of Microsoft's IMA ADPCM layout (WAV format 0x11): sample 0 as i16, the step index as u8 (0 to 88), a zero byte, then a nibble for each later sample, two to a byte, the earlier in the low 4 bits. A whole block is 256 B and 505 samples. The last block holds the rest, 4 + m / 2 bytes for m samples. Each block starts from its own header, so a damaged block can't spread, and blocks decode in any order.
+- **One decoding.** The decoder uses the IMA reference's adds and shifts, not a multiply, and clamps. `tools/voice_encode.py` keeps its state with that same arithmetic, so the clip it writes plays exactly as it predicts. 15b's page encoder must use it too. Any encoder may choose its nibbles its own way. `voice_encode.py --check` decodes the clip with ffmpeg's `adpcm_ima_wav`, an IMA decoder written by others, and every sample of the three spike clips matched. `test_adpcm` checks the Stick's decoder against hand-worked samples and against a clip from `voice_encode.py` (`test/test_adpcm/make_vectors.py`).
+- **The encoder.** `tools/voice_encode.py in.aiff out.ima --rate 12000` reads 16-bit WAV or AIFF, mixes to mono, resamples with a windowed-sinc low-pass at 0.45 of the lower rate, and scales the peak to -1 dBFS. `--preview out.wav` writes what the Stick will play, to hear on the Mac first.
+- **Playback** (`src/voice.cpp`). The loop decodes 3 blocks at a time into one of two buffers of 1,515 samples and queues it with `M5.Speaker.playRaw()` on channel 0. A buffer is refilled only once `isPlaying(0)` says the speaker has let it go, so the loop never waits for the speaker. The next buffer gives the loop 95 ms at 16 kHz, plus the speaker's 43 ms of I²S buffers, before the voice runs dry. The buffers take 6,060 B of heap while a clip plays and are freed when it ends. The volume setting applies, as it does to the jingles. A jingle's rest calls `M5.Speaker.stop()`, which cuts the voice for a moment. `test_voice` plays clips through a model of the speaker's two-slot queue.
+- **The spike.** `say` read "Hi, it's me. I miss you so much, and I hope your day is going great. Talk soon!" (4,964 ms), encoded at three rates into `assets/voice/`. The test build embeds them, and the hook's `1`, `2`, and `3` play them. Each prints `Voice: play <rate> Hz, <samples> samples, <ms> ms, <bytes> B, vol <0-255>`, then at the end `Voice: done <rate> Hz, <ms> ms after play, loop_max <ms> ms, dry <n>`. `loop_max` is the longest gap between two loops while it played, and `dry` counts the times the speaker ran out mid-clip, each a gap you can hear.
+
+| Key | Rate | Samples | Clip | Per second | Fits in 64 KB | SNR |
+|---|---|---|---|---|---|---|
+| `1` | 8 kHz | 39,716 | 20,147 B | 4,055 B | 16.1 s | 16.8 dB |
+| `2` | 12 kHz | 59,574 | 30,212 B | 6,083 B | 10.8 s | 19.0 dB |
+| `3` | 16 kHz | 79,432 | 40,281 B | 8,111 B | 8.1 s | 22.1 dB |
+
+"Fits in 64 KB" leaves room for a 32-byte slot header like a note's and the clip's 12-byte header. SNR is the decoded clip against the resampled input, from `--check`. 64 KB is one clip with no room beside it to assemble the next. If 15b keeps two clips of 32 KB, each holds 4.0 s at 16 kHz, 5.4 s at 12 kHz, or 8.1 s at 8 kHz. A 64 KB clip is 64 chunks on the `msg` topic, against a note's 13 (risk 10).
+
+- **Cost.** Against `main` (9d92d4e), the normal build grew 1,056 B (71 % of the slot) and its static RAM 40 B. The test build grew 92,384 B (76 %), of which the three clips are 90,640 B.
+- **Still open, for the Stick.** The operator listens to `1`, `2`, and `3` and a jingle through the Hat at each volume, and picks a rate. Each `Voice: done` line should show `dry 0`, and an end within about 50 ms of the clip's length: the speaker reads the last buffer 43 ms before it sounds, and the loop sees that up to one loop later. Not yet measured: `heap_min` while a clip plays, and the Hat's draw while the Stick sleeps.
+
 ### 15b. Voice messages
 
 - [ ] Depends on: 13c and 15a.
@@ -2047,12 +2067,12 @@ flowchart TD
     SRC --> RULES["pet.cpp · anim.cpp · web_api.cpp<br/>plain C++, tested on the Mac"]
     SRC --> NETF["net.cpp<br/>Local, Online, MQTT"]
     SRC --> UPD["update.cpp · update_ota.cpp<br/>update_crypto_psa.cpp · update_crypto_native.cpp"]
-    SRC --> MSG["messages.cpp · note_store.cpp"]
+    SRC --> MSG["messages.cpp · note_store.cpp<br/>adpcm.cpp · voice.cpp"]
     SRC --> SCR["📁 screens/<br/>pet_screen · stats_screen · settings_screen<br/>setup_prompt · update_screen"]
     SRC -.-> NOTE["screens/note_screen<br/>13c"]
     ROOT --> INC["📁 include/<br/>a header for each module, plus sprites.h,<br/>broker_ca.h · pages_ca.h · update_key.h · watched_tls.h"]
     ROOT --> LIB["📁 lib/PubSubClient/<br/>the vendored MQTT client"]
-    ROOT --> TEST["📁 test/<br/>test_pet · test_save · test_calendar · test_idle · test_web<br/>test_http · test_mqtt_frame · test_anim · test_update · test_messages"]
+    ROOT --> TEST["📁 test/<br/>test_pet · test_save · test_calendar · test_idle · test_web<br/>test_http · test_mqtt_frame · test_anim · test_update · test_messages<br/>test_adpcm · test_voice"]
     ROOT --> DATA["📁 data/<br/>index.html · app.js<br/>in firmware.bin and on Pages"]
     ROOT --> WEB["📁 web/<br/>mqtt.min.js, Pages only"]
     WEB -.-> STK["web/stickers/<br/>13c"]

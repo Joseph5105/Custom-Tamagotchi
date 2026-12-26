@@ -31,6 +31,7 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `T` | update timing | streams the first 1,371,328 bytes of `mozilla.github.io/pdf.js/build/pdf.worker.mjs` through the Pages roots into the other slot, then throws them away: `Update: timing <n> of 1371328 B from mozilla.github.io in <ms> ms, heap_min <bytes>, block <bytes>` |
 | `r` | read a note | marks the newest unread note read, as 13c's Read will (13b). Prints `Notes: read, read=<id>, notes=<unread>`, or `Notes: none to read` |
 | `V` `J` `Z` `H` `L` | scene and test keys | see `features/README.md` |
+| `1` `2` `3` | voice spike | plays 15a's spike clip, one phrase at 8, 12 and 16 kHz, through the SPK2 Hat at the volume setting: `Voice: play <rate> Hz, <samples> samples, <ms> ms, <bytes> B, vol <0-255>`, then `Voice: done <rate> Hz, <ms> ms after play, loop_max <ms> ms, dry <n>`. `dry` above 0 is a gap you can hear. A new key cuts off the clip playing (ARCHITECTURE.md, Notes from 15a) |
 | `s` | screenshot | prints the canvas as the last loop drew it, between `[shot begin] w=135 h=240 scene=<name\|none> t=<ms>` and `[shot end] crc=<8 hex digits>`. A scene frame's header adds `at=<ms into the scene> props=<prop>:<x>,<y>/...`. `tools/shot.py` turns it into a PNG. Use drive.py's `shot:` step |
 
 `[state]` fields added in M5: `epoch=` is the clock's time (local time counted as Unix seconds), `clock=rtc` when that time came from the RTC and `millis` when the RTC had none, `last=` is the pet's `lastTickEpoch`, and `board=` is `M5.getBoard()` (4 is M5StickCPlus).

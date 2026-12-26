@@ -267,13 +267,15 @@ Custom-Tamagotchi/
 │   ├── save_format.cpp # The pet save's bytes and CRC (no M5 code)
 │   ├── clock.cpp      # What time it is: the RTC, or counting on from the save
 │   ├── power.cpp      # Dim, screen off, deep sleep, and the wake (button A or the hourly timer)
-│   ├── sound.cpp      # The non-blocking melody player and the jingles. The only code that uses the speaker
+│   ├── sound.cpp      # The non-blocking melody player and the jingles
 │   ├── pet.cpp        # The pet's rules: decay rates, catch-up, the action table, and the growth table (no M5 code)
 │   ├── net.cpp        # Wi-Fi: Local (the Stick's own WPA2/WPA3 network and the web server: GET /api/pet, POST /api/action) or Online (home Wi-Fi and the MQTT link)
 │   ├── web_api.cpp    # The web app's rules: the action parser, the action queue, the pet as JSON (no M5 code)
 │   ├── anim.cpp       # The action scenes as data, and sceneAt(), which samples them (no M5 code, M9)
 │   ├── messages.cpp   # Notes from the phone: the chunk parser, reassembly, and the note slots (no M5 code, 13b)
 │   ├── note_store.cpp # The notes' place in the spiffs partition, on the Stick (13b)
+│   ├── adpcm.cpp      # Voice clips: the IMA ADPCM format and decoder (no M5 code, 15a)
+│   ├── voice.cpp      # Plays a voice clip through the SPK2 Hat, a few blocks at a time (15a)
 │   ├── update.cpp     # Signed firmware manifests: the parser and the signature check (no M5 code, 12a)
 │   ├── update_crypto_psa.cpp    # The Stick's signature check, through mbedTLS (12a)
 │   ├── update_crypto_native.cpp # The same check on the Mac and in CI, through OpenSSL (12a)
@@ -301,6 +303,8 @@ Custom-Tamagotchi/
 │   ├── screen.h       # ScreenId + Screen {enter, update, exit}
 │   ├── anim.h         # Scene, Track, Beat, sceneAt()
 │   ├── messages.h     # The note chunk header, Notes, notesBegin()
+│   ├── adpcm.h        # The clip format, parseClip, clipDecodeBlock
+│   ├── voice.h        # voicePlay/voiceUpdate
 │   ├── update.h       # updateParseManifest, updateVerifyManifest, updateCheckImage
 │   ├── update_ota.h   # updateBoot, updateBootInstall, updateWatch
 │   ├── update_key.h   # The public half of the firmware signing key
@@ -310,11 +314,11 @@ Custom-Tamagotchi/
 │   └── settings.h     # Settings values + apply
 ├── data/              # The web page (index.html, app.js), built into the firmware and published to GitHub Pages
 ├── web/               # mqtt.min.js (MQTT.js 5.18.0), for the page on GitHub Pages only
-├── test/              # Unit tests run on your Mac (pio test -e native): the pet, the save, the calendar, the idle rules, the web app, the HTTP checks, the MQTT frames, the scenes, the updates, and the notes
-├── tools/             # Scripts: the doc checks, the security check, the firmware check, the version hook, the signer, and shot.py
+├── test/              # Unit tests run on your Mac (pio test -e native): the pet, the save, the calendar, the idle rules, the web app, the HTTP checks, the MQTT frames, the scenes, the updates, the notes, and voice clips
+├── tools/             # Scripts: the doc checks, the security check, the firmware check, the version hook, the signer, shot.py, and voice_encode.py
 ├── .github/workflows/ # ci.yml (tests and checks), pages.yml (publishes the page), release.yml (builds and signs a release)
 ├── .claude/skills/    # verify-tamagotchi: drives the real Stick over serial to prove changes
-├── assets/            # Preview images
+├── assets/            # Preview images, and 15a's spike clips in voice/ (test build only)
 ├── lib/               # Your own modules/libraries (optional)
 │   └── PubSubClient/  # The MQTT client, vendored with a length check (11a)
 ├── .pio/              # Build output + downloaded libraries (auto-made, git-ignored)
@@ -344,12 +348,13 @@ extra_scripts = pre:tools/version_hook.py pre:tools/test_key_guard.py   # versio
 [env:m5stick-c-test]           # Test build: serial chars act as buttons (src/input.cpp)
 extends = env:m5stick-c
 build_flags = -DTAMA_TEST_HOOK
+board_build.embed_files = data/index.html data/app.js assets/voice/spike-8k.ima assets/voice/spike-12k.ima assets/voice/spike-16k.ima   # plus 15a's spike clips
 
 [env:native]                   # Unit tests on your Mac: pio test -e native
 platform = native
 test_framework = unity
 test_build_src = yes
-build_src_filter = -<*> +<pet.cpp> +<save_format.cpp> +<web_api.cpp> +<anim.cpp> +<update.cpp> +<update_crypto_native.cpp> +<messages.cpp>   # the rest of src/ needs M5Unified
+build_src_filter = -<*> +<pet.cpp> +<save_format.cpp> +<web_api.cpp> +<anim.cpp> +<update.cpp> +<update_crypto_native.cpp> +<messages.cpp> +<adpcm.cpp>   # the rest of src/ needs M5Unified
 build_flags = -std=c++20 -fsanitize=address -fno-omit-frame-pointer   # plus OpenSSL's include and lib paths (brew install openssl)
 ```
 
