@@ -27,7 +27,7 @@ mqtt.min.js, as in fw_row_check: this script delivers the Stick's state and reco
     she hears it says so
   - limits: the countdown stops the recording at 10.77 s by itself, and 12 s of samples keep only
     the most that fit. A denied microphone, a browser without MediaRecorder, a recording too short,
-    and a silent one each say so
+    and a silent one each say so. A recorder that fails to start says so and lets the microphone go
   - real mqtt.min.js: with a fake WebSocket that answers as a broker, the library sends each chunk's
     bytes exactly as the page handed them over, at QoS 1
   - local: from http://192.168.4.1 the voice section is one line, with no button, no new request
@@ -103,6 +103,11 @@ document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(`$
 
 DENIED = """navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("Permission denied", "NotAllowedError"));"""
 NO_RECORDER = "delete window.MediaRecorder;"
+# The microphone opens, then the recorder can't start, as on a browser with no format it can record.
+RECORDER_FAILS = """window.__streams = [];
+const grant = navigator.mediaDevices.getUserMedia;
+navigator.mediaDevices.getUserMedia = async (c) => { const s = await grant(c); window.__streams.push(s); return s; };
+window.MediaRecorder = class { constructor() { throw new DOMException("no supported format", "NotSupportedError"); } };"""
 SILENT = """navigator.mediaDevices.getUserMedia = async () => {
   const c = new AudioContext(), d = c.createMediaStreamDestination(), o = c.createOscillator(), g = c.createGain();
   g.gain.value = 0;
@@ -580,6 +585,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         ("denied", DENIED, "The microphone is blocked. Allow it for this page in the browser's settings, then Record again."),
         ("no MediaRecorder", NO_RECORDER, "This browser can't record. Try a recent Safari or Chrome."),
         ("silent", SILENT, "That was silent. Check the microphone, then Record again."),
+        ("recorder fails", RECORDER_FAILS, "Can't record: no supported format."),
     ]:
         page = open_page(name, script)
         if name == "silent":
@@ -588,6 +594,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             page.click("#record")
         s = wait_line(page, re.escape(want), 4000)
         check(s["line"] == want and s["buttons"] == ["Record"], f"{name}: says so, Record again", s)
+        if name == "recorder fails":
+            tracks = page.evaluate("() => window.__streams.flatMap((s) => s.getTracks().map((t) => t.readyState))")
+            check(tracks and all(t == "ended" for t in tracks), "recorder fails: the microphone is let go", tracks)
         close(page)
 
     # ---- the real mqtt.min.js frames the chunks as handed ----

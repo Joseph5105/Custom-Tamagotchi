@@ -25,6 +25,7 @@ python3 -m venv .claude/page-venv && .claude/page-venv/bin/pip install paho-mqtt
 ```
 
 - **Page.** `.claude/page-venv/bin/python .claude/skills/verify-tamagotchi/scripts/page_check.py`. Every line reads `== PASS`, and the last says `14 of 14 checks passed`. About 35 s.
+- **The page's link, offline.** `<python with playwright> .claude/skills/verify-tamagotchi/scripts/page_link_check.py`, with no broker and no secrets. The last line says `21 of 21 checks passed`. About 25 s.
 - **The Stick's own page.** Test build flashed, under the Stick lock: `~/.platformio/penv/bin/python .claude/skills/verify-tamagotchi/scripts/web_check.py --join`.
 
 ## Gotchas
