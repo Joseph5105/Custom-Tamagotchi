@@ -5,7 +5,9 @@
 #include "web_api.h"
 
 // Everything kept in flash, in NVS namespace "tama" (ARCHITECTURE.md section 10).
-// storage reads and writes. main and the screens decide when.
+// storage reads and writes. main and the screens decide when. The pet, "held" and "fwfloor" are
+// also copied to the save mirror (include/save_mirror.h) each time one of them is written, and
+// loadPet() brings them back from it after an NVS wipe.
 
 // Brightness, volume and the Wi-Fi mode, keys "bright", "volume" and "wifimode" (defaults if not saved).
 void loadSettings();
@@ -34,7 +36,8 @@ constexpr char HELD_KEY[] = "held";
 
 enum class SaveResult : uint8_t { Unchanged, Written, Failed };
 
-// Empty: no save, or one that is damaged or unknown. A save this firmware can't read is first
+// Empty: no save, or one that is damaged or unknown. First, when NVS has neither "pet" nor "petold",
+// the mirror's newest pet, held and floor are written back to NVS. A save this firmware can't read is first
 // copied to "petold", unless petold holds one already. A petold this firmware reads comes back
 // instead of "pet": it is written as "pet", not held, and petold is removed.
 std::optional<PetState> loadPet();
