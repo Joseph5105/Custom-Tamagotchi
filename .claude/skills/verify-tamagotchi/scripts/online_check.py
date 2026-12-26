@@ -10,8 +10,9 @@ It reads BROKER_HOST, STICK_USER, STICK_PASS, PHONE_USER and PHONE_PASS from .cl
 
 Without --stick, this Mac plays both sides on throwaway topics tama/test-<random>/..., then clears
 them:
-  - embedded-root: TLS on 8883 verifies with only the root built into the firmware
-    (include/broker_ca.h), and fails with only ISRG Root X1, so the choice of root matters
+  - embedded-root: TLS on 8883 verifies with only the roots built into the firmware
+    (include/broker_ca.h), the chain ends at DigiCert Global Root G2, and it fails with only
+    ISRG Root X1, the second root, kept for a CA change
   - stick-login-tls: the stick login connects over MQTT on TLS, 8883, trusting only that root
   - phone-login-wss: the phone login connects over MQTT on secure WebSocket, 8084, path /mqtt
   - wrong-password-refused: a wrong password gets no session

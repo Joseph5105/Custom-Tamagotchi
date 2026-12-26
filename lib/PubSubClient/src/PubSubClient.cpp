@@ -5,9 +5,14 @@
   http://knolleary.net
 
   Vendored from PubSubClient 2.8 (MIT, see LICENSE.txt) by Custom-Tamagotchi milestone 11a.
-  The one change: loop() drops a PUBLISH whose topic length, or QoS 1 message id, runs past
-  the packet, before any copy. 2.8 trusted the topic length from the wire and wrote past
-  the buffer. test/test_mqtt_frame/ feeds such frames under AddressSanitizer.
+  The changes:
+  - loop() drops a PUBLISH whose topic length, or QoS 1 message id, runs past the packet,
+    before any copy. 2.8 trusted the topic length from the wire and wrote past the buffer.
+  - The callback gets the retain flag and returns whether it took the message. A QoS 1
+    message gets its PUBACK only then (2.8 acked every one).
+  - A QoS 1 PUBLISH too long for the buffer is still acked, so the broker doesn't send it
+    again at every connect (2.8 dropped it unacked).
+  test/test_mqtt_frame/ feeds such frames under AddressSanitizer.
 */
 
 #include "PubSubClient.h"
@@ -367,9 +372,20 @@ uint32_t PubSubClient::readPacket(uint8_t* lengthLength) {
     }
 
     if (!this->stream && idx > this->bufferSize) {
+        // Too long to keep. A QoS 1 one is acked anyway, or the broker would send it again at every connect.
+        uint32_t idAt = *lengthLength + 1 + skip;  // the message id's first byte, after the topic
+        if (isPublish && (this->buffer[0]&0x06) == MQTTQOS1 && 2 + skip <= length && idAt + 1 < this->bufferSize) {
+            puback((this->buffer[idAt]<<8) + this->buffer[idAt+1]);
+        }
         len = 0; // This will cause the packet to be ignored.
     }
     return len;
+}
+
+void PubSubClient::puback(uint16_t msgId) {
+    uint8_t ack[4] = {MQTTPUBACK, 2, uint8_t(msgId >> 8), uint8_t(msgId & 0xFF)};
+    _client->write(ack, 4);
+    lastOutActivity = millis();
 }
 
 boolean PubSubClient::loop() {
@@ -400,6 +416,7 @@ boolean PubSubClient::loop() {
                 if (type == MQTTPUBLISH) {
                     uint16_t tl = (this->buffer[llen+1]<<8)+this->buffer[llen+2]; /* topic length in bytes */
                     uint32_t idLen = ((this->buffer[0]&0x06) == MQTTQOS1) ? 2 : 0;
+                    bool retained = this->buffer[0] & 0x01;
                     if (callback && llen+3+tl+idLen <= len) {
                         memmove(this->buffer+llen+2,this->buffer+llen+3,tl); /* move topic inside buffer 1 byte to front */
                         this->buffer[llen+2+tl] = 0; /* end the topic as a 'C' string with \x00 */
@@ -408,18 +425,12 @@ boolean PubSubClient::loop() {
                         if ((this->buffer[0]&0x06) == MQTTQOS1) {
                             msgId = (this->buffer[llen+3+tl]<<8)+this->buffer[llen+3+tl+1];
                             payload = this->buffer+llen+3+tl+2;
-                            callback(topic,payload,len-llen-3-tl-2);
-
-                            this->buffer[0] = MQTTPUBACK;
-                            this->buffer[1] = 2;
-                            this->buffer[2] = (msgId >> 8);
-                            this->buffer[3] = (msgId & 0xFF);
-                            _client->write(this->buffer,4);
-                            lastOutActivity = t;
-
+                            if (callback(topic,payload,len-llen-3-tl-2,retained)) {
+                                puback(msgId);
+                            }
                         } else {
                             payload = this->buffer+llen+3+tl;
-                            callback(topic,payload,len-llen-3-tl);
+                            callback(topic,payload,len-llen-3-tl,retained);
                         }
                     }
                 } else if (type == MQTTPINGREQ) {

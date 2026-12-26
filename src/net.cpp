@@ -45,7 +45,7 @@ constexpr uint16_t BROKER_PORT = 8883;         // MQTT over TLS
 constexpr uint16_t KEEPALIVE_S = 60;           // EMQX sends the Last Will 90 to 120 s after the last packet
 constexpr uint16_t BROKER_TIMEOUT_S = 3;       // each of the TCP connect, the TLS handshake, and CONNACK
 // The longest packet: a note's or a voice's chunk on tama/<id>/msg is 1,060 B with its MQTT header and topic.
-// PubSubClient reads a longer one through and drops it.
+// PubSubClient reads a longer one through and drops it, acked if QoS 1 so the broker never sends it again.
 constexpr uint16_t MQTT_BUFFER = 1100;
 constexpr uint32_t STATE_EVERY_MS = 60000;     // the state goes out on each change, and at least this often
 constexpr uint32_t QUEUED_GRACE_MS = 1000;     // a check-in waits this long after connecting for queued actions
@@ -272,14 +272,24 @@ static int message(const char* topic, const uint8_t* payload, size_t size) {
   return p.status;
 }
 
-static void onMessage(char* topic, uint8_t* payload, unsigned int size) { message(topic, payload, size); }
+// Returns whether the broker may forget the message: PubSubClient acks a QoS 1 one only then. A
+// retained one is dropped and acked: it is old, and the broker would hand it over at every subscribe.
+// An action refused for a full queue (503) isn't acked, so the broker sends it again.
+static bool onMessage(char* topic, uint8_t* payload, unsigned int size, bool retained) {
+  if (retained) {
+    Serial.printf("MQTT: retained, dropped\n");
+    return true;
+  }
+  return message(topic, payload, size) != 503;
+}
 
 static void publishState() {
   char json[STATE_JSON_MAX];
   const Firmware fw = updateFirmware();
-  sentInbox = inbox();
-  const size_t n = stateJson(pet, fw, clockNow(), sentInbox, json, sizeof(json));  // STATE_JSON_MAX fits
-  mqtt.publish(topics.state, reinterpret_cast<const uint8_t*>(json), n, true);
+  const Inbox in = inbox();
+  const size_t n = stateJson(pet, fw, clockNow(), in, json, sizeof(json));  // STATE_JSON_MAX fits
+  if (!mqtt.publish(topics.state, reinterpret_cast<const uint8_t*>(json), n, true)) return;  // tried again next loop
+  sentInbox = in;
   sent = pet;
   sentFw = fw;
   sentAtMs = millis();
@@ -328,8 +338,9 @@ static void linkConnect() {
     return linkRetryLater("can't connect", brokerProblem(mqtt.state()));
   }
   feedLoopWatchdog();  // the CONNECT write and the CONNACK wait, up to BROKER_TIMEOUT_S each
-  mqtt.subscribe(topics.action, 1);
-  mqtt.subscribe(topics.msg, 1);
+  if (!mqtt.subscribe(topics.action, 1) || !mqtt.subscribe(topics.msg, 1)) {
+    return linkRetryLater("can't subscribe", "write failed");
+  }
   mqtt.publish(topics.online, "1", true);
   broker = Link::Up;
   linkFailures = 0;
