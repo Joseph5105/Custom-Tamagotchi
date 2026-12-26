@@ -32,6 +32,7 @@ InputEvents readInput() {
   //   L = the next connect's DNS lookup takes 21 s more, as three DNS servers timing out do
   //   X = the pet is saved, then its save becomes version 3, as a newer firmware's that this one
   //   can't read, O = petold's save becomes version 2 again, as if this firmware were the newer one
+  //   1, 2, 3 = play 15a's spike clip, the same phrase at 8, 12 and 16 kHz (src/main.cpp)
   // One event per loop, so a burst like "bbb" acts as three separate presses.
   if (Serial.available()) {
     char c = Serial.read();
@@ -62,6 +63,7 @@ InputEvents readInput() {
       case 'r': in.readNote = true; break;
       case 'X': in.saveFromNewer = true; break;
       case 'O': in.oldReadable = true; break;
+      case '1': case '2': case '3': in.voiceClip = c - '0'; break;
       case 's': break;
       default: return in;  // ignore newlines and anything else
     }

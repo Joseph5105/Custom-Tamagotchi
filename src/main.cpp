@@ -153,6 +153,16 @@ static void updateSelfTest() {
                 updateCheckName(other), updateCheckName(old), (unsigned long)ms, (unsigned long)heapBefore,
                 (unsigned long)ESP.getFreeHeap());
 }
+
+// 15a's spike: one phrase at 8, 12 and 16 kHz (assets/voice/), in the test build only (platformio.ini).
+extern const uint8_t SPIKE_8K[] asm("_binary_assets_voice_spike_8k_ima_start");
+extern const uint8_t SPIKE_8K_END[] asm("_binary_assets_voice_spike_8k_ima_end");
+extern const uint8_t SPIKE_12K[] asm("_binary_assets_voice_spike_12k_ima_start");
+extern const uint8_t SPIKE_12K_END[] asm("_binary_assets_voice_spike_12k_ima_end");
+extern const uint8_t SPIKE_16K[] asm("_binary_assets_voice_spike_16k_ima_start");
+extern const uint8_t SPIKE_16K_END[] asm("_binary_assets_voice_spike_16k_ima_end");
+static const uint8_t* const SPIKE[][2] = {
+  {SPIKE_8K, SPIKE_8K_END}, {SPIKE_12K, SPIKE_12K_END}, {SPIKE_16K, SPIKE_16K_END}};
 #endif
 
 void setup() {
@@ -359,6 +369,10 @@ void loop() {
   if (in.oldReadable) {
     const bool ok = testSaveVersion("petold", PET_VERSION);
     Serial.printf("Test: petold %s v%u\n", ok ? "saved as" : "missing, not saved as", PET_VERSION);
+  }
+  if (in.voiceClip) {
+    const uint8_t* const* clip = SPIKE[in.voiceClip - 1];
+    voicePlay(clip[0], clip[1] - clip[0]);
   }
 #endif
   if (in.readNote) notesReadNewest();

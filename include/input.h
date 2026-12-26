@@ -29,6 +29,7 @@ struct InputEvents {
   bool readNote;  // test hook only: mark the newest unread note read
   bool saveFromNewer; // test hook only: the pet's save becomes version 3, which this firmware can't read
   bool oldReadable;   // test hook only: petold becomes version 2, which this firmware reads
+  uint8_t voiceClip;  // test hook only: 1, 2 or 3 plays 15a's spike clip at 8, 12 or 16 kHz, else 0
   bool yes;       // test hook only: A at the setup question
   bool no;        // test hook only: B at the setup question
 };
