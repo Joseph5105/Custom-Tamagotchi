@@ -73,7 +73,7 @@ flowchart LR
 | 12. Updates over the internet: signed firmware from GitHub Pages, Install from the page, automatic rollback ([plan](ARCHITECTURE.md#16--updates-over-the-internet-milestone-12)) | 🟡 Signed versions, download, install and rollback (12a, 12b), and the Install button on the page (12c) built. The first install over the internet waits for the v1.3.0 release |
 | 13. Notes: type a message on the page with emoji and stickers, and the cat says it in a speech bubble, with read receipts ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | 🟡 The Stick receives and stores notes (13b). The page's composer, the bubble and read receipts (13c) are planned |
 | 14. Ready to give: quiet hours, setup with only her Wi-Fi, New egg, her own login, a dress rehearsal ([plan](ARCHITECTURE.md#18--ready-to-give-milestone-14-planned)) | ⬜ Planned |
-| 15. Voice messages through the SPK2 Hat ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | 🟡 Built: record on the online page, Listen on the Stick, through the Hat (15a, 15b). The checks on the Stick and from a phone wait for the operator |
+| 15. Voice messages through the SPK2 Hat ([plan](ARCHITECTURE.md#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15)) | ✅ Done: record on the online page, Listen on the Stick, through the Hat (15a, 15b, played from a phone 2026-12-26) |
 
 ---
 
