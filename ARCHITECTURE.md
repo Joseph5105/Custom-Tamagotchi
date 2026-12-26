@@ -96,8 +96,8 @@ This table is the current status. The ✅ marks in Part C's Done-when table, and
 | 14a | ⬜ Planned | [§ 18](#18--ready-to-give-milestone-14-planned) | [14a](#14a-quiet-hours-and-at-in-utc) | — |
 | 14b | ⬜ Planned | [§ 18](#18--ready-to-give-milestone-14-planned) | [14b](#14b-setup-with-only-her-wi-fi) | — |
 | 14c | ⬜ Planned | [§ 18](#18--ready-to-give-milestone-14-planned) | [14c](#14c-the-dress-rehearsal) | — |
-| 15a | 🟡 Built: the operator listens through the Hat | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15a](#15a-sound-through-the-spk2-hat) | — |
-| 15b | 🟡 Built: the device and live checks wait for the operator | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15b](#15b-voice-messages) | — |
+| 15a | 🟡 Built: the operator listens through the Hat | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15a](#15a-sound-through-the-spk2-hat) | [#45](https://github.com/Joseph5105/Custom-Tamagotchi/pull/45) |
+| 15b | 🟡 Built: the device and live checks wait for the operator | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15b](#15b-voice-messages) | [#45](https://github.com/Joseph5105/Custom-Tamagotchi/pull/45) |
 
 <a id="color-key"></a>
 
