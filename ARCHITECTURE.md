@@ -96,8 +96,8 @@ This table is the current status. The ✅ marks in Part C's Done-when table, and
 | 14a | ⬜ Planned | [§ 18](#18--ready-to-give-milestone-14-planned) | [14a](#14a-quiet-hours-and-at-in-utc) | — |
 | 14b | ⬜ Planned | [§ 18](#18--ready-to-give-milestone-14-planned) | [14b](#14b-setup-with-only-her-wi-fi) | — |
 | 14c | ⬜ Planned | [§ 18](#18--ready-to-give-milestone-14-planned) | [14c](#14c-the-dress-rehearsal) | — |
-| 15a | 🟡 Built: the operator listens through the Hat | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15a](#15a-sound-through-the-spk2-hat) | [#45](https://github.com/Joseph5105/Custom-Tamagotchi/pull/45) |
-| 15b | 🟡 Built: the device and live checks wait for the operator | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15b](#15b-voice-messages) | [#45](https://github.com/Joseph5105/Custom-Tamagotchi/pull/45) |
+| 15a | ✅ Done: clips and jingles play through the Hat, and the operator picked 12 kHz by ear (2026-12-26) | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15a](#15a-sound-through-the-spk2-hat) | [#45](https://github.com/Joseph5105/Custom-Tamagotchi/pull/45) |
+| 15b | ✅ Done: a recording from the operator's phone played on the Stick through the Hat (2026-12-26) | [§ 17](#17--messages-from-the-phone-milestone-13-planned-voice-in-milestone-15) | [15b](#15b-voice-messages) | [#45](https://github.com/Joseph5105/Custom-Tamagotchi/pull/45) |
 
 <a id="color-key"></a>
 
@@ -2045,13 +2045,13 @@ Optional, and stronger. These two keep the key away from anything but a release 
 
 ### 15a. Sound through the SPK2 Hat
 
-- [ ] Depends on: the Hat arriving, and 14b.
+- [x] Depends on: the Hat arriving (installed 2026-12-26). 14b turned out not to be needed first.
 - [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
 - [x] Edits: `main` turns the Hat on for good, new `adpcm` and `voice`, `tools/voice_encode.py`. The Hat can't be detected (Notes from 15a), so the gift always has it on, and without it the Stick is silent (the operator's call, in 15b).
-- [ ] Device: the Done-when row.
-- [ ] Review: the operator listens to a jingle and a clip through the Hat.
+- [x] Device: the Done-when row. On the Stick the three spike clips each played their full 4.9 s with `dry 0`, `loop_max` 28 to 29 ms, and `heap_min` 65,468 B.
+- [x] Review: the operator heard the clips through the Hat and chose 12 kHz (2026-12-26).
 
-**Notes from 15a (spike).** Built on `feat/m15-voice`. Nothing here has run on the Stick yet.
+**Notes from 15a (spike).** Built on `feat/m15-voice` (#45). Checked on the Stick on 2026-12-26, see the checklist above.
 
 - **The Hat is always on.** `cfg.external_speaker.hat_spk2 = true` in `setup()` makes `M5.Speaker` an I²S output on G25 (data), G26 (bit clock), and G0 (word select), at 48 kHz. The Hat has no I²C, so the firmware can't tell whether it is there. Every sound goes to the Hat, and the buzzer on G2 is never used. `src/sound.cpp` is unchanged, since it only calls `M5.Speaker`. So the Done-when row's old "with it off they play on the buzzer" couldn't hold: without the Hat the Stick is silent. The operator's call, in 15b: the gift always has the Hat, and the row says so now.
 - **The clip.** IMA ADPCM, mono, 4 bits a sample, in `include/adpcm.h`. A 12-byte header, little-endian: `magic` "IMA1", `rate` u32 (8,000 to 16,000 Hz), `samples` u32. Then blocks of Microsoft's IMA ADPCM layout (WAV format 0x11): sample 0 as i16, the step index as u8 (0 to 88), a zero byte, then a nibble for each later sample, two to a byte, the earlier in the low 4 bits. A whole block is 256 B and 505 samples. The last block holds the rest, 4 + m / 2 bytes for m samples. Each block starts from its own header, so a damaged block can't spread, and blocks decode in any order.
@@ -2076,11 +2076,11 @@ Optional, and stronger. These two keep the key away from anything but a release 
 - [x] Depends on: 15a. 13c's bubble and Read aren't built yet, so the voice's speech bubble and Listen stand on their own.
 - [x] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
 - [x] Edits: `messages` (`kind` 2 and the voice slot), new `src/voice_store.cpp`, `net` and `web_api` (the state's `voice` and `heard`), `data/app.js` and `data/index.html` (record, resample, preview, send, receipts), `anim` (Talk with the clip's loudness), `pet_screen` (the bubble and Listen), `main` (the chime, the check-in, the hook).
-- [ ] Device: `v` and `l` on the test build, with the recipe in verify-tamagotchi's `features/voice.md`.
-- [ ] Live: the Done-when row, with `voice_check.py` first.
-- [ ] Review: the operator records a message and hears it on the Stick.
+- [x] Device: `v` and `l` on the test build (2026-12-26). 29 chunks stored and 1 complete, `Voice: new`, then Listen played 4,964 ms with `dry 0` and `loop_max` 29 ms, and `heard=` matched. A reset kept the voice as heard. A second voice replaced it. A shot during play showed `scene=talk mouth=open`.
+- [x] Live: `voice_check.py` through EMQX as `phone`: delivered 5.5 s after the first chunk, heard, and a redelivery stored nothing (30 duplicates, 0 erased). Sent while the Stick slept (fast power), it arrived at the next timer check-in, all 30 chunks within 2 s, and the check-in ended at 5.8 s.
+- [x] Review: the operator recorded a 2.7 s message on the Pages URL from a phone. It arrived as 17 chunks, and Listen played it three times through the Hat with `dry 0` (2026-12-26). The voice came in while the screen was off, so it didn't chime, as designed.
 
-**Notes from 15b.** Built on `feat/m15-voice`. Nothing here has run on the Stick or on a phone yet. The design is in § 17 under "Voice".
+**Notes from 15b.** Built on `feat/m15-voice` (#45). Checked on the Stick, through EMQX, and from a phone on 2026-12-26, see the checklist above. The design is in § 17 under "Voice".
 
 - **Where it lives** (`include/messages.h`, `src/messages.cpp`). `Voices` is plain C++ like `Notes`, on the same `NoteFlash`, so `test_voices` runs it on a fake flash that can cut the power at any write or erase. `src/voice_store.cpp` gives it the partition's second 64 KB, and maps that 64 KB into memory once at boot, so a clip plays straight from flash with no 64 KB buffer. Writes and erases through `esp_partition_*` keep the mapping's cache in step, and Listen checks the CRC through the mapping before it plays.
 - **The slot at either end.** One region can't hold a 10.7 s voice and keep the old one whole while the new one comes in. Putting the new voice at the end the kept one isn't at keeps the old one for every voice up to 5.3 s, and for longer ones until the new voice's erases reach it. `test_voices` checks both, a power cut at every step, and that two whole voices after a cut keep the newer.
