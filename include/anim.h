@@ -46,4 +46,11 @@ Pose sceneAt(const Scene& s, uint32_t tMs, const Anchors& at);
 
 const Scene& actionScene(Action a);    // the scene an accepted action plays
 extern const Scene REFUSED;            // what any refused action plays: a red X and a shake of the head
+// Talk (milestone 15b): what the pet does while a voice clip plays, as long as it plays. It has no
+// props or beats: the kitten's face follows the clip, talkFace(voiceLevel()), and an egg rocks.
+extern const Scene TALK;
+// The mouth opens on a block of the clip at least this loud (blockLevel(), a mean magnitude). Clips
+// are scaled to a peak of -1 dBFS: speech then runs 1,500 to 8,600 a block, a pause under 800.
+constexpr uint16_t TALK_LOUD = 1500;
+Face talkFace(uint16_t level);
 Anchors kittenAnchors(uint8_t scale);  // the kitten drawn at `scale`, standing on PET_BOTTOM

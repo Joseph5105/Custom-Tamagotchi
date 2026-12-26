@@ -201,6 +201,11 @@ Pose sceneAt(const Scene& s, uint32_t tMs, const Anchors& at) {
 
 const Scene& actionScene(Action a) { return *ACTION_SCENES[static_cast<uint8_t>(a)]; }
 
+// Its length is no clip's: pet_screen plays it while voicePlaying() says so.
+constexpr Scene TALK = {"talk", UINT16_MAX, nullptr, 0, nullptr, 0};
+
+Face talkFace(uint16_t level) { return level >= TALK_LOUD ? Face::MouthOpen : Face::Normal; }
+
 Anchors kittenAnchors(uint8_t scale) {
   const int left = (SCREEN_W - CAT_W * scale) / 2;
   const int top = PET_BOTTOM - CAT_H * scale;

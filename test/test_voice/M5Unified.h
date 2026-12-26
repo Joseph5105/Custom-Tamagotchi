@@ -45,6 +45,11 @@ struct FakeSpeaker {
   bool rewritten = false;      // a buffer changed while the speaker held it
 
   size_t isPlaying(uint8_t) const { return slots.size(); }
+  void stop(uint8_t) {
+    slots.clear();
+    at = 0;
+    owed = 0;
+  }
   uint8_t getVolume() const { return 64; }
   bool playRaw(const int16_t* data, size_t n, uint32_t rate, bool, uint32_t, int, bool stop_current) {
     Request r{data, std::vector<int16_t>(data, data + n), rate, stop_current};

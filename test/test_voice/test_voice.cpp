@@ -5,6 +5,7 @@
 #include <unity.h>
 #include <vector>
 #include "../../src/voice.cpp"
+#include "anim.h"
 
 using Bytes = std::vector<uint8_t>;
 using Samples = std::vector<int16_t>;
@@ -131,6 +132,82 @@ void test_nothing_plays_after_done() {
   TEST_ASSERT_EQUAL(0, M5.Speaker.isPlaying(0));
 }
 
+// A clip of blocks that are silent (all 0) or loud (pinned near full scale), by hand: a silent block
+// starts at 0 with the smallest step, so every nibble 0 adds 7 >> 3 = 0. A loud one starts at 20,000
+// with the largest step, so nibble 0 adds 4,095 and the sample clamps at 32,767.
+static Bytes talkClip(const std::vector<bool>& loud) {
+  const uint32_t samples = loud.size() * ADPCM_BLOCK_SAMPLES;
+  Bytes b = {'I', 'M', 'A', '1'};
+  for (uint32_t v : {12000u, samples})
+    for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(v >> 8 * i));
+  for (bool l : loud) {
+    const uint8_t head[4] = {static_cast<uint8_t>(l ? 20000 & 0xFF : 0), static_cast<uint8_t>(l ? 20000 >> 8 : 0),
+                             static_cast<uint8_t>(l ? 88 : 0), 0};
+    b.insert(b.end(), head, head + 4);
+    b.insert(b.end(), ADPCM_BLOCK_BYTES - 4, 0);
+  }
+  return b;
+}
+
+// The Talk beat: while the speaker plays a loud block the mouth is open, and while it plays a silent
+// one it is shut. Checked against what the speaker has played, away from the blocks' edges.
+void test_the_mouth_opens_while_the_speaker_plays_a_loud_block() {
+  const std::vector<bool> loud = {false, false, true, true, true, false, false, false, true, false};
+  const Bytes clip = talkClip(loud);
+  voicePlay(clip.data(), clip.size());
+  int open = 0, shut = 0;
+  while (voicePlaying()) {
+    loopFor(1, 1);
+    const size_t at = M5.Speaker.played.size();
+    if (at == 0 || at % ADPCM_BLOCK_SAMPLES < 50 || at % ADPCM_BLOCK_SAMPLES > 455) continue;
+    const size_t block = at / ADPCM_BLOCK_SAMPLES;
+    if (block >= loud.size()) break;
+    const Face face = talkFace(voiceLevel());
+    TEST_ASSERT_EQUAL_MESSAGE(loud[block] ? Face::MouthOpen : Face::Normal, face, "the face for the block playing");
+    (loud[block] ? open : shut)++;
+  }
+  TEST_ASSERT_TRUE(open > 100 && shut > 100);
+  loopFor(200, 10);
+  TEST_ASSERT_FALSE(voicePlaying());
+  TEST_ASSERT_EQUAL(0, voiceLevel());
+}
+
+void test_block_levels_are_mean_magnitudes() {
+  const int16_t s[] = {-32768, 32767, 0, -2};
+  TEST_ASSERT_EQUAL(16384, blockLevel(s, 4));
+  TEST_ASSERT_EQUAL(0, blockLevel(s, 0));
+  TEST_ASSERT_EQUAL(32768, blockLevel(s, 1));
+}
+
+// voicePlays() says whether flash under the clip may change, and voiceStop() ends it at once: no
+// more samples are queued, it ends with ", stopped", and the next clip plays whole.
+void test_a_stop_queues_no_more_and_the_next_clip_plays_whole() {
+  const Bytes clip = makeClip(12000, 20, 7), next = makeClip(12000, 4, 8);
+  const uint8_t* p = clip.data();
+  TEST_ASSERT_FALSE(voicePlays(p, p + clip.size()));
+  voicePlay(p, clip.size());
+  TEST_ASSERT_TRUE(voicePlays(p + clip.size() - 1, p + clip.size() + 100));
+  TEST_ASSERT_TRUE(voicePlays(p - 100, p + 1));
+  TEST_ASSERT_FALSE(voicePlays(p + clip.size(), p + clip.size() + 100));
+  TEST_ASSERT_FALSE(voicePlays(p - 100, p));
+  loopFor(100, 20);
+  voiceStop();
+  TEST_ASSERT_EQUAL(1, linesWith("Voice: stopped"));
+  TEST_ASSERT_FALSE(voicePlays(p, p + clip.size()));
+  TEST_ASSERT_EQUAL(0, voiceLevel());
+  const size_t played = M5.Speaker.played.size();
+  loopFor(50, 10);
+  TEST_ASSERT_EQUAL(played, M5.Speaker.played.size());
+  TEST_ASSERT_TRUE(voicePlaying());  // its buffers outlive the stop a moment
+  loopFor(100, 10);
+  TEST_ASSERT_FALSE(voicePlaying());
+  TEST_ASSERT_EQUAL(1, linesWith(", stopped\n"));
+  M5.Speaker.played.clear();
+  voicePlay(next.data(), next.size());
+  loopFor(1000, 20);
+  assertPlayed(decoded(next));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_a_clip_plays_every_sample_once_in_order);
@@ -139,5 +216,8 @@ int main(int, char**) {
   RUN_TEST(test_a_new_clip_cuts_off_the_one_playing);
   RUN_TEST(test_bytes_that_are_not_a_clip_leave_the_clip_playing);
   RUN_TEST(test_nothing_plays_after_done);
+  RUN_TEST(test_the_mouth_opens_while_the_speaker_plays_a_loud_block);
+  RUN_TEST(test_block_levels_are_mean_magnitudes);
+  RUN_TEST(test_a_stop_queues_no_more_and_the_next_clip_plays_whole);
   return UNITY_END();
 }
