@@ -100,3 +100,9 @@ std::optional<PetState> decodeSave(const uint8_t* data, size_t size) {
   if (s.form > Form::Elder) return std::nullopt;
   return s;
 }
+
+SaveChoice chooseSave(const uint8_t* old, size_t oldSize, const uint8_t* cur, size_t curSize) {
+  if (std::optional<PetState> pet = decodeSave(old, oldSize)) return {pet, true, false};
+  std::optional<PetState> pet = decodeSave(cur, curSize);
+  return {pet, false, !pet && curSize > 0 && !old};
+}

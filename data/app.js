@@ -68,7 +68,7 @@ function show(pet) {
     return row;
   }));
   const notes = [];
-  if (pet.stage === "Egg") notes.push("It hatches 5 minutes after it was laid.");
+  if (pet.stage === "Egg") notes.push("It hatches 5 minutes after its first button press.");
   if (pet.asleep) notes.push("Asleep.");
   if (pet.sick) notes.push("Sick: give it medicine.");
   if (pet.poops) notes.push(`${pet.poops} poop${pet.poops > 1 ? "s" : ""}.`);
@@ -171,7 +171,7 @@ const link = {
   note: "",             // the last action's outcome, until the next state
   problem: "",
   fw: 0, fwnew: 0, fwfail: 0,  // the last state's firmware: running, found by its last check, rolled back
-  install: null,        // {version, step, at} while Install runs, step a key of INSTALL_STEPS
+  install: null,        // {version, step, retry, at} while Install runs, step a key of INSTALL_STEPS
   fwNote: "",           // why the last Install failed, until the next
 };
 
@@ -179,7 +179,8 @@ const link = {
 
 // The Stick installs only a version its own last check found, so Install asks it to check first,
 // unless its state already says it found that one. Then the Stick restarts, downloads, and
-// restarts into the new firmware, or back into the old one.
+// restarts into the new firmware, or back into the old one. Try again is Install for a version that
+// didn't start (fwfail): its install command says "retry", or the Stick refuses it.
 // Each step: what the page sends, what the row says, how long it waits, and what it says after.
 const INSTALLING = (v) => `Installing ${v}. The Stick restarts, downloads it, and restarts again, in about a minute.`;
 const INSTALL_STEPS = {
@@ -187,7 +188,7 @@ const INSTALL_STEPS = {
           waitMs: 90000,  // a check waits for the Stick's screen to dim, 30 s after a press
           say: (v) => `Asking the Stick to fetch ${v}…`,
           late: (v) => `The Stick couldn't fetch ${v}. Try again in a minute.`},
-  start: {command: (version) => ({cmd: "install", version}),
+  start: {command: (version, retry) => ({cmd: "install", version, ...(retry && {retry: true})}),
           waitMs: 30000,  // the Stick restarts at once, or refuses
           say: INSTALLING,
           late: () => "The Stick didn't start the install. It needs 50 % battery or USB power, and allows one try a minute."},
@@ -210,16 +211,16 @@ function loadManifest() {
     .finally(paint);
 }
 
-// The Firmware row: its line, and the Install button's state ("" hidden, "on", or "off").
+// The Firmware row: its line, and the button's state ("" hidden, "on", or "off") and label.
 function firmwareRow() {
   const offer = firmwareOffer(), name = versionName(offer), go = link.install;
-  const row = (detail, button = "") => ({text: `Firmware ${versionName(link.fw)}. ${detail}`, button});
+  const row = (detail, button = "", label = "Install") => ({text: `Firmware ${versionName(link.fw)}. ${detail}`, button, label});
   if (go) return row(INSTALL_STEPS[go.step].say(versionName(go.version)));
-  if (offer && link.fwfail === offer) return row(`${name} didn't start, so the Stick went back.`);
   if (offer > link.fw) {
-    const ready = link.phase === "up" && link.online === "1";
-    return row(`${link.fwNote}Update ${name} available.${ready ? "" : " Install when the Stick is online."}`,
-               ready ? "on" : "off");
+    const ready = link.phase === "up" && link.online === "1", failed = link.fwfail === offer;
+    const news = failed ? `${name} didn't start, so the Stick went back.` : `Update ${name} available.`;
+    const label = failed ? "Try again" : "Install";
+    return row(`${link.fwNote}${news}${ready ? "" : ` ${label} when the Stick is online.`}`, ready ? "on" : "off", label);
   }
   if (published === undefined) return row("Checking for updates…");
   if (published === null) return row("Can't check for updates.");
@@ -229,8 +230,9 @@ function firmwareRow() {
 function paintFirmware() {
   $("firmware").hidden = !link.fw;
   if (!link.fw) return;
-  const {text, button} = firmwareRow();
+  const {text, button, label} = firmwareRow();
   $("fwText").textContent = text;
+  $("install").textContent = label;
   $("install").hidden = !button;
   $("install").disabled = button !== "on";
 }
@@ -342,9 +344,9 @@ function startMqtt() {
     }, FIND_MS);
   }
 
-  function installStep(step, version) {
-    link.install = {version, step, at: Date.now()};
-    const command = INSTALL_STEPS[step].command?.(version);
+  function installStep(step, version, retry) {
+    link.install = {version, step, retry, at: Date.now()};
+    const command = INSTALL_STEPS[step].command?.(version, retry);
     if (!command) return;
     client.publish(topics.action, JSON.stringify(command), {qos: 1}, (err) => {
       if (!err) return;
@@ -364,20 +366,23 @@ function startMqtt() {
   }
 
   // Each state moves Install on: the check found the version, or the Stick came back from the restart.
+  // A retry starts with fwfail at its version, so only a state after the restart says it failed again.
   function installWatch() {
     const go = link.install;
     if (!go) return;
-    if (link.fw === go.version || link.fwfail === go.version) installEnd("");  // the row says which
+    const failed = link.fwfail === go.version && (!go.retry || go.back);
+    if (link.fw === go.version || failed) installEnd("");  // the row says which
     // A reconnect replays the retained state from before the restart, so wait for the Stick to be back.
     else if (go.step === "restart" && go.back) installEnd(`Couldn't install ${versionName(go.version)}. `);
-    else if (go.step === "check" && link.fwnew === go.version) installStep("start", go.version);
+    else if (go.step === "check" && link.fwnew === go.version) installStep("start", go.version, go.retry);
   }
 
   $("install").onclick = () => {
-    const offer = firmwareOffer();
-    if (!confirm(`The Stick will restart to install ${versionName(offer)}. Install?`)) return;
+    const offer = firmwareOffer(), name = versionName(offer), retry = link.fwfail === offer;
+    if (!confirm(retry ? `The Stick will restart to try ${name} again. Try again?`
+                       : `The Stick will restart to install ${name}. Install?`)) return;
     link.fwNote = "";
-    installStep(link.fwnew === offer ? "start" : "check", offer);
+    installStep(link.fwnew === offer ? "start" : "check", offer, retry);
     paint();
   };
 
@@ -400,7 +405,7 @@ function startMqtt() {
       const text = payload.toString();
       if (topic === topics.online) {
         link.online = text;
-        if (text === "0" && link.install?.step === "start") installStep("restart", link.install.version);
+        if (text === "0" && link.install?.step === "start") installStep("restart", link.install.version, link.install.retry);
         if (text === "1" && link.install?.step === "restart") link.install.back = true;
       }
       if (topic === topics.state && text) {

@@ -55,10 +55,11 @@ UpdateCheck updateCheckImage(const Manifest& m, uint32_t size, const uint8_t sha
 // `available`: what the last check found, 0 for none. `failed`: "fwfail", a version that was installed
 // and didn't start. `sinceInstallMs`: since the last install failed, at boot or before the
 // restart, UINT32_MAX for none. `pending`: this image hasn't marked itself valid, so the other slot is its
-// way back and must not be written.
+// way back and must not be written. `retry`: the command asked to install `failed` again, as the
+// page's Try again does. Every other refusal still holds.
 constexpr uint32_t UPDATE_INSTALL_EVERY_MS = 60000;
 const char* updateInstallRefusal(uint32_t want, uint32_t available, uint32_t failed, uint32_t sinceInstallMs,
-                                 bool pending);
+                                 bool pending, bool retry);
 
 // A new image marks itself valid once MQTT is up and has been for UPDATE_HEALTHY_AFTER_MS, with the
 // loop still running to ask, so a hang in its first minute online rolls it back as well. Each loop

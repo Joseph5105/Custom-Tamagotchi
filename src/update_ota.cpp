@@ -64,6 +64,7 @@ static UpdatePhase phase = UpdatePhase::Idle;
 static const char* problem = "";
 static bool checkWanted = false;
 static uint32_t installWanted = 0;  // the version to install, 0 for none
+static bool installRetry = false;   // its command said "retry": it may be the version that failed
 static uint32_t lastCheckMs = 0;
 static bool checkedOnce = false;
 static uint32_t available = 0;      // a newer signed version the last check found
@@ -277,6 +278,7 @@ bool updatePendingVerify() { return pendingVerify; }
 void updateCommand(const UpdateCommand& c) {
   if (c.kind == UpdateCommand::Install) {
     installWanted = c.version;
+    installRetry = c.retry;
   } else if (checkedOnce && millis() - lastCheckMs < CHECK_EVERY_MS) {
     Serial.println("Update: check skipped, one ran under a minute ago");
   } else {
@@ -311,11 +313,14 @@ void updateInstall() {
   installWanted = 0;
   problem = "";
   const uint32_t sinceMs = installedOnce ? millis() - lastInstallMs : UINT32_MAX;
-  if (const char* why = updateInstallRefusal(want, available, failed, sinceMs, pendingVerify)) return fail(why);
+  if (const char* why = updateInstallRefusal(want, available, failed, sinceMs, pendingVerify, installRetry)) {
+    return fail(why);
+  }
   if (!online()) return;
   if (!powerOnUsb() && M5.Power.getBatteryLevel() < BATTERY_MIN) return fail("battery low");
   saveNumber("fwget", want);
-  Serial.printf("Update: installing %lu after a restart\n", (unsigned long)want);
+  Serial.printf("Update: installing %lu after a restart%s\n", (unsigned long)want,
+                want == failed ? ", again after it didn't start" : "");
   updateScreenDraw("Restarting", -1);
   netPauseLink(true);
   Serial.flush();

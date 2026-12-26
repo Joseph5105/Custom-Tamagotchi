@@ -35,6 +35,7 @@ static uint32_t lastLoopMs = 0;  // when the last loop() began
 static uint32_t loopGapMs = 0;   // the longest time between two loops since the last [state]
 static bool checkingIn = false;  // a timer wake in Online, until its check-in ends
 static bool asked = false;       // the setup question showed in the last loop
+static bool held = false;        // a new egg still in its box: it lives no time (HELD_KEY)
 
 // What reaching each stage plays. Only a new pet is an Egg, and it is quiet.
 static const Note* const STAGE_JINGLES[] = {  // in Stage order
@@ -63,7 +64,7 @@ static void printState() {
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
                 " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s heap_block=%lu"
-                " upkey=%s fw=%u upd=%s notes=%u read=%08lx"
+                " upkey=%s fw=%u upd=%s notes=%u read=%08lx held=%d"
 #ifdef TAMA_TEST_HOOK
                 " scene=%s fps=%u"
 #endif
@@ -81,7 +82,7 @@ static void printState() {
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink(),
                 (unsigned long)ESP.getMaxAllocHeap(), UPDATE_KEY_IS_TEST ? "test" : "real",
                 FW_VERSION, UPDATE_PHASE_NAMES[static_cast<uint8_t>(updatePhase())], notesUnread(),
-                (unsigned long)notesReadId()
+                (unsigned long)notesReadId(), held
 #ifdef TAMA_TEST_HOOK
                 , scene ? scene->name : "none", displayFps()
 #endif
@@ -101,6 +102,28 @@ static void save(const char* why) {
 // The stage a lit screen last showed. RTC memory outlives deep sleep, so a stage the pet reached
 // during a dark timer wake is still news at the next lit boot. A power-off or reset forgets it.
 RTC_DATA_ATTR static uint8_t shownStage = 0xFF;
+
+// Time passes for the pet up to now: a minute at a time, or none of it while it is held.
+static void passTime() { held ? petHold(pet, clockNow()) : petCatchUp(pet, clockNow()); }
+
+// Every new pet is an egg held in its box until someone first touches it, so a week of shipping
+// doesn't hatch it and leave it uncared for. HELD_KEY is written before the egg, so a reset between
+// the two writes leaves a held egg, never one that ages.
+static void newEgg() {
+  held = true;
+  saveNumber(HELD_KEY, 1);
+  pet = petNew(clockNow());
+  Serial.println("Pet: new, held");
+}
+
+// The first press or phone action takes the egg out of its box. The pet is saved first, with its
+// last tick at now, so a reset between the two writes leaves it held, not living the held time.
+static void release(const char* by) {
+  save("release");
+  held = false;
+  saveNumber(HELD_KEY, 0);
+  Serial.printf("Pet: released by %s\n", by);
+}
 
 // The pet hatched or grew: say so, play its jingle, and save at once.
 static void grew(Stage was) {
@@ -152,13 +175,15 @@ void setup() {
                 t.year, t.month, t.day, t.hour, t.minute, t.second);
   if (saved) {
     pet = *saved;
-    petCatchUp(pet, clockNow());
-    Serial.printf("Pet: loaded, caught up %lu min\n", (unsigned long)(pet.ageMinutes - saved->ageMinutes));
+    held = loadNumber(HELD_KEY) != 0;
+    passTime();
+    Serial.printf("Pet: loaded%s, caught up %lu min\n", held ? ", held" : "",
+                  (unsigned long)(pet.ageMinutes - saved->ageMinutes));
   } else {
-    pet = petNew(clockNow());
-    Serial.println("Pet: new");
+    newEgg();
   }
   save("boot");
+  if (held && wake == Wake::Button) release("the wake");
   updateBoot();
 
   // The hourly timer wake lights the screen and beeps only when the pet needs care (section 11).
@@ -219,11 +244,13 @@ void loop() {
   if (in.unplugged) powerUnplugged();
 
   // Time passes a minute at a time, through the same catch-up as at boot.
-  // The test hook's t adds an hour, and m a minute.
+  // The test hook's t adds an hour, and m a minute, held or not, so recipes still hatch a new egg.
   const Stage was = pet.stage;
-  petCatchUp(pet, clockNow());
+  passTime();
   if (in.timeWarp) petTick(pet, 60);
   if (in.minuteWarp) petTick(pet, 1);
+  // Before power drops a press that only woke the screen: that press releases a held egg too.
+  if (held && (in.aClick || in.aHold || in.bPress || in.pwrClick)) release("a press");
 
   // Dim, screen off, and deep sleep when idle (section 11). A press that wakes the screen is
   // cleared from `in`, so it does nothing else. Sleeping leaves the screen, as a screen change
@@ -287,9 +314,8 @@ void loop() {
   // A change that isn't time passing (an action, Set clock, a new pet) is saved at once.
   const PetState before = pet;
   if (in.newPet) {
-    pet = petNew(clockNow());
+    newEgg();
     shownStage = static_cast<uint8_t>(pet.stage);
-    Serial.println("Pet: new");
   }
   if (in.webFeed) {
     static const char FEED[] = "{\"action\":\"feed\"}";
@@ -311,14 +337,24 @@ void loop() {
     for (;;) __asm__ __volatile__("nop");
   }
 #endif
-  if (in.updateInstall || in.updateInstallOther || in.updateInstallJoinFails) {
-    char install[48];
-    const int n = snprintf(install, sizeof(install), "{\"cmd\":\"install\",\"version\":%lu}",
-                           (unsigned long)updateFirmware().available + (in.updateInstallOther ? 100 : 0));
+  if (in.updateInstall || in.updateInstallOther || in.updateInstallJoinFails || in.updateInstallRetry) {
+    char install[64];
+    const int n = snprintf(install, sizeof(install), "{\"cmd\":\"install\",\"version\":%lu%s}",
+                           (unsigned long)updateFirmware().available + (in.updateInstallOther ? 100 : 0),
+                           in.updateInstallRetry ? ",\"retry\":true" : "");
     netMqttMessage(install, n);
   }
 #ifdef TAMA_TEST_HOOK
   if (in.updateTiming) updateTimingAtBoot();
+  if (in.saveFromNewer) {
+    save("hook");
+    const bool ok = testSaveVersion("pet", PET_VERSION + 1);
+    Serial.printf("Test: pet %s v%u\n", ok ? "saved as" : "not saved as", PET_VERSION + 1);
+  }
+  if (in.oldReadable) {
+    const bool ok = testSaveVersion("petold", PET_VERSION);
+    Serial.printf("Test: petold %s v%u\n", ok ? "saved as" : "missing, not saved as", PET_VERSION);
+  }
 #endif
   if (in.readNote) notesReadNewest();
   if (in.mqttFeed) {
@@ -335,7 +371,10 @@ void loop() {
   // A web action is a button press: the same petApply(), jingle, and save as A on the bar.
   // It waits in the queue while a scene plays.
   if (!petScene(now)) {
-    if (std::optional<Action> action = netNextAction()) petAct(*action, now);
+    if (std::optional<Action> action = netNextAction()) {
+      if (held) release("the phone");
+      petAct(*action, now);
+    }
   }
 
   // The only place the screen changes. Nothing draws while the screen is off.

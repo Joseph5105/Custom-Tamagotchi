@@ -254,10 +254,10 @@ bool HealthClock::healthy(bool mqttUp, uint32_t nowMs) {
 }
 
 const char* updateInstallRefusal(uint32_t want, uint32_t available, uint32_t failed, uint32_t sinceInstallMs,
-                                 bool pending) {
+                                 bool pending, bool retry) {
   if (pending) return "not marked valid yet";
   if (sinceInstallMs < UPDATE_INSTALL_EVERY_MS) return "one install a minute";
-  if (want == failed) return "already failed";
+  if (want == failed && !retry) return "already failed";
   if (want != available) return "not the version checked";
   return nullptr;
 }

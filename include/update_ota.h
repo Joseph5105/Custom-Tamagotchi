@@ -33,8 +33,9 @@ bool updateCheckWanted();
 bool updateInstallWanted();
 // Blocks the loop, and drops the MQTT link first, so one TLS session runs at a time.
 void updateCheck();
-// Refuses a version other than the last check's, one that already failed, a second install within
-// a minute, and any while this image is pending verify. Otherwise restarts to install at boot.
+// Refuses a version other than the last check's, one that already failed unless the command said
+// "retry", a second install within a minute, and any while this image is pending verify, and on
+// battery under 50 %. Otherwise restarts to install at boot.
 void updateInstall();
 
 UpdatePhase updatePhase();

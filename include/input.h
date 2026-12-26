@@ -20,12 +20,15 @@ struct InputEvents {
   bool updateCheck;   // test hook only: {"cmd":"check"} on tama/<id>/action, without the broker
   bool updateInstall; // test hook only: {"cmd":"install"} for the version the last check found
   bool updateInstallOther; // test hook only: {"cmd":"install"} for a version the last check didn't find
+  bool updateInstallRetry; // test hook only: updateInstall with "retry":true, as the page's Try again
   bool updateTiming;  // test hook only: restart, then time a real github.io download (updateTimingAtBoot())
   bool sleepNow;      // test hook only: deep sleep now, even while a new firmware is pending verify
   bool updateInstallJoinFails; // test hook only: updateInstall, and the boot join's first try fails
   bool hang;          // test hook only: the loop hangs, busy, forever
   bool slowLookup;    // test hook only: the next DNS lookup takes 21 s more (watched_tls.h)
   bool readNote;  // test hook only: mark the newest unread note read
+  bool saveFromNewer; // test hook only: the pet's save becomes version 3, which this firmware can't read
+  bool oldReadable;   // test hook only: petold becomes version 2, which this firmware reads
   bool yes;       // test hook only: A at the setup question
   bool no;        // test hook only: B at the setup question
 };

@@ -27,7 +27,21 @@ void   saveText(const char* key, const char* text);
 uint32_t loadNumber(const char* key);
 void     saveNumber(const char* key, uint32_t value);
 
+// The number 1 while the pet is a new egg still held in its box, so it lives no time until the
+// first press or phone action (ARCHITECTURE.md section 10). Not in PetState, so the save keeps its
+// version and a firmware before the held egg still reads it.
+constexpr char HELD_KEY[] = "held";
+
 enum class SaveResult : uint8_t { Unchanged, Written, Failed };
 
-std::optional<PetState> loadPet();          // empty: no save, or one that is damaged or unknown
+// Empty: no save, or one that is damaged or unknown. A save this firmware can't read is first
+// copied to "petold", unless petold holds one already. A petold this firmware reads comes back
+// instead of "pet": it is written as "pet", not held, and petold is removed.
+std::optional<PetState> loadPet();
 SaveResult              savePet(const PetState& s);  // key "pet". Writes only when it changed
+
+#ifdef TAMA_TEST_HOOK
+// Test hooks X and O: rewrites the version byte of the save under `key` ("pet" or "petold") and
+// its CRC, as a firmware of that save version would have written it. false: no such save.
+bool testSaveVersion(const char* key, uint8_t version);
+#endif

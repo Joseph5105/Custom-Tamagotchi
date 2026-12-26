@@ -204,6 +204,82 @@ static void test_a_blob_of_the_wrong_size_means_no_save() {
   TEST_ASSERT_FALSE(decodeSave(longer, 0).has_value());
 }
 
+// ---- Boot's choice between "pet" and "petold" (ARCHITECTURE.md section 10)
+
+// The save a newer firmware would write: a version byte this one doesn't know, with a valid CRC.
+static SaveBlob newerSave(const PetState& s) {
+  PetState newer = s;
+  newer.version = PET_VERSION + 1;
+  return encodeSave(newer);
+}
+
+static void test_a_readable_save_loads_and_nothing_is_kept_or_restored() {
+  const SaveBlob cur = encodeSave(knownPet());
+  SaveChoice c = chooseSave(nullptr, 0, cur.data(), cur.size());
+  TEST_ASSERT_TRUE(c.pet && *c.pet == knownPet() && !c.restore && !c.keep);
+  const SaveBlob old = newerSave(knownPet());  // a petold this firmware can't read waits
+  c = chooseSave(old.data(), old.size(), cur.data(), cur.size());
+  TEST_ASSERT_TRUE(c.pet && *c.pet == knownPet() && !c.restore && !c.keep);
+}
+
+static void test_no_save_is_a_new_egg_and_nothing_is_kept() {
+  const SaveChoice c = chooseSave(nullptr, 0, nullptr, 0);
+  TEST_ASSERT_TRUE(!c.pet && !c.restore && !c.keep);
+}
+
+static void test_a_save_this_firmware_cant_read_is_kept_in_petold() {
+  const SaveBlob newer = newerSave(knownPet());
+  uint8_t badCrc[SAVE_SIZE], longer[SAVE_SIZE + 2] = {};
+  memcpy(badCrc, KNOWN_BLOB, SAVE_SIZE);
+  badCrc[SAVE_SIZE - 1] ^= 1;
+  memcpy(longer, KNOWN_BLOB, SAVE_SIZE);
+  const struct { const uint8_t* bytes; size_t size; } unreadable[] = {
+    {newer.data(), newer.size()}, {badCrc, SAVE_SIZE}, {KNOWN_BLOB, SAVE_SIZE - 1}, {longer, sizeof(longer)}};
+  for (auto cur : unreadable) {
+    const SaveChoice c = chooseSave(nullptr, 0, cur.bytes, cur.size);
+    TEST_ASSERT_TRUE(!c.pet && c.keep && !c.restore);
+  }
+  // A key that read as 0 bytes (longer than storage reads) has nothing to keep
+  const SaveChoice c = chooseSave(nullptr, 0, longer, 0);
+  TEST_ASSERT_TRUE(!c.pet && !c.keep && !c.restore);
+}
+
+static void test_a_petold_already_kept_is_never_overwritten() {
+  const SaveBlob old = newerSave(knownPet());
+  PetState other = knownPet();
+  other.ageMinutes = 7;
+  const SaveBlob cur = newerSave(other);
+  const SaveChoice c = chooseSave(old.data(), old.size(), cur.data(), cur.size());
+  TEST_ASSERT_TRUE(!c.pet && !c.keep && !c.restore);
+}
+
+static void test_a_petold_this_firmware_reads_comes_back_instead_of_the_egg() {
+  const SaveBlob old = encodeSave(knownPet());
+  const SaveBlob egg = encodeSave(petNew(1797200000));
+  SaveChoice c = chooseSave(old.data(), old.size(), egg.data(), egg.size());
+  TEST_ASSERT_TRUE(c.pet && *c.pet == knownPet() && c.restore && !c.keep);
+  c = chooseSave(old.data(), old.size(), nullptr, 0);
+  TEST_ASSERT_TRUE(c.pet && *c.pet == knownPet() && c.restore && !c.keep);
+  c = chooseSave(V1_BLOB, SAVE_V1_SIZE, egg.data(), egg.size());
+  TEST_ASSERT_TRUE(c.pet && c.restore && !c.keep);
+  TEST_ASSERT_EQUAL_STRING("Child", stageName(c.pet->stage));
+}
+
+// A rollback's whole trip: the older firmware keeps the newer save's bytes, and a firmware that reads
+// that version brings back the same pet. Here the version byte is set back, as the test hook's O does.
+static void test_the_kept_bytes_bring_back_the_same_pet() {
+  const SaveBlob newer = newerSave(knownPet());
+  TEST_ASSERT_TRUE(chooseSave(nullptr, 0, newer.data(), newer.size()).keep);
+  SaveBlob kept = newer;
+  kept[4] = PET_VERSION;
+  const uint16_t crc = crc16(kept.data(), SAVE_SIZE - 2);
+  kept[SAVE_SIZE - 2] = crc;
+  kept[SAVE_SIZE - 1] = crc >> 8;
+  const SaveBlob egg = encodeSave(petNew(1797200000));
+  const SaveChoice c = chooseSave(kept.data(), kept.size(), egg.data(), egg.size());
+  TEST_ASSERT_TRUE(c.pet && *c.pet == knownPet() && c.restore);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_crc16_gives_the_standard_check_value);
@@ -217,5 +293,11 @@ int main() {
   RUN_TEST(test_an_unknown_version_means_no_save);
   RUN_TEST(test_a_stage_or_form_past_the_last_one_means_no_save);
   RUN_TEST(test_a_blob_of_the_wrong_size_means_no_save);
+  RUN_TEST(test_a_readable_save_loads_and_nothing_is_kept_or_restored);
+  RUN_TEST(test_no_save_is_a_new_egg_and_nothing_is_kept);
+  RUN_TEST(test_a_save_this_firmware_cant_read_is_kept_in_petold);
+  RUN_TEST(test_a_petold_already_kept_is_never_overwritten);
+  RUN_TEST(test_a_petold_this_firmware_reads_comes_back_instead_of_the_egg);
+  RUN_TEST(test_the_kept_bytes_bring_back_the_same_pet);
   return UNITY_END();
 }

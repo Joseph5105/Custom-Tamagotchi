@@ -259,8 +259,8 @@ static int message(const char* topic, const uint8_t* payload, size_t size) {
   const Posted p = mqttAction(queue, topics, topic, payload, size);
   if (p.command) {
     command = p.command;
-    Serial.printf("MQTT: %d %s %lu\n", p.status, p.command->kind == UpdateCommand::Install ? "install" : "check",
-                  (unsigned long)p.command->version);
+    Serial.printf("MQTT: %d %s %lu%s\n", p.status, p.command->kind == UpdateCommand::Install ? "install" : "check",
+                  (unsigned long)p.command->version, p.command->retry ? " retry" : "");
     return p.status;
   }
   Serial.printf("MQTT: %d %s\n", p.status, p.action ? actionKey(*p.action) : "-");
