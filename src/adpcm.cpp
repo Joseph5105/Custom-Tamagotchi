@@ -39,12 +39,16 @@ uint64_t clipBytes(uint32_t samples) {
   return CLIP_HEADER + uint64_t(samples / ADPCM_BLOCK_SAMPLES) * ADPCM_BLOCK_BYTES + (last ? 4 + last / 2 : 0);
 }
 
-std::optional<Clip> parseClip(const uint8_t* bytes, size_t n) {
+std::optional<uint64_t> clipLength(const uint8_t* bytes, size_t n) {
   if (n < CLIP_HEADER || get32(bytes) != CLIP_MAGIC) return std::nullopt;
-  const Clip clip = {get32(bytes + 4), get32(bytes + 8), bytes + CLIP_HEADER};
-  if (clip.rate < CLIP_RATE_MIN || clip.rate > CLIP_RATE_MAX) return std::nullopt;
-  if (clip.samples == 0 || clipBytes(clip.samples) != n) return std::nullopt;
-  return clip;
+  const uint32_t rate = get32(bytes + 4), samples = get32(bytes + 8);
+  if (rate < CLIP_RATE_MIN || rate > CLIP_RATE_MAX || samples == 0) return std::nullopt;
+  return clipBytes(samples);
+}
+
+std::optional<Clip> parseClip(const uint8_t* bytes, size_t n) {
+  if (clipLength(bytes, n) != n) return std::nullopt;
+  return Clip{get32(bytes + 4), get32(bytes + 8), bytes + CLIP_HEADER};
 }
 
 uint32_t clipBlockCount(const Clip& clip) {
@@ -64,4 +68,11 @@ size_t clipDecodeBlock(const Clip& clip, uint32_t block, int16_t* out) {
     out[i] = nextSample(predictor, index, (i & 1) ? byte & 0x0F : byte >> 4);
   }
   return count;
+}
+
+uint16_t blockLevel(const int16_t* samples, size_t n) {
+  if (n == 0) return 0;
+  uint64_t sum = 0;
+  for (size_t i = 0; i < n; ++i) sum += samples[i] < 0 ? -int32_t(samples[i]) : samples[i];
+  return static_cast<uint16_t>(sum / n);
 }

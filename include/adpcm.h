@@ -30,8 +30,12 @@ struct Clip {
 
 uint64_t clipBytes(uint32_t samples);  // a clip's whole size, header included
 
-// A clip, or nothing when the magic, the rate (CLIP_RATE_MIN to CLIP_RATE_MAX), a sample count of
-// 0, or a size other than clipBytes(samples) says it isn't one.
+// The whole size a clip's header gives, clipBytes(samples), from its first n bytes. Nothing when
+// they are under CLIP_HEADER, or the magic, the rate (CLIP_RATE_MIN to CLIP_RATE_MAX), or a sample
+// count of 0 says it isn't a clip's header. A voice's chunk 0 carries only the clip's start.
+std::optional<uint64_t> clipLength(const uint8_t* bytes, size_t n);
+
+// A clip, or nothing when clipLength() refuses its header, or its size isn't the one its header gives.
 std::optional<Clip> parseClip(const uint8_t* bytes, size_t n);
 
 uint32_t clipBlockCount(const Clip& clip);
@@ -40,3 +44,7 @@ uint32_t clipBlockCount(const Clip& clip);
 // ADPCM_BLOCK_SAMPLES. Returns how many samples it wrote. Each block starts afresh from its own
 // header, so blocks decode in any order.
 size_t clipDecodeBlock(const Clip& clip, uint32_t block, int16_t* out);
+
+// How loud n samples are: the mean of their magnitudes, 0 to 32,768. The Talk beat opens the
+// kitten's mouth on a loud block (anim.h, talkFace()).
+uint16_t blockLevel(const int16_t* samples, size_t n);
