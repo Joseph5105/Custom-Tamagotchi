@@ -4,10 +4,12 @@
 #include "anim.h"
 #include "display.h"
 #include "input.h"
+#include "messages.h"
 #include "pet.h"
 #include "screen.h"
 #include "sound.h"
 #include "sprites.h"
+#include "voice.h"
 
 constexpr int SCALE = 4;                  // the grown kitten: each sprite pixel = 4x4 screen pixels
 constexpr int SPR_W = CAT_W * SCALE;      // 128
@@ -26,8 +28,11 @@ constexpr int ICON_PX = ICON_SIZE * ICON_SCALE;  // 20
 constexpr int CUE_TOP = 4;
 constexpr int POOP_TOP = 210;
 
-// Action bar along the bottom: the selected icon's name over a row of icons
+// Action bar along the bottom: the selected icon's name over a row of icons, at most BAR_CELLS of
+// them. With more items shown, the row slides so the selected one is always in it.
 constexpr int BAR_H = 38;
+constexpr int BAR_CELLS = 6;
+static_assert(SCREEN_W / BAR_CELLS >= ICON_PX + 2, "six icons fit across, each in its own cell");
 constexpr uint32_t BAR_TIMEOUT_MS = 5000;
 constexpr uint16_t BAR_BG = lgfx::color565(15, 18, 32);
 constexpr uint16_t SEL_BG = lgfx::color565(70, 55, 30);
@@ -73,19 +78,22 @@ static const Note* const ACTION_JINGLES[] = {  // in Action order
 static_assert(sizeof(ACTION_JINGLES) / sizeof(ACTION_JINGLES[0]) == static_cast<int>(Action::Medicine) + 1,
               "one jingle per Action");
 
-// A bar item does a pet action, or opens the Stats screen when it has none.
+// A bar item does a pet action, plays the kept voice message, or opens the Stats screen.
+enum class Item : uint8_t { Act, Listen, Stats };
 struct BarItem {
   const uint8_t (*icon)[ICON_SIZE];
-  std::optional<Action> action;
+  Item item;
+  Action action;  // for Act only
 };
 
 static const BarItem BAR[] = {
-  {ICON_FEED,     Action::Feed},
-  {ICON_PLAY,     Action::Play},
-  {ICON_CLEAN,    Action::Clean},
-  {ICON_SLEEP,    Action::Sleep},     // a toggle: Wake while the pet sleeps
-  {ICON_MEDICINE, Action::Medicine},  // shown only while the pet is sick
-  {ICON_STATS,    std::nullopt},
+  {ICON_FEED,     Item::Act, Action::Feed},
+  {ICON_PLAY,     Item::Act, Action::Play},
+  {ICON_CLEAN,    Item::Act, Action::Clean},
+  {ICON_SLEEP,    Item::Act, Action::Sleep},     // a toggle: Wake while the pet sleeps
+  {ICON_MEDICINE, Item::Act, Action::Medicine},  // shown only while the pet is sick
+  {ICON_VOICE,    Item::Listen, {}},             // shown only while a voice message is kept
+  {ICON_STATS,    Item::Stats, {}},
 };
 constexpr int NUM_BAR = sizeof(BAR) / sizeof(BAR[0]);
 
@@ -101,25 +109,37 @@ static bool wasAnimating = false;
 static const Scene* scene = nullptr;      // the last scene started, which plays for its ms from sceneStart
 static uint32_t sceneStart = 0;
 static bool onScreen = false;             // from enter() to exit(): an action can start its scene
+static Face talkShown = Face::Normal;     // the face Talk last drew
+static bool talking = false;              // Talk played since the last idle loop
+static uint32_t keptShown = 0;            // the voice kept, and whether it waited, when last drawn
+static bool waitingShown = false;
 
 // Action bar state
 static bool barShown = false;
 static int selected = 0;                  // index into BAR, kept while hidden so B reopens on the last icon
 static uint32_t barInputAt = 0;           // last show or B press, for the timeout
 
-// What A on item i does now. The Sleep item sends Wake while the pet sleeps.
+// The action A on item i does now, if it is an Act. The Sleep item sends Wake while the pet sleeps.
 static std::optional<Action> itemAction(int i) {
+  if (BAR[i].item != Item::Act) return std::nullopt;
   if (BAR[i].action == Action::Sleep && pet.asleep) return Action::Wake;
   return BAR[i].action;
 }
 
 // The name on screen and in the serial lines
 static const char* itemName(int i) {
-  std::optional<Action> a = itemAction(i);
-  return a ? actionName(*a) : "Stats";
+  switch (BAR[i].item) {
+    case Item::Act:    return actionName(*itemAction(i));
+    case Item::Listen: return "Listen";
+    case Item::Stats:  return "Stats";
+  }
+  return "?";
 }
 
-static bool itemShown(int i) { return BAR[i].action != Action::Medicine || pet.sick; }
+static bool itemShown(int i) {
+  if (BAR[i].item == Item::Listen) return voicesKept() != 0;
+  return BAR[i].item != Item::Act || BAR[i].action != Action::Medicine || pet.sick;
+}
 
 static int nextShown(int i) {
   do i = (i + 1) % NUM_BAR; while (!itemShown(i));
@@ -177,16 +197,22 @@ static void drawProp(const PropAt& p) {
 
 static void drawBar() {
   const int top = canvas.height() - BAR_H;
-  int shown = 0;
-  for (int i = 0; i < NUM_BAR; i++) shown += itemShown(i);
-  const int cellW = canvas.width() / shown;     // 27 for five icons, 22 for six
-  int x = (canvas.width() - cellW * shown) / 2;
+  int shown[NUM_BAR], n = 0, at = 0;  // the items shown, and where the selected one is among them
+  for (int i = 0; i < NUM_BAR; i++) {
+    if (!itemShown(i)) continue;
+    if (i == selected) at = n;
+    shown[n++] = i;
+  }
+  const int cells = std::min(n, BAR_CELLS);
+  const int first = std::max(0, at - (cells - 1));
+  const int cellW = canvas.width() / cells;     // 27 for five icons, 22 for six
+  int x = (canvas.width() - cellW * cells) / 2;
   canvas.fillRect(0, top, canvas.width(), BAR_H, BAR_BG);
   canvas.setTextSize(1);
   canvas.setTextColor(ACCENT);
   canvas.drawCenterString(itemName(selected), canvas.width() / 2, top + 3);
-  for (int i = 0; i < NUM_BAR; i++) {
-    if (!itemShown(i)) continue;
+  for (int k = first; k < first + cells; k++) {
+    const int i = shown[k];
     const int iconX = x + (cellW - ICON_PX) / 2;
     if (i == selected) {
       canvas.fillRoundRect(iconX - 2, top + 12, ICON_PX + 4, ICON_PX + 4, 3, SEL_BG);
@@ -212,6 +238,11 @@ static void drawCondition() {
   cue(pet.sick, ICON_MEDICINE);
   if (pet.asleep) drawIcon(ICON_SLEEP, canvas.width() - 4 - ICON_PX, CUE_TOP);
   for (int i = 0; i < pet.poops; i++) drawIcon(ICON_POOP, 4 + i * (ICON_PX + 4), POOP_TOP);
+  // A voice message waits: the bubble bobs at the right of the poops' row, which never reaches it.
+  static_assert(4 + MAX_POOPS * (ICON_PX + 4) <= SCREEN_W - 4 - ICON_PX, "the bubble clears the poops");
+  if (voicesWaiting()) drawIcon(ICON_VOICE, canvas.width() - 4 - ICON_PX, POOP_TOP - (bobUp ? 0 : 2));
+  keptShown = voicesKept();
+  waitingShown = voicesWaiting();
 }
 
 #ifdef TAMA_TEST_HOOK
@@ -235,12 +266,32 @@ static void noteShot(uint32_t at, const Pose& pose) {
 #endif
 
 const Scene* petScene(uint32_t nowMs) {
+  if (voicePlaying()) return &TALK;
   return scene && nowMs - sceneStart < scene->ms ? scene : nullptr;
 }
 
+// An egg has no mouth: it rocks this far right on a loud block instead.
+constexpr int EGG_ROCK_PX = 3;
+
 static void redraw(uint32_t now) {
   const uint8_t restDim = pet.asleep ? DIM_MAX : 0;
-  if (petScene(now)) {
+  const Scene* playing = petScene(now);
+  if (playing == &TALK) {
+    const uint16_t level = voiceLevel();
+    talkShown = talkFace(level);
+    canvas.fillScreen(BG_DIM[restDim]);
+    drawCondition();
+    if (pet.form == Form::Egg) {
+      drawPet(talkShown == Face::MouthOpen ? EGG_ROCK_PX : 0, PET_BOTTOM, false, Face::Normal);
+    } else {
+      drawPet(0, PET_BOTTOM, pet.asleep, talkShown);  // asleep, it talks in its sleep
+    }
+#ifdef TAMA_TEST_HOOK
+    static char fields[32];
+    snprintf(fields, sizeof(fields), " mouth=%s level=%u", talkShown == Face::MouthOpen ? "open" : "shut", level);
+    displayNoteScene(TALK.name, fields);
+#endif
+  } else if (playing) {
     const Look& look = LOOKS[static_cast<uint8_t>(pet.form)];
     const uint32_t at = now - sceneStart;
     const Pose pose = sceneAt(*scene, at, kittenAnchors(look.scale));
@@ -285,6 +336,10 @@ void petAct(Action a, uint32_t nowMs) {
   Serial.printf("Action: %s\n", actionName(a));
 }
 
+void petListen(uint32_t) {
+  if (!voicesListen()) soundTone(300, 150);  // low buzz: none to play, or it reads wrong
+}
+
 const char* petBarName() {
   return barShown ? itemName(selected) : "hidden";
 }
@@ -304,16 +359,23 @@ static void petEnter() {
 static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
   if (in.aHold) return ScreenId::Settings;  // hold A (1 s), with or without the bar. exit() ends a scene
 
-  // A scene redraws every loop and drops short presses. The bob and the blink wait for it.
-  if (petScene(now)) {
-    if (barShown && now - barInputAt >= BAR_TIMEOUT_MS) hideBar("timeout");
-    redraw(now);
+  // A scene redraws every loop and drops short presses. The bob and the blink wait for it. Talk
+  // redraws only when the face changes, so the loop stays quick for the voice it plays.
+  if (const Scene* playing = petScene(now)) {
+    talking = talking || playing == &TALK;
+    bool dirty = playing != &TALK || talkFace(voiceLevel()) != talkShown;
+    if (barShown && now - barInputAt >= BAR_TIMEOUT_MS) {
+      hideBar("timeout");
+      dirty = true;
+    }
+    if (dirty) redraw(now);
     return ScreenId::Pet;
   }
 
   bool dirty = false;
-  if (scene) {
+  if (scene || talking) {
     scene = nullptr;
+    talking = false;
     lastBob = now;  // the bob's pause for the scene is no gap in it
     dirty = true;
   }
@@ -342,9 +404,9 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
       Serial.printf("Bar: %s\n", itemName(selected));
       dirty = true;
     } else if (in.aClick) {               // A: do the selected item
-      std::optional<Action> action = itemAction(selected);
-      if (!action) return ScreenId::Stats;  // exit() hides the bar
-      petAct(*action, now);
+      if (BAR[selected].item == Item::Stats) return ScreenId::Stats;  // exit() hides the bar
+      if (BAR[selected].item == Item::Listen) petListen(now);
+      else petAct(*itemAction(selected), now);
       hideBar("action");
       dirty = true;
     } else if (in.pwrClick) {
@@ -362,6 +424,9 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
     soundTone(1200, 30);
     Serial.println("Bar: show");
     dirty = true;
+  } else if (in.aClick && voicesWaiting()) {  // A while a voice message waits: listen to it
+    petListen(now);
+    dirty = true;
   } else if (in.aClick) {                 // A (front), short press: hop with a happy chirp
     soundTone(2000, 80);
     hopUntil = now + 200;
@@ -370,6 +435,12 @@ static ScreenId petUpdate(const InputEvents& in, uint32_t now) {
   } else if (in.pwrClick) {               // PWR (left side): little squeak
     soundTone(3000, 60);
     Serial.println("BtnPWR: squeak");
+  }
+
+  // A voice message came, went, or was heard: the bubble and the bar's Listen follow it
+  if (voicesKept() != keptShown || voicesWaiting() != waitingShown) {
+    if (barShown && !itemShown(selected)) selected = nextShown(selected);  // Listen left with the voice
+    dirty = true;
   }
 
   // Redraw when a hop or blink starts or ends

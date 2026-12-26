@@ -31,6 +31,9 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `T` | update timing | streams the first 1,371,328 bytes of `mozilla.github.io/pdf.js/build/pdf.worker.mjs` through the Pages roots into the other slot, then throws them away: `Update: timing <n> of 1371328 B from mozilla.github.io in <ms> ms, heap_min <bytes>, block <bytes>` |
 | `r` | read a note | marks the newest unread note read, as 13c's Read will (13b). Prints `Notes: read, read=<id>, notes=<unread>`, or `Notes: none to read` |
 | `V` `J` `Z` `H` `L` | scene and test keys | see `features/README.md` |
+| `v` | voice message | feeds the 12 kHz spike clip to the MQTT message handler as a voice message, one chunk a loop, as the broker would (15b): 30 `Msg: <took>, voice chunk <i> of <id>, ...` lines, then `Voice: new <id>, chime`. See [`features/voice.md`](features/voice.md) |
+| `l` | listen | plays the kept voice and marks it heard, as A does while its bubble shows: `Voice: play ...`, `Voice: listen <id>, heard=<id>`, then `Voice: done ...`. With none kept, `Voice: none to listen` |
+| `1` `2` `3` | voice spike | plays 15a's spike clip, one phrase at 8, 12 and 16 kHz, through the SPK2 Hat at the volume setting: `Voice: play <rate> Hz, <samples> samples, <ms> ms, <bytes> B, vol <0-255>`, then `Voice: done <rate> Hz, <ms> ms after play, loop_max <ms> ms, dry <n>`. `dry` above 0 is a gap you can hear. A new key cuts off the clip playing (ARCHITECTURE.md, Notes from 15a) |
 | `s` | screenshot | prints the canvas as the last loop drew it, between `[shot begin] w=135 h=240 scene=<name\|none> t=<ms>` and `[shot end] crc=<8 hex digits>`. A scene frame's header adds `at=<ms into the scene> props=<prop>:<x>,<y>/...`. `tools/shot.py` turns it into a PNG. Use drive.py's `shot:` step |
 
 `[state]` fields added in M5: `epoch=` is the clock's time (local time counted as Unix seconds), `clock=rtc` when that time came from the RTC and `millis` when the RTC had none, `last=` is the pet's `lastTickEpoch`, and `board=` is `M5.getBoard()` (4 is M5StickCPlus).
@@ -54,6 +57,8 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 `[state]` fields added in 13b: `notes=` (unread notes kept) and `read=` (the newest read note's id, 8 hex digits, `00000000` for none), after `upkey=`. Both builds print them. Boot prints `Notes: <k> kept, <u> unread, loaded in <ms> ms`, and each chunk on `tama/<id>/msg` a `Msg:` line. See [`features/messages.md`](features/messages.md).
 
 `[state]` field added by the 2026-12-22 scan: `held=<0|1>`, after `read=`. 1 while the pet is a new egg still in its box, which lives no real time. Both builds print it.
+
+`[state]` fields added in 15b: `voice=` (the kept voice message's id, 8 hex digits, `00000000` for none) and `heard=` (the same id once she has listened, else `00000000`), after `held=`. Both builds print them, and `scene=talk` while a voice plays. Boot prints `Voice: kept <id>, heard|unheard, <n> B, loaded in <ms> ms` or `Voice: none kept, ...`. See [`features/voice.md`](features/voice.md).
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.
 
@@ -133,6 +138,13 @@ Notes from the phone (13b) have a script too, in the MQTT venv above. It sends n
 
 ```bash
 .claude/mqtt-venv/bin/python .claude/skills/verify-tamagotchi/scripts/msg_check.py
+```
+
+Voice messages (15b) have two more. `voice_check.py`, in the MQTT venv, sends a clip with the `phone` login as the page does and watches the retained state for `voice` and `heard`. `--port` adds the Stick's lines and presses `l`. `voice_page_check.py` runs the page's recorder in headless Chrome with a fake microphone, with no Stick, broker, or secrets. See [`features/voice.md`](features/voice.md).
+
+```bash
+.claude/mqtt-venv/bin/python .claude/skills/verify-tamagotchi/scripts/voice_check.py [--clip F] [--port P] [--heard-wait S]
+<python with playwright> .claude/skills/verify-tamagotchi/scripts/voice_page_check.py
 ```
 
 The page online (10c) has a script that needs no Stick. A fake Stick on the real broker publishes a pet and answers actions, and headless Chrome runs the page at its GitHub Pages URL, served from this checkout. It reads `.claude/online.env` too, and its venv adds Playwright. See [`features/online-page.md`](features/online-page.md).
