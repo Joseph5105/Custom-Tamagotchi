@@ -94,7 +94,7 @@ class Log:
         self.f = open(path, "a")
         host = env["BROKER_HOST"]
         self.secrets = [(host, "<host>"), (host.split(".")[0], "<id>")]
-        self.secrets += [(env[k], "********") for k in ("STICK_PASS", "PHONE_PASS") if env.get(k)]
+        self.secrets += [(env[k], "********") for k in ("STICK_PASS", "PHONE_PASS", "HER_PASS") if env.get(k)]
         self.t0 = time.time()
 
     def hide(self, text):
