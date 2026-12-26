@@ -16,6 +16,7 @@
 #include "storage.h"
 #include "update_key.h"
 #include "update_ota.h"
+#include "voice.h"
 #ifdef TAMA_TEST_HOOK
 #include "update.h"
 #include "watched_tls.h"
@@ -157,6 +158,9 @@ static void updateSelfTest() {
 void setup() {
   const Wake wake = powerBoot();                // before M5.begin(): a timer wake stays dark
   auto cfg = M5.config();
+  // The SPK2 Hat: M5.Speaker plays through its I2S amplifier (G25 data, G26 clock, G0 word select)
+  // and not the buzzer. The Hat can't be detected, so it is always chosen (Notes from 15a).
+  cfg.external_speaker.hat_spk2 = true;
   M5.begin(cfg);
   Serial.begin(115200);
   Serial.printf("Firmware: %s (%u)\n", FW_VERSION_NAME, FW_VERSION);
@@ -236,6 +240,7 @@ void loop() {
 
   M5.update();
   soundUpdate();
+  voiceUpdate();
   netUpdate();
   InputEvents in = readInput();
   uint32_t now = millis();
