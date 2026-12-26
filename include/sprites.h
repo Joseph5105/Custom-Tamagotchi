@@ -269,6 +269,21 @@ const uint8_t ICON_POOP[ICON_SIZE][ICON_SIZE] = {
   {0,11,11,11,11,11,11,11,11,0}, // .PPPPPPPP.
 };
 
+// A voice message (15b): a speech bubble with a sound wave in it. It waits on the pet screen while
+// she hasn't listened, and it is the bar's Listen.
+const uint8_t ICON_VOICE[ICON_SIZE][ICON_SIZE] = {
+  {0,1,1,1,1,1,1,1,1,0},  // .WWWWWWWW.
+  {1,6,6,6,6,6,6,6,6,1},  // WBBBBBBBBW
+  {1,6,6,6,2,6,6,6,6,1},  // WBBBKBBBBW
+  {1,6,2,6,2,6,2,6,6,1},  // WBKBKBKBBW
+  {1,6,2,6,2,6,2,6,2,1},  // WBKBKBKBKW
+  {1,6,2,6,2,6,2,6,6,1},  // WBKBKBKBBW
+  {1,6,6,6,2,6,6,6,6,1},  // WBBBKBBBBW
+  {0,1,6,1,1,1,1,1,1,0},  // .WBWWWWWW.
+  {0,1,6,1,0,0,0,0,0,0},  // .WBW......
+  {0,1,1,0,0,0,0,0,0,0},  // .WW.......
+};
+
 // Scene props, drawn x3 centered on their point: the same format, with PROP_PALETTE.
 // The fish's blue, and each key color below it, is in no other palette, so a screenshot can find
 // the prop by its color. Each key color's box is centered on its sprite.

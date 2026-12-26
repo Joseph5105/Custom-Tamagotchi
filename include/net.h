@@ -65,6 +65,8 @@ bool     netSetupShown();              // false for each new setup until netSetu
 void     netSetupAnswer(bool save);    // A saves it, B throws it away. Either way RAM forgets it
 // A message on tama/<id>/action with this payload, as if the broker sent it (the test hook's q).
 int netMqttMessage(const char* payload, size_t size);
+// A message on tama/<id>/msg, a note's or a voice's chunk, as if the broker sent it (the test hook's v).
+int netMsg(const uint8_t* payload, size_t size);
 
 // The wait after `failures` failed tries in a row, for a Wi-Fi join and for the broker alike:
 // 15 s, then 30 s, doubling up to 10 min.

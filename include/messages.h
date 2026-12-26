@@ -1,21 +1,25 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <optional>
 #include <variant>
 
-// Notes from the phone (ARCHITECTURE.md section 17): the chunk parser, the reassembly, and the note
-// slots in the first 64 KB of the spiffs partition. Plain C++ with no M5 or Arduino include, so
-// pio test -e native tests it. src/note_store.cpp gives it the partition on the Stick.
+// Notes and voice messages from the phone (ARCHITECTURE.md section 17): the chunk parsers, the
+// reassembly, the note slots in the first 64 KB of the spiffs partition, and the voice in the second.
+// Plain C++ with no M5 or Arduino include, so pio test -e native tests it. src/note_store.cpp and
+// src/voice_store.cpp give them the partition on the Stick.
 
 // One MQTT message on tama/<id>/msg: a 12-byte header, little-endian, then the chunk's bytes.
 //   0 kind u8 | 1 count u8 | 2 index u16 | 4 id u32 | 8 crc32 u32
-// id is never 0, since the state's `read` uses 0 for none: 13c's page starts ids at 1. crc32 is the IEEE CRC-32 (zlib's) of the whole message, the same in every chunk. Every chunk but
-// the last carries CHUNK_DATA_MAX bytes, and the last the rest.
+// id is never 0, since the state's `read`, `voice` and `heard` use 0 for none: 13c's page starts
+// note ids at 1, and 15b's draws a voice's at random. crc32 is the IEEE CRC-32 (zlib's) of the whole
+// message, the same in every chunk. Every chunk but the last carries CHUNK_DATA_MAX bytes, and the
+// last the rest.
 constexpr size_t CHUNK_HEADER = 12;
 constexpr size_t CHUNK_DATA_MAX = 1024;
 constexpr size_t CHUNK_MAX = CHUNK_HEADER + CHUNK_DATA_MAX;
 
-enum class MsgKind : uint8_t { Note = 1, Voice = 2 };  // only notes until M15
+enum class MsgKind : uint8_t { Note = 1, Voice = 2 };
 
 // A note: a 127 x 96 picture, 8-bit indexed. 256 colors in RGB565 (512 B), then a byte per pixel.
 constexpr size_t NOTE_W = 127, NOTE_H = 96;
@@ -41,8 +45,8 @@ enum class Took : uint8_t {
   Duplicate,    // a chunk already written, or one of a note already kept
   TooShort,     // under CHUNK_HEADER bytes
   TooLong,      // over CHUNK_MAX bytes
-  BadKind,      // not a note
-  BadCount,     // not NOTE_CHUNKS
+  BadKind,      // not the kind the parser takes
+  BadCount,     // a note's not NOTE_CHUNKS, a voice's 0 or over VOICE_CHUNKS_MAX, or not its clip's
   BadIndex,     // not under count
   BadSize,      // not the size its index must have
   BadId,        // id 0
@@ -51,18 +55,23 @@ enum class Took : uint8_t {
   BadCrc,       // every chunk in, and the CRC differs: dropped, and its slot stays free
   FlashFailed,  // the partition refused an erase, a write or a read: the note in progress is dropped
   Throttled,    // a chunk 0 over the start limit (START_BURST, START_EVERY_MS): refused before any erase
+  BadClip,      // a voice's chunk 0 that doesn't start with a clip's header, or a clip over VOICE_CLIP_MAX
 };
 const char* tookName(Took t);  // "stored", "complete", "duplicate", "too short", ...
 
-// One chunk on its own: the header and its size. TooShort to BadId, or the chunk.
+// One chunk of a note on its own: the header and its size. TooShort to BadId, or the chunk.
 std::variant<MsgChunk, Took> parseChunk(const uint8_t* bytes, size_t n);
+
+// Chunk `index` of a message of `n` bytes, header and all, into `out` (CHUNK_MAX bytes). Returns its
+// size. The test hook's v sends a voice through it, as the page would.
+size_t msgChunk(MsgKind kind, const uint8_t* bytes, size_t n, uint32_t id, uint16_t index, uint8_t* out);
 
 // The notes' part of the spiffs partition. NOR flash: an erase sets whole 4 KB sectors to 0xFF,
 // and a write can only clear bits.
 constexpr size_t SECTOR = 4096;
 constexpr uint8_t SLOTS = 4;
 constexpr size_t SLOT_BYTES = 16 * 1024;
-constexpr size_t NOTES_BYTES = SLOTS * SLOT_BYTES;  // 64 KB. M15's voice takes the next 64 KB
+constexpr size_t NOTES_BYTES = SLOTS * SLOT_BYTES;  // 64 KB. The voice takes the next 64 KB
 // At most 3 notes are kept, so a note always comes into a slot that holds none. The oldest goes
 // only when a new note completes, so a note cut off or refused costs no kept note. A note needs 4
 // sectors, and the 64 KB holds 16, so there is no room for a 4th kept note beside a slot to come into.
@@ -103,6 +112,17 @@ constexpr uint32_t NOTE_IDLE_MS = 120000;
 // which adds at most 4 starts an hour on battery.
 constexpr uint8_t START_BURST = 4;
 constexpr uint32_t START_EVERY_MS = 5 * 60 * 1000;
+
+// The start limit: START_BURST starts at once, then one more every START_EVERY_MS. It lives in RAM,
+// so a reset or a deep sleep fills it again. Notes and the voice each keep their own.
+class StartLimit {
+ public:
+  bool take(uint32_t ms);  // uses one start, if one is left
+
+ private:
+  uint8_t starts_ = START_BURST;  // starts left
+  uint32_t fromMs_ = 0;           // the ms the next start is counted from
+};
 
 // The slots and the notes coming in. One writer: net's MQTT callback and main, both in the loop.
 class Notes {
@@ -150,7 +170,6 @@ class Notes {
   static_assert(NOTE_CHUNKS <= 32, "Assembly::got holds a bit per chunk");
   static_assert(SLOT_BYTES / SECTOR <= 8, "Assembly::erased holds a bit per sector");
 
-  bool mayStart(uint32_t ms);  // takes one of the start limit's starts, if one is left
   void dropOldest();
 
   NoteFlash& flash_;
@@ -158,8 +177,81 @@ class Notes {
   Assembly assemblies_[ASSEMBLIES]{};
   uint32_t takes_ = 0;
   uint8_t next_ = 0;                 // the slot to try first for the next note
-  uint8_t starts_ = START_BURST;     // starts left
-  uint32_t startsMs_ = 0;            // the ms the next start is counted from
+  StartLimit starts_;
+};
+
+// A voice message (milestone 15b): a clip (include/adpcm.h) sent as chunks of kind 2, CHUNK_DATA_MAX
+// bytes in every chunk but the last, which carries the rest. Chunk 0's bytes start with the clip's own
+// header, so chunk 0 gives the clip's length, and with it the count and the last chunk's size.
+constexpr size_t VOICE_BYTES = 64 * 1024;                     // the spiffs partition's second 64 KB
+constexpr uint8_t VOICE_SECTORS = VOICE_BYTES / SECTOR;       // 16
+constexpr size_t VOICE_CLIP_MAX = VOICE_BYTES - SLOT_HEADER;  // 65,504 B: 10.77 s at 12 kHz
+constexpr uint8_t VOICE_CHUNKS_MAX = (VOICE_CLIP_MAX + CHUNK_DATA_MAX - 1) / CHUNK_DATA_MAX;  // 64
+constexpr uint32_t VOICE_MAGIC = 0x43494F56;                  // "VOIC"
+// A voice's chunks come back to back, 64 at most. A check-in (main) stays awake past its note window
+// while each comes within this of the last, up to its hard cap.
+constexpr uint32_t VOICE_FLOW_MS = 5000;
+
+// One chunk of a voice on its own. TooShort, TooLong, BadKind, BadCount (0 or over VOICE_CHUNKS_MAX),
+// BadIndex, BadSize (a chunk but the last short of CHUNK_DATA_MAX, or an empty last one), BadId, or
+// the chunk. Voices::take() checks the count and the last chunk's size against the clip.
+std::variant<MsgChunk, Took> parseVoiceChunk(const uint8_t* bytes, size_t n);
+
+// The voice region holds one kept voice and one coming in. Each voice lies at one end of the region,
+// its slot header (as a note's: 32 bytes, VOICE_MAGIC, kind 2, `read` for heard) in its first
+// sector, then the clip. A new voice goes at the other end from the kept one: the top when the kept
+// one starts at sector 0, else the bottom. So two voices that fit side by side (5.4 s each at 12 kHz)
+// never touch, and the kept one goes only when the new one completes, the new header written first and
+// magic last, as a note's. A new voice too long to fit beside the kept one reaches into its sectors:
+// the kept one goes at the first erase that reaches it, never before. One writer, in the loop.
+class Voices {
+ public:
+  explicit Voices(NoteFlash& flash) : flash_(flash) {}  // flash's 0 is the voice region's first byte
+  // Reads the header at each sector's start. A voice is kept only when its header is whole and its
+  // bytes match its CRC. Two kept, from a power cut as a voice completed: the newer stays.
+  void load();
+  // A chunk from tama/<id>/msg of kind 2. `at` and `ms` as for Notes::take(). A voice starts at its
+  // chunk 0, within the start limit, and the rest come in any order. A chunk 0 with another id drops
+  // the voice coming in.
+  Took take(const uint8_t* bytes, size_t n, uint32_t at, uint32_t ms);
+  uint32_t keptId() const;   // the kept voice's id, 0 for none
+  uint32_t heardId() const;  // the kept voice's id once she listened to it, else 0
+  bool assembling(uint32_t ms) const;  // a voice has chunks in, some missing, and isn't idle (NOTE_IDLE_MS)
+  bool flowing(uint32_t ms) const;     // one has, and its last chunk came under VOICE_FLOW_MS ago
+  bool markHeard();  // marks the kept voice heard. False when none is kept or the write failed
+
+  struct Where {
+    uint32_t at;      // the clip's first byte in the region
+    uint32_t length;  // the clip's bytes
+  };
+  std::optional<Where> kept() const;
+
+ private:
+  struct Kept {
+    bool on;
+    bool heard;
+    uint8_t first, sectors;  // the sectors it lies in
+    uint32_t seq, id, crc, length;
+  };
+  struct Assembly {
+    bool active;
+    uint8_t first, count;
+    uint32_t id, crc, length;
+    uint64_t got;      // bit i: chunk i is written
+    uint16_t erased;   // bit s: the region's sector s is erased for this voice
+    uint32_t heardMs;  // take()'s ms when a chunk last came
+  };
+  static_assert(VOICE_CHUNKS_MAX <= 64, "Assembly::got holds a bit per chunk");
+  static_assert(VOICE_SECTORS <= 16, "Assembly::erased holds a bit per sector");
+
+  bool eraseSector(uint8_t sector);  // drops the kept voice first if it lies there
+  void dropKept();
+
+  NoteFlash& flash_;
+  Kept kept_{};
+  Assembly a_{};
+  uint32_t seq_ = 0;  // the highest seq in flash
+  StartLimit starts_;
 };
 
 // On the Stick (src/note_store.cpp): one Notes on the spiffs partition, which must start at
@@ -170,3 +262,16 @@ uint8_t notesUnread();
 uint32_t notesReadId();
 bool notesAssembling();
 bool notesReadNewest();
+
+// On the Stick (src/voice_store.cpp): one Voices on the spiffs partition's second 64 KB, mapped into
+// memory so the kept clip plays straight from flash. Each call logs to serial.
+void voicesBegin();                               // finds the partition, loads, and maps it. Off if it can't
+Took voicesTake(const uint8_t* bytes, size_t n);  // with clockNow(), and the time the flash took
+uint32_t voicesKept();     // Voices::keptId()
+uint32_t voicesHeard();    // Voices::heardId()
+bool voicesWaiting();      // a voice is kept, and she hasn't listened to it
+bool voicesAssembling();
+bool voicesFlowing();
+// Plays the kept voice through voicePlay() and marks it heard. False, with a Voice: line, when none
+// is kept, its bytes don't match its CRC, or voicePlay() refuses it.
+bool voicesListen();

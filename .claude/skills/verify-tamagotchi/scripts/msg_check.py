@@ -16,8 +16,8 @@ from .claude/online.env and never prints them, nor the Stick's id (online_check.
     loop_ms <= 400, heap_min >= 61,440, and heap_block no lower than before the note. heap_block is
     42,996 B with MQTT up on main's build too (13b's notes), so it isn't held to 61,440
   - survives-reset: after a reset, Notes: loaded keeps it and [state] shows the same notes
-  - refused: a truncated chunk, a voice chunk, a wrong count, a wrong size, id 0, and a note whose CRC
-    is wrong are each dropped, and notes= doesn't change
+  - refused: a truncated chunk, a chunk of kind 3 (no such kind: 2 is a voice, voice_check.py), a
+    wrong count, a wrong size, id 0, and a note whose CRC is wrong are each dropped, and notes= doesn't change
   - cut-off: a reset while a note's chunks are still coming in. After the boot the note is not kept,
     the notes kept before are, the pet loads, and each chunk the broker delivers again is an orphan
   - read: the hook's r marks the newest note read. [state] read= is its id, notes= goes down, the
@@ -177,7 +177,7 @@ def main():
             before = state(s)
             good = chunks(note_bytes(2), random.getrandbits(32))
             cases = [("too short", [good[0][:5]]),
-                     ("bad kind", [chunks(note_bytes(2), 7, kind=2)[0]]),
+                     ("bad kind", [chunks(note_bytes(2), 7, kind=3)[0]]),
                      ("bad count", [chunks(note_bytes(2), 8, count=14)[0]]),
                      ("bad size", [good[3][:-1]]),
                      ("bad id", [chunks(note_bytes(2), 0)[0]])]

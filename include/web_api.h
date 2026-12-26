@@ -88,13 +88,21 @@ struct Firmware {
   bool operator==(const Firmware&) const = default;
 };
 
+// What the phone sent and what became of it (ARCHITECTURE.md section 17), for the state. Ids are the
+// page's, 0 for none.
+struct Inbox {
+  uint8_t notes;   // unread notes kept
+  uint32_t read;   // the newest read note's id
+  uint32_t voice;  // the kept voice's id
+  uint32_t heard;  // the kept voice's id once she listened to it
+  bool operator==(const Inbox&) const = default;
+};
+
 // What the Stick publishes on tama/<id>/state: petJson() with "fw", then "fwnew" and "fwfail" when
-// set, then "at", the Stick's clock, "notes", the unread notes, and "read", the newest read note's
-// id (0 for none), added at the end (sections 16 and 17). Returns the length written, or 0 if it
-// didn't fit in `cap`.
-constexpr size_t STATE_JSON_MAX = PET_JSON_MAX + 96;
-size_t stateJson(const PetState& s, const Firmware& fw, uint32_t at, uint8_t notes, uint32_t read, char* out,
-                 size_t cap);
+// set, then "at", the Stick's clock, then the inbox: "notes", "read", "voice" and "heard", added at
+// the end (sections 16 and 17). Returns the length written, or 0 if it didn't fit in `cap`.
+constexpr size_t STATE_JSON_MAX = PET_JSON_MAX + 136;
+size_t stateJson(const PetState& s, const Firmware& fw, uint32_t at, const Inbox& inbox, char* out, size_t cap);
 
 // A message from the broker. Only tama/<id>/action carries actions and firmware commands. A
 // payload over ACTION_BODY_MAX gets 413, a firmware command 202 with `command`, and anything else

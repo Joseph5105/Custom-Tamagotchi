@@ -234,15 +234,15 @@ Topics topicsFor(const char* id) {
   return t;
 }
 
-size_t stateJson(const PetState& s, const Firmware& fw, uint32_t at, uint8_t notes, uint32_t read, char* out,
-                 size_t cap) {
+size_t stateJson(const PetState& s, const Firmware& fw, uint32_t at, const Inbox& inbox, char* out, size_t cap) {
   const size_t pet = petJson(s, out, cap);
   if (pet == 0) return 0;
   Writer w{out, cap, pet - 1};  // over petJson's closing brace
   w.add(",\"fw\":%lu", (unsigned long)fw.running);
   if (fw.available) w.add(",\"fwnew\":%lu", (unsigned long)fw.available);
   if (fw.failed) w.add(",\"fwfail\":%lu", (unsigned long)fw.failed);
-  w.add(",\"at\":%lu,\"notes\":%u,\"read\":%lu}", (unsigned long)at, notes, (unsigned long)read);
+  w.add(",\"at\":%lu,\"notes\":%u,\"read\":%lu,\"voice\":%lu,\"heard\":%lu}", (unsigned long)at, inbox.notes,
+        (unsigned long)inbox.read, (unsigned long)inbox.voice, (unsigned long)inbox.heard);
   return w.fits ? w.used : 0;
 }
 
