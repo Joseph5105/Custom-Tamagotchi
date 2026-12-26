@@ -10,23 +10,25 @@ A diagnostic of main at `6280aa8`, made on 2026-12-26. Every finding was checked
 
 **Overall:** none of these can kill the pet. B1 can lose the save in a rare case. The rest lose a message or an action, or show something stale on the page.
 
-| # | Bug | Severity | Area |
-|---|---|---|---|
-| B1 | A boot-time NVS wipe loses the pet | Medium | Firmware, storage |
-| B2 | Actions past the queue's 4 are acked, then dropped | Low | Firmware, MQTT |
-| B3 | An oversized QoS 1 message is never acked, so it comes back forever | Low | Firmware, MQTT |
-| B4 | An install restart abandons a note or voice that is arriving | Low | Firmware, update |
-| B5 | Deep sleep can cut off a voice that is arriving | Low | Firmware, power |
-| B6 | A failed state publish counts as sent | Low | Firmware, MQTT |
-| B7 | The Stick ignores failed subscribes | Low | Firmware, MQTT |
-| B8 | The page ignores a refused subscribe and waits forever | Low | Page |
-| B9 | A new login keeps the old Stick's topics | Low | Page |
-| B10 | The microphone stays on if the recorder fails to start | Low | Page |
-| B11 | A state without a `can` list freezes the buttons | Low | Page |
-| B12 | The search verdict can replace "Lost the broker" | Low | Page |
-| B13 | Overlapping polls can show an older state | Low | Page |
-| B14 | `decodeSave` doesn't range-check stats and poops | Low | Firmware, storage |
-| B15 | The `scene-feed` device check runs 61 ms against a 60 ms budget | Low | Test |
+| # | Bug | Severity | Area | Status |
+|---|---|---|---|---|
+| B1 | A boot-time NVS wipe loses the pet | Medium | Firmware, storage | Fixed #50 (device: mirror survives a crash; wipe test not run) |
+| B2 | Actions past the queue's 4 are acked, then dropped | Low | Firmware, MQTT | Fixed #48 (device: 6th action resent at reconnect) |
+| B3 | An oversized QoS 1 message is never acked, so it comes back forever | Low | Firmware, MQTT | Fixed #48 (unit test) |
+| B4 | An install restart abandons a note or voice that is arriving | Low | Firmware, update | Fixed #50 (unit test; needs a published release to see on device) |
+| B5 | Deep sleep can cut off a voice that is arriving | Low | Firmware, power | Fixed #50 (device: sleep waited 6 s for the voice) |
+| B6 | A failed state publish counts as sent | Low | Firmware, MQTT | Fixed #48 |
+| B7 | The Stick ignores failed subscribes | Low | Firmware, MQTT | Fixed #48 (write failures; a SUBACK refusal is still unseen) |
+| B8 | The page ignores a refused subscribe and waits forever | Low | Page | Fixed #49 |
+| B9 | A new login keeps the old Stick's topics | Low | Page | Fixed #49 |
+| B10 | The microphone stays on if the recorder fails to start | Low | Page | Fixed #49 |
+| B11 | A state without a `can` list freezes the buttons | Low | Page | Fixed #49 |
+| B12 | The search verdict can replace "Lost the broker" | Low | Page | Fixed #49 |
+| B13 | Overlapping polls can show an older state | Low | Page | Fixed #49 |
+| B14 | `decodeSave` doesn't range-check stats and poops | Low | Firmware, storage | Fixed #50 |
+| B15 | The `scene-feed` device check runs 61 ms against a 60 ms budget | Low | Test | Open |
+| B16 | Listen right after a wake stutters while MQTT connects | Low | Firmware, voice | Open |
+| B17 | The first action holds about 9 KB of heap for good, so update checks run near 60 KB | Low | Firmware, memory | Open |
 
 ## B1. A boot-time NVS wipe loses the pet
 
@@ -120,3 +122,15 @@ A diagnostic of main at `6280aa8`, made on 2026-12-26. Every finding was checked
 - **Where:** `.claude/skills/verify-tamagotchi/scripts/regress.py`, the `scene-feed` check.
 - **What happens:** the slowest loop during the feed scene measures 61 ms, 3 runs out of 3, on main as well as on the #44 branch, so it predates that work. No one has seen a visible stutter. The cause is unknown.
 - **Fix:** find out which draw the extra millisecond comes from before changing the budget.
+
+## B16. Listen right after a wake stutters while MQTT connects
+
+- **Where:** the loop during the broker's TLS connect, and `voice` playback.
+- **What happens:** pressing A just after a timer wake played the voice while MQTT was connecting. The loop blocked for 1,514 ms and the audio ran dry twice. Seen once on the Stick during the B5 run (2026-12-26). When MQTT is already up, playback is clean (`dry 0`).
+- **Fix:** don't start a connect while a voice is playing, or wait to play until the link settles.
+
+## B17. The first action holds about 9 KB of heap for good
+
+- **Where:** unknown. Something allocated on the first action or scene.
+- **What happens:** on main's own build, heap after a reconnect is 91 KB until the first action. After it, the heap stays at 82 KB, and an update check's lowest point falls from 66 to 70 KB to about 60 KB. With #48's extra root certificate it reaches 54 to 60 KB. Every handshake still succeeded, and the update download itself runs after a reboot with about 135 KB. It isn't a leak: the number holds steady after the first drop.
+- **Fix:** find the allocation (a heap trace around the first action) and free it, or make it static.

@@ -6,16 +6,16 @@ A diagnostic of main at `6280aa8`, made on 2026-12-26. Three read-only reviews c
 
 | # | Risk | Severity | Status |
 |---|---|---|---|
-| R1 | A page login can leave a retained action that replays at every check-in | Medium | Tested |
-| R2 | A page login can take over the Stick's MQTT session | Medium | Plausible |
-| R3 | A boot-time NVS wipe resets the update floor | Medium | Confirmed in source |
-| R4 | One pinned root per service: a CA change ends updates until a USB flash | Low | Plausible |
-| R5 | The release build trusts a cache and unhashed packages before signing | Low | Confirmed in workflow |
-| R6 | Two workflows leave the git token on disk | Low | Confirmed |
-| R7 | The signing key may not be limited to tag runs | Low | Depends on repo settings |
-| R8 | A page login can make the Stick check and install updates | Low | Accepted by design |
-| R9 | A crafted voice clip can plant a second voice header | Low | Plausible |
-| R10 | `online_check.py` doesn't mask `HER_PASS` | Low | Plausible |
+| R1 | A page login can leave a retained action that replays at every check-in | Medium | Fixed #48 (device: "retained, dropped") |
+| R2 | A page login can take over the Stick's MQTT session | Medium | Open: an EMQX setting |
+| R3 | A boot-time NVS wipe resets the update floor | Medium | Fixed #50 (platform pin check) |
+| R4 | One pinned root per service: a CA change ends updates until a USB flash | Low | Fixed #48 (device: TLS to Pages and broker) |
+| R5 | The release build trusts a cache and unhashed packages before signing | Low | Done, not pushed: needs the workflow scope |
+| R6 | Two workflows leave the git token on disk | Low | Done, not pushed: needs the workflow scope |
+| R7 | The signing key may not be limited to tag runs | Low | Open: a GitHub setting |
+| R8 | A page login can make the Stick check and install updates | Low | Accepted |
+| R9 | A crafted voice clip can plant a second voice header | Low | Fixed #50 |
+| R10 | `online_check.py` doesn't mask `HER_PASS` | Low | Fixed #49 |
 
 ## R1. Retained actions replay at every check-in
 
