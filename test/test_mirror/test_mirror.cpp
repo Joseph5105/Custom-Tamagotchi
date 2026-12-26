@@ -1,5 +1,6 @@
 // Native unit tests for the save mirror (include/save_mirror.h, ARCHITECTURE.md section 10):
 // pio test -e native. On the fake NOR flash of test_messages, which starts full of old bytes.
+#include <stdio.h>
 #include <string.h>
 #include <unity.h>
 #include <vector>
