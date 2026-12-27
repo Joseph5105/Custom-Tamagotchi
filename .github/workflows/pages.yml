@@ -42,6 +42,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check the pinned mqtt.min.js
         run: echo "$MQTT_JS_SHA256  web/mqtt.min.js" | sha256sum --check --strict
