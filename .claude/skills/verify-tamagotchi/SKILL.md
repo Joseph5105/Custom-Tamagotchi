@@ -58,6 +58,8 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 
 `[state]` field added by the 2026-12-22 scan: `held=<0|1>`, after `read=`. 1 while the pet is a new egg still in its box, which lives no real time. Both builds print it.
 
+`[state]` field added with the Language setting: `lang=<en|zh>`, after `heard=`. Both builds print it. A on Settings' Language entry prints `Settings: lang=<en|zh>`, and every screen draws in that language. See [`features/settings.md`](features/settings.md).
+
 `[state]` fields added in 15b: `voice=` (the kept voice message's id, 8 hex digits, `00000000` for none) and `heard=` (the same id once she has listened, else `00000000`), after `held=`. Both builds print them, and `scene=talk` while a voice plays. Boot prints `Voice: kept <id>, heard|unheard, <n> B, loaded in <ms> ms` or `Voice: none kept, ...`. See [`features/voice.md`](features/voice.md).
 
 Each accepted char echoes `[hook] <c>`. The firmware handles one char per loop, so `send:bbb` is three separate presses. The default `m5stick-c` build compiles none of this.

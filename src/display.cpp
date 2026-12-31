@@ -1,6 +1,28 @@
 #include "display.h"
+#include "font_zh.h"
+#include "settings.h"
 
 M5Canvas canvas(&M5.Display);
+
+static const lgfx::U8g2font ZH_12(FONT_ZH_12_DATA);
+static const lgfx::U8g2font ZH_16(FONT_ZH_16_DATA);
+
+void useFont(Text size, Lang lang, lgfx::LovyanGFX& to) {
+  const bool large = size == Text::Large;
+  if (lang == Lang::En) {
+    to.setFont(&fonts::Font0);
+    to.setTextSize(large ? 2 : 1);
+  } else {
+    to.setFont(large ? &ZH_16 : &ZH_12);
+    to.setTextSize(1);
+  }
+}
+
+void useFont(Text size, lgfx::LovyanGFX& to) { useFont(size, settings.lang, to); }
+
+int smallH(Lang lang) { return lang == Lang::En ? 8 : 12; }
+
+int smallH() { return smallH(settings.lang); }
 
 void displayBegin() {
   M5.Display.setRotation(0);  // portrait (tall): 135 x 240. Use 2 if upside down

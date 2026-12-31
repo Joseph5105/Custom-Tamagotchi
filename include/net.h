@@ -41,9 +41,17 @@ const char* netNewPassword();
 const char* netIp();        // the Stick's address, or "none"
 int         netStations();  // Local: phones and laptops joined right now
 const char* netHome();      // Online: the home Wi-Fi's name, "" when none is saved
-const char* netStatus();    // Online: "not set up", "joining", "joined" or "retry in 25 s"
-const char* netProblem();   // Online: why the last join failed ("not found", "bad password",
-                            // "no answer", "failed"), or "" since the last success
+// Online: where the join is, and why the last one failed (None since the last success). The
+// Settings screen draws them in its language. Serial prints netStatusText() and NET_PROBLEM_NAMES.
+enum class NetStatus : uint8_t { None, NotSetUp, Joining, Joined, Retry };
+enum class NetProblem : uint8_t { None, NotFound, BadPassword, NoAnswer, Failed };
+constexpr const char* NET_PROBLEM_NAMES[] = {"", "not found", "bad password", "no answer", "failed"};
+static_assert(sizeof(NET_PROBLEM_NAMES) / sizeof(NET_PROBLEM_NAMES[0]) == static_cast<int>(NetProblem::Failed) + 1,
+              "one name per NetProblem");
+NetStatus   netStatus();
+uint32_t    netRetryS();      // Retry: the seconds to the next try
+const char* netStatusText();  // English: "not set up", "joining", "joined" or "retry in 25 s"
+NetProblem  netProblem();
 const char* netLink();      // the broker link: "off" (not joined, or no broker saved), "wait" or "up"
 // A timer wake's check-in (ARCHITECTURE.md section 14) still has something to do: the join or the
 // broker's first connect is under way, or the link came up under a second ago, or an action or a

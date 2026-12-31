@@ -3,6 +3,7 @@
 #include "input.h"
 #include "net.h"
 #include "screen.h"
+#include "settings.h"
 #include "sound.h"
 
 static constexpr uint16_t ACCENT = lgfx::color565(255, 140, 0);
@@ -15,16 +16,16 @@ static void draw(uint32_t leftS) {
   const int mid = canvas.width() / 2;
   canvas.fillRoundRect(4, 56, canvas.width() - 8, 128, 8, BOX);
   canvas.drawRoundRect(4, 56, canvas.width() - 8, 128, 8, ACCENT);
-  canvas.setTextSize(2);
+  useFont(Text::Large);
   canvas.setTextColor(TFT_WHITE);
-  canvas.drawCenterString("Save Wi-Fi", mid, 66);
-  canvas.drawCenterString("setup?", mid, 86);
+  canvas.drawCenterString(tr(Str::AskSave1), mid, 66);
+  canvas.drawCenterString(tr(Str::AskSave2), mid, 86);
   canvas.setTextColor(ACCENT);
-  canvas.drawCenterString("A yes", mid, 116);
-  canvas.drawCenterString("B no", mid, 136);
+  canvas.drawCenterString(tr(Str::AskYes), mid, 116);
+  canvas.drawCenterString(tr(Str::AskNo), mid, 136);
   char left[16];
-  snprintf(left, sizeof(left), "%lu s left", (unsigned long)leftS);
-  canvas.setTextSize(1);
+  snprintf(left, sizeof(left), tr(Str::AskLeft), (unsigned long)leftS);
+  useFont(Text::Small);
   canvas.setTextColor(DIM);
   canvas.drawCenterString(left, mid, 166);
   displayPush();

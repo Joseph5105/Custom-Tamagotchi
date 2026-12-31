@@ -335,7 +335,7 @@ void updateInstall() {
   saveNumber("fwget", want);
   Serial.printf("Update: installing %lu after a restart%s\n", (unsigned long)want,
                 want == failed ? ", again after it didn't start" : "");
-  updateScreenDraw("Restarting", -1);
+  updateScreenDraw(Str::UpdRestarting, -1);
   netPauseLink(true);
   Serial.flush();
   esp_restart();
@@ -346,7 +346,7 @@ void updateInstall() {
 static void install(uint32_t want) {
   Serial.printf("Update: installing %lu\n", (unsigned long)want);
   phase = UpdatePhase::Check;
-  updateScreenDraw("Checking", -1);
+  updateScreenDraw(Str::UpdChecking, -1);
   if (settings.wifi != WifiMode::Online || !netJoinForUpdate(JOIN_MS)) return fail("offline");
   Manifest m;
   if (!fetchManifest(m)) return;
@@ -362,7 +362,7 @@ static void install(uint32_t want) {
   }
 
   phase = UpdatePhase::Down;
-  updateScreenDraw("Updating", 0);
+  updateScreenDraw(Str::UpdUpdating, 0);
   char path[48];
   snprintf(path, sizeof(path), "%stama-%lu.bin", SOURCE.dir, (unsigned long)m.version);
   int shown = 0;
@@ -376,7 +376,7 @@ static void install(uint32_t want) {
                                  const int percent = int(uint64_t(at + size) * 100 / m.size);
                                  if (percent >= shown + PROGRESS_STEP) {
                                    shown = percent - percent % PROGRESS_STEP;
-                                   updateScreenDraw("Updating", shown);
+                                   updateScreenDraw(Str::UpdUpdating, shown);
                                  }
                                  return true;
                                });
@@ -405,7 +405,7 @@ static void install(uint32_t want) {
     saveNumber("fwtry", 0);
     return fail("flash");
   }
-  updateScreenDraw("Restarting", 100);
+  updateScreenDraw(Str::UpdRestarting, 100);
   Serial.printf("Update: %lu in %s, restarting\n", (unsigned long)m.version, slot->label);
   Serial.flush();
   delay(300);
