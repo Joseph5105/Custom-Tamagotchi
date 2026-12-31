@@ -269,7 +269,7 @@ More commands, such as copying the pet's save off the Stick, are in [ARCHITECTUR
 ```
 Custom-Tamagotchi/
 ├── platformio.ini     # Board, framework, libraries, upload/monitor speed
-├── version.txt        # The firmware's version name (1.3.0). The build and the release read it (12a)
+├── version.txt        # The firmware's version name (1.4.0). The build and the release read it (12a)
 ├── src/
 │   ├── main.cpp       # Entry point: setup() runs once, loop() runs forever. Owns the screen table
 │   ├── display.cpp    # The one full-screen canvas every screen draws into
