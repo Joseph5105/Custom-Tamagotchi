@@ -47,7 +47,7 @@ import argparse, json, os, re, select, socket, subprocess, sys, tempfile, thread
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from drive import RAW_LINES, Session, find_port, mask  # noqa: E402
 from regress import (ACCENT, AP_IP, BOB_MS, HATCH, HEAP_FLOOR, LOOP_MS, NVS, PROMPT_BG, SCENE_S,  # noqa: E402
-                     TEST_SSID, Fail, access_point, boot, check, esptool, first_boot, git_version,
+                     TEST_SSID, Fail, access_point, boot, check, close_from_page, esptool, first_boot, git_version,
                      hatch, is_state, lines_until, online_fails, open_wifi_item, press, restore_pet,
                      set_wifi, state, take_shot, wake)
 
@@ -629,7 +629,7 @@ def main():
             open_wifi_item(s)
             # Online joins the setup A saved, not the ones B and the timeout threw away after it
             results.append(("online-fails-safely", "PASS", online_fails(s, TEST_SSID)))
-            press(s, "p", "Close settings")
+            close_from_page(s)
         except Fail as e:
             results.append(("online-fails-safely", "FAIL", str(e)))
         s.ser.close()

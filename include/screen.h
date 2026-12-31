@@ -55,6 +55,7 @@ void petDrawAsleep(lgfx::LovyanGFX& to, int bottom);
 void setClock(uint32_t epoch, ClockSetBy by);
 
 // For the test hook's [state] line, which main.cpp prints
-const char* settingsSelName();       // "bright", "volume", "time" or "wifi"
+const char* settingsSelName();       // the Settings entry under the cursor (settings_menu.h), or "none"
+const char* settingsPageName();      // the Settings page: "menu", or the page an entry opened
 const char* petBarName();            // "hidden", or the selected action-bar icon
 uint32_t    petBobGapMs();           // the longest time between two bobs since the last call

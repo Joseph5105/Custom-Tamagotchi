@@ -779,17 +779,14 @@ def set_clock(s):
     before = state(s)
     t0 = time.time()
     press(s, "A", "Open settings")
-    press(s, "b")
-    press(s, "b")
-    is_state(s, mode="settings", sel="time")
-    edit = next(line for line in press(s, "a", "Clock: edit ") if "Clock: edit " in line)
+    edit = open_clock(s)
     hour = int(edit.split()[-1].split(":")[0])
     delta = ((hour + 1) % 24 - hour) * 3600  # the hour field wraps 23 -> 0 without changing the day
     for name in ("minute", "year", "month", "day", "hour"):
         press(s, "b", f"Clock: field {name}")
     press(s, "a", "Clock: ")
-    press(s, "p", f"Clock: set {delta:+d} s", "Saved: change")
-    st = is_state(s, mode="settings", age=before["age"], last=before["last"] + delta)
+    press(s, "p", f"Clock: set {delta:+d} s", "Saved: change", "Settings: menu")
+    st = is_state(s, mode="settings", page="menu", sel="clock", age=before["age"], last=before["last"] + delta)
     off = st["epoch"] - before["epoch"] - delta
     check(0 <= off <= time.time() - t0 + 1, f"clock moved {off} s more than the edit")
     # Opening and closing the editor without a change writes nothing
@@ -931,18 +928,17 @@ def settings_cycle(s, start):
     s.send("a")
     if state(s)["vol"] != step(VOLUME, start["vol"]):
         raise Fail("A on Volume did not step volume")
-    s.send("b")
-    if state(s)["sel"] != "time":
-        raise Fail("B did not move to Time")
-    s.send("b")
-    if state(s)["sel"] != "wifi":
-        raise Fail("B did not move to Wi-Fi")
-    s.send("b")
-    if state(s)["sel"] != "newpass":
-        raise Fail("B did not move to New pass")
-    s.send("b")
-    if state(s)["sel"] != "bright":
-        raise Fail("B did not wrap to Bright")
+    for name in MENU[2:] + MENU[:1]:
+        s.send("b")
+        if state(s)["sel"] != name:
+            raise Fail(f"B did not move to {name}")
+    to_entry(s, "network")
+    press(s, "a", "Settings: page network")
+    for name in ("wifi", "newpass", "wifi"):
+        is_state(s, mode="settings", page="network", sel=name)
+        press(s, "b")
+    press(s, "p", "Settings: menu", never=["Close settings"])
+    is_state(s, mode="settings", page="menu", sel="network")
     s.send("p")
     need(s, "Close settings")
     if state(s)["mode"] != "pet":
@@ -1111,11 +1107,36 @@ def neglect_recovers(s):
     is_state(s, stage="Child", sick=0, mistakes=well["mistakes"])
 
 
+MENU = ("bright", "volume", "network", "clock", "about")  # Settings' menu, in order (settings_menu.h)
+
+
+def to_entry(s, name):
+    """In Settings, press B until the cursor is on `name`, on the page that shows now."""
+    for _ in range(len(MENU) + 1):
+        if state(s)["sel"] == name:
+            return
+        press(s, "b")
+    raise Fail(f"B never reached {name}")
+
+
+def open_clock(s):
+    """From Settings' menu, open Set clock. Returns its `Clock: edit` line."""
+    to_entry(s, "clock")
+    lines = press(s, "a", "Settings: page clock", "Clock: edit ")
+    return next(line for line in lines if "Clock: edit " in line)
+
+
+def close_from_page(s):
+    """From a Settings page: PWR to the menu, then PWR to the pet."""
+    press(s, "p", "Settings: menu", never=["Close settings"])
+    press(s, "p", "Close settings")
+
+
 def open_wifi_item(s):
     press(s, "A", "Open settings")
-    for _ in range(3):
-        press(s, "b")
-    return is_state(s, mode="settings", sel="wifi")
+    to_entry(s, "network")
+    press(s, "a", "Settings: page network")
+    return is_state(s, mode="settings", page="network", sel="wifi")
 
 
 def wake(s):
@@ -1138,7 +1159,7 @@ def to_mode(s, want):
 def set_wifi(s, mode):
     open_wifi_item(s)
     lines = to_mode(s, mode)
-    press(s, "p", "Close settings")
+    close_from_page(s)
     is_state(s, mode="pet", wifi=mode)
     return lines
 
@@ -1176,7 +1197,7 @@ def wifi_toggle(s):
                  f" after 3 more on/off {heaps}")
     check(all(abs(h - off["heap"]) <= 1024 for h in heaps), f"on and off lose heap: {off['heap']} -> {heaps}")
     to_mode(s, "local")
-    press(s, "p", "Close settings")
+    close_from_page(s)
     lines = boot(s, new_pet=False)
     check(access_point(lines) == (name, password), f"Wi-Fi didn't come back on at boot: {lines}")
     st = is_state(s, mode="pet", wifi="local", ip=AP_IP)
@@ -1285,31 +1306,42 @@ def setup_confirm(s):
 
 
 def new_password(s):
-    """Settings' New pass: in Local, a hold of A makes a new access point password and the access
-    point starts again with it. B backs out with nothing changed. Off has nothing to make."""
+    """Settings' New pass: in Local, A asks, and only B to Yes, then A makes a new access point
+    password, and the access point starts again with it. The question starts on No, and A on No,
+    hold A and PWR change nothing. Off has nothing to make."""
     boot(s, new_pet=False)
     open_wifi_item(s)
     _, old = access_point(to_mode(s, "local"))
     press(s, "b")
-    is_state(s, mode="settings", sel="newpass")
-    press(s, "a", never=["Wi-Fi:"])
-    press(s, "b", never=["Wi-Fi:"])
-    press(s, "a", never=["Wi-Fi:"])
-    _, new = access_point(press(s, "A", "Wi-Fi: new password", "Wi-Fi: local"))
+    is_state(s, mode="settings", page="network", sel="newpass")
+    press(s, "a", "Settings: newpass asks", never=["Wi-Fi:"])
+    press(s, "A", "Settings: newpass, no", never=["Wi-Fi:", "Close settings", "Settings: menu"])
+    press(s, "a", "Settings: newpass asks")
+    press(s, "a", "Settings: newpass, no", never=["Wi-Fi:"])
+    press(s, "a", "Settings: newpass asks")
+    press(s, "b", "Settings: newpass on yes")
+    press(s, "p", "Settings: newpass, no", never=["Wi-Fi:", "Settings: menu"])
+    press(s, "a", "Settings: newpass asks")
+    press(s, "b", "Settings: newpass on yes")
+    press(s, "A", "Settings: newpass, no", never=["Wi-Fi:", "Close settings"])
+    is_state(s, mode="settings", page="network", sel="newpass", wifi="local")
+    press(s, "a", "Settings: newpass asks")
+    press(s, "b", "Settings: newpass on yes")
+    _, new = access_point(press(s, "a", "Settings: newpass, yes", "Wi-Fi: new password", "Wi-Fi: local"))
     check(new != old, "the new password is the old one")
-    press(s, "a", never=["Close settings"])
-    is_state(s, mode="settings", sel="newpass", wifi="local")
-    press(s, "p", "Close settings")
+    press(s, "a", never=["Close settings", "Settings: menu"])
+    is_state(s, mode="settings", page="network", sel="newpass", wifi="local")
+    close_from_page(s)
     set_wifi(s, "off")
-    press(s, "A", "Open settings")
-    for _ in range(4):
-        press(s, "b")
+    open_wifi_item(s)
+    press(s, "b")
     is_state(s, sel="newpass", wifi="off")
-    press(s, "a")
-    press(s, "A", never=["Wi-Fi:", "Close settings"])
-    press(s, "p", never=["Close settings"])
-    press(s, "p", "Close settings")
-    return "Local: B backs out, hold A makes a different password and restarts the access point; Off: hold A does nothing"
+    press(s, "a", "Settings: newpass needs local")
+    press(s, "A", never=["Wi-Fi:", "Close settings", "Settings: menu"])
+    is_state(s, mode="settings", page="network", sel="newpass")
+    close_from_page(s)
+    return ("Local: the question starts on No; A on No, hold A and PWR (on Yes too) make nothing; B then A"
+            " makes a different password and restarts the access point; Off: only a notice")
 
 
 def online_fails(s, ssid):
@@ -1353,7 +1385,7 @@ def wifi_modes(s):
     open_wifi_item(s)
     summary = online_fails(s, TEST_SSID)
     to_mode(s, "online")
-    press(s, "p", "Close settings")
+    close_from_page(s)
     lines = boot(s, new_pet=False)
     check(any(f"Wi-Fi: online, joining {TEST_SSID}" in line for line in lines), f"Online didn't start at boot: {lines}")
     is_state(s, wifi="online", ip="none")
@@ -1416,27 +1448,25 @@ def checkin_offline(s):
 
 
 def bump_hour(s):
-    press(s, "b")
-    press(s, "b")
-    is_state(s, mode="settings", sel="time")
-    edit = next(line for line in press(s, "a", "Clock: edit ") if "Clock: edit " in line)
+    """From Settings' menu: the clock an hour on, then back on the Network page's Net."""
+    edit = open_clock(s)
     hour = int(edit.split()[-1].split(":")[0])
     delta = ((hour + 1) % 24 - hour) * 3600
     press(s, "a", "Clock: ")
     press(s, "p", f"Clock: set {delta:+d} s")
-    press(s, "b")
+    to_entry(s, "network")
+    press(s, "a", "Settings: page network")
     return delta
 
 
 def unbump_hour(s, delta):
-    is_state(s, mode="settings", sel="wifi")
-    for _ in range(4):
-        press(s, "b")
-    is_state(s, sel="time")
-    press(s, "a", "Clock: edit ")
+    is_state(s, mode="settings", page="network", sel="wifi")
+    press(s, "p", "Settings: menu")
+    open_clock(s)
     s.send("a" * 23)
     press(s, "p", f"Clock: set {-delta:+d} s")
-    press(s, "b")
+    to_entry(s, "network")
+    press(s, "a", "Settings: page network")
 
 
 def ntp(s):
@@ -1458,14 +1488,13 @@ def ntp(s):
     lived = after["age"] - before["age"]
     check(after["last"] - before["last"] == 60 * lived, f"the last tick moved: {before} -> {after}")
     to_mode(s, "off")
-    press(s, "p", "Close settings")
+    close_from_page(s)
     return "offline only: no home Wi-Fi of the user's is saved, so the live NTP check did not run"
 
 
 def ntp_live(s, home):
     to_mode(s, "off")
-    press(s, "b")
-    press(s, "b")
+    press(s, "p", "Settings: menu")
     delta = bump_hour(s)
     before = state(s)
     to_mode(s, "online")
@@ -1494,7 +1523,7 @@ def ntp_live(s, home):
     s.note("--", f"mqtt={after['mqtt']} loop_ms={after['loop_ms']} bar {bar} ms; {connect}")
     check(after["loop_ms"] <= bar, f"joining held a loop {after['loop_ms']} ms (bar {bar}, mqtt={after['mqtt']})")
     to_mode(s, "off")
-    press(s, "p", "Close settings")
+    close_from_page(s)
     return (f"{joined.split('Wi-Fi: ', 1)[1]}; NTP step {step:+d} s after Set clock {delta:+d} s; Stick"
             f" {after['epoch'] - mac_local_epoch:+d} s from this Mac; heap_min {after['heap_min']}")
 
