@@ -18,6 +18,7 @@
 #include "update_ota.h"
 #include "voice.h"
 #ifdef TAMA_TEST_HOOK
+#include "i18n.h"
 #include "update.h"
 #include "watched_tls.h"
 #include "../test/test_update/vectors.h"
@@ -44,6 +45,11 @@ static bool checkingIn = false;  // a timer wake in Online, until its check-in e
 static bool asked = false;       // the setup question showed in the last loop
 static bool held = false;        // a new egg still in its box: it lives no time (HELD_KEY)
 static bool litSession = false;  // the screen has been lit since this boot: not a dark timer wake
+#ifdef TAMA_TEST_HOOK
+static bool zhDemo = false;      // the hook's c: the sample Chinese screen shows until the next c
+#else
+static constexpr bool zhDemo = false;
+#endif
 
 // What reaching each stage plays. Only a new pet is an Egg, and it is quiet.
 static const Note* const STAGE_JINGLES[] = {  // in Stage order
@@ -314,7 +320,7 @@ void loop() {
   const bool asking = netSetupWaiting();
   const bool arriving = notesAssembling() || voicesAssembling();
   if (powerState() == PowerState::Awake) litSession = true;
-  if (asking || updateInstallWanted() || voicePlaying()) powerKeepAwake(now);
+  if (asking || updateInstallWanted() || voicePlaying() || zhDemo) powerKeepAwake(now);
   const PowerState power = powerUpdate(in, now, netStations() > 0 || checkInHolds || updatePendingVerify() ||
                                                     (litSession && arriving));
 #ifdef TAMA_TEST_HOOK
@@ -413,6 +419,10 @@ void loop() {
     hookVoiceNext = 0;
   }
   if (hookVoiceId) hookVoiceSend();
+  if (in.zhDemo) {
+    zhDemo = !zhDemo;
+    zhDemo ? i18nDemoShow() : screen(current).enter();
+  }
 #endif
   if (in.readNote) notesReadNewest();
   if (in.listen) petListen(now);
@@ -447,7 +457,7 @@ void loop() {
   }
 
   // The only place the screen changes. Nothing draws while the screen is off.
-  ScreenId next = power == PowerState::Off || asking ? current : screen(current).update(in, now);
+  ScreenId next = power == PowerState::Off || asking || zhDemo ? current : screen(current).update(in, now);
   if (pet != before) save("change");
   if (pet.stage != was) grew(was);
   if (next != current) {

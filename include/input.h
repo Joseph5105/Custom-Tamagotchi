@@ -32,6 +32,7 @@ struct InputEvents {
   uint8_t voiceClip;  // test hook only: 1, 2 or 3 plays 15a's spike clip at 8, 12 or 16 kHz, else 0
   bool voiceMsg;  // test hook only: the 12 kHz spike clip comes in as a voice message, a chunk a loop
   bool listen;    // test hook only: Listen, as A does while a voice message waits
+  bool zhDemo;    // test hook only: show the sample Chinese screen, or leave it (i18nDemoShow())
   bool yes;       // test hook only: A at the setup question
   bool no;        // test hook only: B at the setup question
 };
