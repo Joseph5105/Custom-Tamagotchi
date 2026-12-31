@@ -49,6 +49,11 @@ jobs:
       - name: Check flash budget and test hook
         run: tools/check-firmware.sh ${{ matrix.env }}
 
+      # The build fetched M5GFX, whose efont the Chinese subset is cut from
+      - name: Check the Chinese font matches include/strings.def
+        if: matrix.env == 'm5stick-c'
+        run: python3 tools/font_subset.py --check
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: firmware-${{ matrix.env }}-${{ github.sha }}

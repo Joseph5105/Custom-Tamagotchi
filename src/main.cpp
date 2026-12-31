@@ -72,7 +72,7 @@ static void printState() {
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
                 " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s heap_block=%lu"
-                " upkey=%s fw=%u upd=%s notes=%u read=%08lx held=%d voice=%08lx heard=%08lx"
+                " upkey=%s fw=%u upd=%s notes=%u read=%08lx held=%d voice=%08lx heard=%08lx lang=%s"
 #ifdef TAMA_TEST_HOOK
                 " scene=%s fps=%u"
 #endif
@@ -90,7 +90,8 @@ static void printState() {
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), netLink(),
                 (unsigned long)ESP.getMaxAllocHeap(), UPDATE_KEY_IS_TEST ? "test" : "real",
                 FW_VERSION, UPDATE_PHASE_NAMES[static_cast<uint8_t>(updatePhase())], notesUnread(),
-                (unsigned long)notesReadId(), held, (unsigned long)voicesKept(), (unsigned long)voicesHeard()
+                (unsigned long)notesReadId(), held, (unsigned long)voicesKept(), (unsigned long)voicesHeard(),
+                LANG_NAMES[static_cast<uint8_t>(settings.lang)]
 #ifdef TAMA_TEST_HOOK
                 , scene ? scene->name : "none", displayFps()
 #endif
@@ -308,7 +309,7 @@ void loop() {
                     (voicesFlowing() && now < CHECK_IN_VOICE_MAX_MS));
     if (!checkInHolds) {
       checkingIn = false;
-      Serial.printf("Check-in: ended at %lu ms, wifi %s, mqtt=%s\n", (unsigned long)now, netStatus(), netLink());
+      Serial.printf("Check-in: ended at %lu ms, wifi %s, mqtt=%s\n", (unsigned long)now, netStatusText(), netLink());
     }
   }
   // A setup from the page waits for A (ARCHITECTURE.md section 15). Its question keeps the screen lit.

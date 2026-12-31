@@ -4,9 +4,11 @@
 // run: python3 tools/font_subset.py
 // The English column must stay ASCII (Font0 draws it), and both columns must have the same printf
 // conversions in the same order. A row marked CHECK wants a native reader's eye.
-// Serial lines and the [state] line stay English: test recipes read them.
+// Serial lines, [state] and the web page's JSON stay English: test recipes and the page read them.
+// Widths: python3 tools/font_subset.py --widths. Small text has 123 px (x = 6 to 129). Large text
+// (Settings rows and titles, the setup question, the Updating screen) is 16 px a character.
 
-// Pet screen: the action bar's label (pet.cpp's ACTION_NAMES, pet_screen.cpp's itemName())
+// Pet screen: the action bar's label (pet_screen.cpp's ACTION_LABELS and itemLabel())
 S(BarFeed,       "Feed",      "餵食")
 S(BarSnack,      "Snack",     "點心")
 S(BarPlay,       "Play",      "玩耍")
@@ -34,101 +36,154 @@ S(StatSick,      "Sick",      "生病")
 S(StatWell,      "Well",      "良好")
 S(StatMistakes,  "Care mistakes", "照顧失誤")  // CHECK: missed care, as a count
 S(StatStageForm, "%s (%s)",   "%s(%s)")      // Adult (Tabby)
-S(StatAgeHours,  "%luh %02lum", "%lu時%02lu分")
-S(StatAgeDays,   "%lud %02luh", "%lu天%02lu時")
-S(StatsHelp,     "A / PWR: back", "A / PWR: 返回")
+S(StatAgeHours,  "%luh %02lum", "%lu小時%02lu分")
+S(StatAgeDays,   "%lud %02luh", "%lu天%02lu小時")
+S(HelpBack,      "A / PWR: back", "A / PWR: 返回")
 
-// Stages and forms (pet.cpp's STAGE_NAMES and FORM_NAMES)
+// Stages and forms (stats_screen.cpp's STAGE_LABELS and FORM_LABELS)
 S(StageEgg,      "Egg",       "蛋")
 S(StageBaby,     "Baby",      "寶寶")
 S(StageChild,    "Child",     "幼年")
 S(StageTeen,     "Teen",      "少年")
 S(StageAdult,    "Adult",     "成年")
 S(StageElder,    "Elder",     "老年")
-S(FormGolden,    "Golden",    "金貓")      // CHECK: a golden cat
+S(FormGolden,    "Golden",    "金色")      // CHECK: the best-cared-for adult, a golden cat
 S(FormTabby,     "Tabby",     "虎斑")
-S(FormScruffy,   "Scruffy",   "邋遢貓")    // CHECK: affectionate, not insulting?
+S(FormScruffy,   "Scruffy",   "小邋遢")    // CHECK: affectionate, not insulting?
 
-// Settings screen
-S(SetTitle,      "SETTINGS",  "設定")
-S(SetBright,     "Bright",    "亮度")
-S(SetVolume,     "Volume",    "音量")
-S(SetNet,        "Net",       "網路")
-S(SetNewPass,    "New pass",  "新密碼")
-S(SetTime,       "Time",      "時間")
-S(SetDate,       "Date",      "日期")
-S(SetNoRtc,      "no RTC",    "無時鐘")    // CHECK: the Stick has no clock chip
-S(SetBattery,    "Battery",   "電池")
-S(SetWifi,       "Wi-Fi",     "Wi-Fi")
-S(SetPassword,   "Password",  "密碼")
-S(SetOpen,       "Open",      "開啟")      // CHECK: "open this address in the browser"
-S(SetJoined,     "Joined",    "已連線")    // a count of phones joined
-S(SetNetwork,    "Network",   "網路名稱")
-S(SetStatus,     "Status",    "狀態")
-S(SetAddress,    "Address",   "位址")
-S(SetProblem,    "Problem",   "問題")
-S(SetCharging,   "Charging",  "充電")
-S(SetYes,        "Yes",       "是")
-S(SetNo,         "No",        "否")
-S(SetUptime,     "Uptime",    "開機時間")
-S(SetChip,       "Chip",      "晶片")
-S(SetFreeRam,    "Free RAM",  "剩餘記憶體")
-S(SetNone,       "none",      "無")
-S(SetHelp1,      "B: next   A: change", "B: 下一項  A: 更改")
-S(SetHelp2,      "hold A / PWR: back",  "長按 A / PWR: 返回")
+// Settings: page titles (settings_menu.h's PAGE_TITLES), Large
+S(TitleSettings, "SETTINGS",  "設定")
+S(TitleNetwork,  "NETWORK",   "網路")
+S(TitleClock,    "SET CLOCK", "設定時鐘")
+S(TitlePet,      "PET",       "寵物")
+S(TitleControls, "CONTROLS",  "操作說明")
+S(TitleAbout,    "ABOUT",     "關於")
+
+// Settings: the entries (settings_menu.h's ENTRIES), Large, beside their values
+S(MenuBright,    "Bright",    "亮度")
+S(MenuVolume,    "Volume",    "音量")
+S(MenuNetwork,   "Network",   "網路")
+S(MenuClock,     "Clock",     "時鐘")
+S(MenuPet,       "Pet",       "寵物")
+S(MenuControls,  "Controls",  "操作說明")
+S(MenuAbout,     "About",     "關於")
+S(MenuNet,       "Net",       "Wi-Fi")
+S(MenuNewPass,   "New pass",  "新密碼")
+S(MenuNewEgg,    "New egg",   "新的蛋")    // CHECK: start over with a new egg
 S(VolumeOff,     "Off",       "關")
 S(VolumeLow,     "Low",       "低")
 S(VolumeMed,     "Med",       "中")
 S(VolumeHigh,    "High",      "高")
 S(WifiOff,       "Off",       "關閉")
-S(WifiLocal,     "Local",     "本地")      // CHECK: the Stick's own Wi-Fi, phone joins it
-S(WifiOnline,    "Online",    "線上")
+S(WifiLocal,     "Local",     "熱點")      // CHECK: the Stick's own Wi-Fi, a phone joins it
+S(WifiOnline,    "Online",    "連網")      // CHECK: the Stick joins the home Wi-Fi
 
-// Set clock
-S(ClockTitle,    "SET CLOCK", "設定時鐘")
-S(ClockHelp1,    "B: next   A: +1", "B: 下一項  A: +1")
-S(ClockHelp2,    "hold A / PWR: done", "長按 A / PWR: 完成")
-S(ClockNoRtc,    "no RTC: kept until power-off", "無時鐘: 關機後重設")  // CHECK
+// The Language entry: its value is the language in use, named in its own script, and beside it,
+// small, the word for "language" in the other one, so a reader of either can find the row.
+S(LangName,      "English",   "繁體中文")
+S(LangWord,      "Language",  "語言")
 
-// New password
-S(PassTitle,     "NEW PASS",  "新密碼")
-S(PassJoin,      "Join",      "加入")
-S(PassWith,      "with the password", "密碼是")
-S(PassDone,      "A / PWR: done", "A / PWR: 完成")
-S(PassAsk1,      "Make a new Wi-Fi", "要為 Stick 的")
-S(PassAsk2,      "password for the", "網路建立新的")
-S(PassAsk3,      "Stick's network?", "Wi-Fi 密碼嗎？")
-S(PassWarn1,     "Every phone must", "每支手機都要")
-S(PassWarn2,     "join it again.",   "重新加入。")
-S(PassNeedLocal, "Set Net to Local.", "請把網路設為本地。")
-S(PassBack,      "B / PWR: back",   "B / PWR: 返回")
-S(PassMake,      "hold A: make it", "長按 A: 建立")
+// Settings: the help lines at the bottom, Small
+S(HelpList1,     "B: next   A: pick", "B: 下一項   A: 選擇")
+S(HelpHoldBack,  "hold A / PWR: back", "長按 A / PWR: 返回")
+S(HelpEditor1,   "B: next   A: +1", "B: 下一欄   A: +1")
+S(HelpHoldDone,  "hold A / PWR: done", "長按 A / PWR: 完成")
+S(HelpConfirm1,  "B: No / Yes   A: pick", "B: 否 / 是   A: 選擇")
+S(HelpDone,      "A / PWR: done", "A / PWR: 完成")
+S(HelpAny,       "any button: back", "任一按鈕: 返回")
+S(HelpCards,     "B: next card", "B: 下一張")
 
-// Wi-Fi status and problems (net.cpp's netStatus(), problemName() and brokerProblem())
+// Settings: Network page
+S(NetWifiName,   "Wi-Fi",     "Wi-Fi")
+S(NetPassword,   "Password",  "密碼")
+S(NetOpen,       "Open",      "網址")      // CHECK: the address to open in the browser
+S(NetJoined,     "Joined",    "已連線")    // a count of phones joined
+S(NetHome,       "Network",   "網路名稱")
+S(NetNone,       "none",      "無")
+S(NetStatusRow,  "Status",    "狀態")
+S(NetAddress,    "Address",   "位址")
+S(NetProblemRow, "Problem",   "問題")
+S(NetIsOff,      "Wi-Fi is off.", "Wi-Fi 已關閉。")
 S(NetNotSetUp,   "not set up", "未設定")
 S(NetJoining,    "joining",    "連線中")
 S(NetJoinedNow,  "joined",     "已連線")
 S(NetRetry,      "retry in %lu s", "%lu 秒後重試")
 S(NetNotFound,   "not found",  "找不到")
 S(NetBadPass,    "bad password", "密碼錯誤")
-S(NetFailed,     "failed",     "失敗")
 S(NetNoAnswer,   "no answer",  "沒有回應")
-S(NetLost,       "lost",       "斷線")
-S(NetBadLogin,   "bad login",  "登入失敗")
-S(NetRefused,    "refused",    "被拒絕")
+S(NetFailed,     "failed",     "失敗")
 
-// The setup question (setup_prompt.cpp)
+// Settings: Set clock
+S(ClockNoRtc,    "no RTC: kept until power-off", "沒有 RTC: 關機後重設")  // CHECK
+
+// Settings: About page
+S(AboutBattery,  "Battery",   "電池")
+S(AboutCharging, "Charging",  "充電中")
+S(AboutFirmware, "Firmware",  "韌體")
+S(AboutUptime,   "Uptime",    "開機時間")
+S(AboutChip,     "Chip",      "晶片")
+S(AboutFreeRam,  "Free RAM",  "可用記憶體")
+S(Yes,           "Yes",       "是")
+S(No,            "No",        "否")
+
+// Settings: the yes/no questions and New pass's notices, Small and centred
+S(AskPassTitle,  "NEW PASS",  "新密碼")
+S(AskPass1,      "Make a new Wi-Fi", "要為 Stick 的網路")
+S(AskPass2,      "password for the", "建立新的 Wi-Fi")
+S(AskPass3,      "Stick's network?", "密碼嗎？")
+S(AskPassWarn1,  "Every phone must", "每支手機都必須")
+S(AskPassWarn2,  "join it again.",   "重新加入。")
+S(AskEggTitle,   "NEW EGG",   "新的蛋")
+S(AskEgg1,       "Replace your pet", "要用新的蛋")
+S(AskEgg2,       "with a new egg?",  "取代你的寵物嗎？")
+S(AskEggWarn1,   "The pet you have now", "現在這隻寵物")   // CHECK: gentle but clear
+S(AskEggWarn2,   "can't come back.",     "將無法再回來。")
+S(LocalOnly1,    "Set Net to Local", "請先把 Wi-Fi")
+S(LocalOnly2,    "first.",           "設為熱點。")
+S(PassJoin,      "Join",      "請加入")
+S(PassWith,      "with the password", "密碼是")
+
+// Settings: Controls page, a card per place. Titles Large, keys Small from x = 6, what they do
+// Small from x = 12 (settings_menu.h's CONTROL_CARDS)
+S(CardPet,       "On the pet", "寵物畫面")
+S(KeyA,          "A",          "A")
+S(KeyB,          "B",          "B")
+S(KeyPwr,        "PWR",        "PWR")
+S(KeyHoldA,      "Hold A",     "長按 A")
+S(DoHop,         "Hop / play a voice", "跳一下/播放語音")
+S(DoShowBar,     "Show the care bar",  "顯示照顧列")       // CHECK: the row of care icons
+S(DoOpenSettings,"Open Settings",      "開啟設定")
+S(DoSqueak,      "Squeak",             "吱吱叫")
+S(CardBar,       "Care bar",   "照顧列")
+S(DoNextIcon,    "Next icon",          "下一個圖示")
+S(DoDoIt,        "Do it",              "執行")
+S(DoHideBar,     "Hide the bar",       "隱藏照顧列")
+S(KeyOnStats,    "On Stats: A or PWR", "狀態頁: A 或 PWR")
+S(DoBackToPet,   "Back to the pet",    "回到寵物")
+S(CardSettings,  "Settings",   "設定")
+S(DoNextEntry,   "Next entry",         "下一項")
+S(DoChangeOpen,  "Change or open it",  "更改或開啟")
+S(KeyHoldAPwr,   "Hold A or PWR",      "長按 A 或 PWR")
+S(DoBack,        "Back",               "返回")
+S(KeyQuestion,   "A question",         "是/否問題")
+S(DoYesThenA,    "B to Yes, then A",   "B 移到是，再按 A")
+S(CardAnyTime,   "Any time",   "隨時")
+S(KeyAnyButton,  "Any button",         "任一按鈕")
+S(DoLights,      "Lights the screen",  "點亮螢幕")
+S(DoWakes,       "Wakes it from sleep", "從休眠喚醒")
+S(KeyHoldPwr,    "Hold PWR 6 s",       "長按 PWR 6 秒")
+S(DoTurnsOff,    "Turns it off",       "關機")
+S(KeySaveSetup,  "Save Wi-Fi setup?",  "儲存 Wi-Fi 設定?")
+S(DoYesNo,       "A: yes   B: no",     "A: 是   B: 否")
+
+// The setup question (setup_prompt.cpp): Large, the time left Small
 S(AskSave1,      "Save Wi-Fi", "儲存 Wi-Fi")
 S(AskSave2,      "setup?",     "設定？")
 S(AskYes,        "A yes",      "A 是")
 S(AskNo,         "B no",       "B 否")
 S(AskLeft,       "%lu s left", "剩 %lu 秒")
 
-// The Updating screen (update_ota.cpp)
+// The Updating screen (update_ota.cpp), Large
 S(UpdRestarting, "Restarting", "重新啟動")
 S(UpdChecking,   "Checking",   "檢查中")
 S(UpdUpdating,   "Updating",   "更新中")
-
-// The Language setting (phase 2): its value is the language in use, named in its own script
-S(SetLanguage,   "Language",  "語言")
-S(LangName,      "English",   "繁體中文")

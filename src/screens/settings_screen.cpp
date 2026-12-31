@@ -11,52 +11,37 @@
 #include "sound.h"
 #include "storage.h"
 
-// Every phrase this screen draws, apart from the menu's labels (settings_menu.h), so a translation
-// changes this block and the table only.
+// Every phrase this screen draws, apart from the menu's (settings_menu.h). Each is a row of
+// include/strings.def, so a translation changes the table only. Help lines list the bottom one last.
 namespace text {
-constexpr const char* HELP_LIST[] = {"B: next   A: pick", "hold A / PWR: back"};
-constexpr const char* HELP_INFO[] = {"", "hold A / PWR: back"};
-constexpr const char* HELP_EDITOR[] = {"B: next   A: +1", "hold A / PWR: done"};
-constexpr const char* HELP_CONFIRM[] = {"B: No / Yes   A: pick", "hold A / PWR: back"};
-constexpr const char* HELP_DONE[] = {"", "A / PWR: done"};
-constexpr const char* HELP_ANY[] = {"", "any button: back"};
-constexpr const char* HELP_CONTROLS[] = {"B: next card", "hold A / PWR: back"};
-constexpr const char* NO = "No";
-constexpr const char* YES = "Yes";
+constexpr Str HELP_LIST[] = {Str::HelpList1, Str::HelpHoldBack};
+constexpr Str HELP_INFO[] = {Str::HelpHoldBack};
+constexpr Str HELP_EDITOR[] = {Str::HelpEditor1, Str::HelpHoldDone};
+constexpr Str HELP_CONFIRM[] = {Str::HelpConfirm1, Str::HelpHoldBack};
+constexpr Str HELP_DONE[] = {Str::HelpDone};
+constexpr Str HELP_ANY[] = {Str::HelpAny};
+constexpr Str HELP_CONTROLS[] = {Str::HelpCards, Str::HelpHoldBack};
 constexpr const char* OPENS = ">";
-constexpr const char* NO_RTC = "no RTC: kept until power-off";
 
 // A question before a step that can't be undone: `ask` in white, `warn` in grey under it
 struct Question {
-  const char* title;
-  const char* ask[3];
-  const char* warn[2];
+  Str title;
+  Str ask[3];
+  uint8_t asks;
+  Str warn[2];
 };
-constexpr Question NEW_PASS = {"NEW PASS", {"Make a new Wi-Fi", "password for the", "Stick's network?"},
-                               {"Every phone must", "join it again."}};
-constexpr const char* NEW_PASS_LOCAL_ONLY[] = {"Set Net to Local", "first."};
-constexpr Question NEW_EGG = {"NEW EGG", {"Replace your pet", "with a new egg?", ""},
-                              {"The pet you have now", "can't come back."}};
-constexpr const char* NEW_PASS_JOIN = "Join";
-constexpr const char* NEW_PASS_WITH = "with the password";
+constexpr Question NEW_PASS = {Str::AskPassTitle, {Str::AskPass1, Str::AskPass2, Str::AskPass3}, 3,
+                               {Str::AskPassWarn1, Str::AskPassWarn2}};
+constexpr Str NEW_PASS_LOCAL_ONLY[] = {Str::LocalOnly1, Str::LocalOnly2};
+constexpr Question NEW_EGG = {Str::AskEggTitle, {Str::AskEgg1, Str::AskEgg2}, 2, {Str::AskEggWarn1, Str::AskEggWarn2}};
 
-constexpr const char* WIFI_OFF = "Wi-Fi is off.";
-constexpr const char* WIFI_NAME = "Wi-Fi";
-constexpr const char* PASSWORD = "Password";
-constexpr const char* OPEN = "Open";
-constexpr const char* JOINED = "Joined";
-constexpr const char* NETWORK = "Network";
-constexpr const char* NONE = "none";
-constexpr const char* STATUS = "Status";
-constexpr const char* ADDRESS = "Address";
-constexpr const char* PROBLEM = "Problem";
-
-constexpr const char* BATTERY = "Battery";
-constexpr const char* CHARGING = "Charging";
-constexpr const char* FIRMWARE = "Firmware";
-constexpr const char* UPTIME = "Uptime";
-constexpr const char* CHIP = "Chip";
-constexpr const char* FREE_RAM = "Free RAM";
+// The Network page's Online rows (net.h)
+constexpr Str NET_STATUS[] = {Str::NetNone, Str::NetNotSetUp, Str::NetJoining, Str::NetJoinedNow, Str::NetRetry};
+constexpr Str NET_PROBLEM[] = {Str::NetNone, Str::NetNotFound, Str::NetBadPass, Str::NetNoAnswer, Str::NetFailed};
+static_assert(sizeof(NET_STATUS) / sizeof(NET_STATUS[0]) == static_cast<int>(NetStatus::Retry) + 1,
+              "one label per NetStatus");
+static_assert(sizeof(NET_PROBLEM) / sizeof(NET_PROBLEM[0]) == sizeof(NET_PROBLEM_NAMES) / sizeof(NET_PROBLEM_NAMES[0]),
+              "one label per NetProblem");
 }  // namespace text
 
 // Set clock edits these fields, in this order: B moves to the next one, A adds 1.
@@ -85,33 +70,37 @@ static Over over = Over::None;
 static Item asked = Item::NewPass;
 static Confirm confirm = confirmStart();
 
-static void row(int y, const char* label, const char* value, uint16_t valueColor) {
+static void row(int y, Str label, const char* value, uint16_t valueColor) {
   canvas.setTextColor(DIM);
-  canvas.drawString(label, 6, y);
+  canvas.drawString(tr(label), 6, y);
   canvas.setTextColor(valueColor);
   canvas.drawRightString(value, canvas.width() - 6, y);
 }
 
-static void titleBar(const char* title) {
+static void titleBar(Str title) {
   canvas.fillScreen(BG);
   canvas.fillRect(0, 0, canvas.width(), 22, ACCENT);
   canvas.setTextColor(TFT_BLACK);
-  canvas.setTextSize(2);
-  canvas.drawString(title, 6, 4);
+  useFont(Text::Large);
+  canvas.drawString(tr(title), 6, 4);
 }
 
-static void help(const char* const (&two)[2]) {
-  canvas.setTextSize(1);
+// The help lines, the last 14 px from the bottom and each above it a Small line and 4 px higher
+template <size_t N>
+static void help(const Str (&lines)[N]) {
+  useFont(Text::Small);
   canvas.setTextColor(DIM);
-  canvas.drawCenterString(two[0], canvas.width() / 2, canvas.height() - 26);
-  canvas.drawCenterString(two[1], canvas.width() / 2, canvas.height() - 14);
+  for (size_t i = 0; i < N; i++) {
+    const int y = canvas.height() - 14 - int(N - 1 - i) * (smallH() + 4);
+    canvas.drawCenterString(tr(lines[i]), canvas.width() / 2, y);
+  }
 }
 
-// Lines centred at text size 1, 14 px apart. Returns the y under the last.
-static int centred(int y, const char* const* each, int n, uint16_t color) {
-  canvas.setTextSize(1);
+// Small lines centred, 14 px apart. Returns the y under the last.
+static int centred(int y, const Str* each, int n, uint16_t color) {
+  useFont(Text::Small);
   canvas.setTextColor(color);
-  for (int i = 0; i < n; i++, y += 14) canvas.drawCenterString(each[i], canvas.width() / 2, y);
+  for (int i = 0; i < n; i++, y += 14) canvas.drawCenterString(tr(each[i]), canvas.width() / 2, y);
   return y;
 }
 
@@ -121,101 +110,118 @@ static const char* valueText(const Entry& e, char (&buf)[8]) {
     case Item::Bright:
       snprintf(buf, sizeof(buf), "%d%%", BRIGHTNESS_PCT[settings.brightnessLevel]);
       return buf;
-    case Item::Volume: return VOLUME_NAMES[settings.volumeLevel];
-    case Item::Net:    return WIFI_MODE_LABELS[static_cast<uint8_t>(netMode())];
+    case Item::Volume: return tr(VOLUME_LABELS[settings.volumeLevel]);
+    case Item::Net:    return tr(WIFI_MODE_LABELS[static_cast<uint8_t>(netMode())]);
     default:           return e.kind == Kind::Open ? text::OPENS : "";
   }
 }
 
-// The page's entries at text size 2, the cursor's on a highlight. Returns the y under the last.
+// Language's row: the language in use, named in its own script, and on the right, Small and grey,
+// the word for "language" in the other one. Someone who can read only one of them finds the row.
+static void languageRow(int y, bool sel) {
+  canvas.setTextColor(sel ? ACCENT : TFT_WHITE);
+  canvas.drawString(tr(Str::LangName), 6, y);
+  const Lang other = nextLang(settings.lang);
+  useFont(Text::Small, other);
+  canvas.setTextColor(sel ? ACCENT : DIM);
+  canvas.drawRightString(tr(Str::LangWord, other), canvas.width() - 6, y + (16 - smallH(other)) / 2);
+  useFont(Text::Large);
+}
+
+// The page's entries, Large, the cursor's on a highlight. Returns the y under the last.
 static int entryRows(Page page) {
   char buf[8];
   int y = 32;
-  canvas.setTextSize(2);
+  useFont(Text::Large);
   for (uint8_t at = 0; at < entryCount(page); at++, y += 22) {
     const Entry& e = *selectedEntry({page, at});
     const bool sel = cursor == MenuCursor{page, at};
     if (sel) canvas.fillRoundRect(2, y - 3, canvas.width() - 4, 20, 4, SEL_BG);
+    if (e.item == Item::Language) {
+      languageRow(y, sel);
+      continue;
+    }
     canvas.setTextColor(sel ? ACCENT : TFT_WHITE);
-    canvas.drawString(e.label, 6, y);
+    canvas.drawString(tr(e.label), 6, y);
     canvas.setTextColor(sel ? ACCENT : e.kind == Kind::Open ? DIM : TFT_WHITE);
     canvas.drawRightString(valueText(e, buf), canvas.width() - 6, y);
   }
   return y;
 }
 
-static constexpr int INFO_STEP = 12;
-
 // The network that runs now, under Network's entries
 static void networkRows(int y) {
-  char buf[8];
+  char buf[24];
   canvas.drawFastHLine(6, y, canvas.width() - 12, DIM);
   y += 8;
-  canvas.setTextSize(1);
+  useFont(Text::Small);
+  const int step = smallH() + 4;
   if (netMode() == WifiMode::Local) {
-    row(y, text::WIFI_NAME, netName(), TFT_GREEN); y += INFO_STEP;
-    row(y, text::PASSWORD, netPassword(), TFT_YELLOW); y += INFO_STEP;
-    row(y, text::OPEN, netIp(), TFT_WHITE); y += INFO_STEP;
+    row(y, Str::NetWifiName, netName(), TFT_GREEN); y += step;
+    row(y, Str::NetPassword, netPassword(), TFT_YELLOW); y += step;
+    row(y, Str::NetOpen, netIp(), TFT_WHITE); y += step;
     snprintf(buf, sizeof(buf), "%d", netStations());
-    row(y, text::JOINED, buf, TFT_WHITE);
+    row(y, Str::NetJoined, buf, TFT_WHITE);
   } else if (netMode() == WifiMode::Online) {
     const bool joined = strcmp(netIp(), "none") != 0;
-    row(y, text::NETWORK, netHome()[0] ? netHome() : text::NONE, TFT_WHITE); y += INFO_STEP;
-    row(y, text::STATUS, netStatus(), joined ? TFT_GREEN : TFT_YELLOW); y += INFO_STEP;
-    if (joined || !netProblem()[0]) {
-      row(y, text::ADDRESS, netIp(), TFT_WHITE);
+    row(y, Str::NetHome, netHome()[0] ? netHome() : tr(Str::NetNone), TFT_WHITE); y += step;
+    const NetStatus status = netStatus();
+    snprintf(buf, sizeof(buf), tr(text::NET_STATUS[static_cast<uint8_t>(status)]), (unsigned long)netRetryS());
+    row(y, Str::NetStatusRow, status == NetStatus::None ? "" : buf, joined ? TFT_GREEN : TFT_YELLOW); y += step;
+    if (joined || netProblem() == NetProblem::None) {
+      row(y, Str::NetAddress, netIp(), TFT_WHITE);
     } else {
-      row(y, text::PROBLEM, netProblem(), TFT_RED);
+      row(y, Str::NetProblemRow, tr(text::NET_PROBLEM[static_cast<uint8_t>(netProblem())]), TFT_RED);
     }
   } else {
     canvas.setTextColor(DIM);
-    canvas.drawCenterString(text::WIFI_OFF, canvas.width() / 2, y);
+    canvas.drawCenterString(tr(Str::NetIsOff), canvas.width() / 2, y);
   }
 }
 
 static void drawAbout() {
   char buf[24];
-  canvas.setTextSize(1);
+  useFont(Text::Small);
   int y = 34;
   const int step = 16;
 
   const int level = M5.Power.getBatteryLevel();
   snprintf(buf, sizeof(buf), "%d%%  %.2fV", level, M5.Power.getBatteryVoltage() / 1000.0f);
-  row(y, text::BATTERY, buf, level < 20 ? TFT_RED : TFT_GREEN); y += step;
+  row(y, Str::AboutBattery, buf, level < 20 ? TFT_RED : TFT_GREEN); y += step;
 
   const bool chg = M5.Power.isCharging();
-  row(y, text::CHARGING, chg ? text::YES : text::NO, chg ? TFT_YELLOW : TFT_WHITE); y += step;
+  row(y, Str::AboutCharging, tr(chg ? Str::Yes : Str::No), chg ? TFT_YELLOW : TFT_WHITE); y += step;
 
-  row(y, text::FIRMWARE, FW_VERSION_NAME, TFT_WHITE); y += step;
+  row(y, Str::AboutFirmware, FW_VERSION_NAME, TFT_WHITE); y += step;
 
   const uint32_t s = millis() / 1000;
   snprintf(buf, sizeof(buf), "%02lu:%02lu:%02lu", (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60),
            (unsigned long)(s % 60));
-  row(y, text::UPTIME, buf, TFT_WHITE); y += step;
+  row(y, Str::AboutUptime, buf, TFT_WHITE); y += step;
 
-  row(y, text::CHIP, ESP.getChipModel(), TFT_WHITE); y += step;
+  row(y, Str::AboutChip, ESP.getChipModel(), TFT_WHITE); y += step;
 
   snprintf(buf, sizeof(buf), "%lu KB", (unsigned long)(ESP.getFreeHeap() / 1024));
-  row(y, text::FREE_RAM, buf, TFT_WHITE);
+  row(y, Str::AboutFreeRam, buf, TFT_WHITE);
 }
 
 static void drawControls() {
   const ControlCard& c = CONTROL_CARDS[card];
   char buf[8];
   snprintf(buf, sizeof(buf), "%d/%d", card + 1, NUM_CONTROL_CARDS);
-  canvas.setTextSize(1);
+  useFont(Text::Small);
   canvas.setTextColor(TFT_BLACK);
-  canvas.drawRightString(buf, canvas.width() - 6, 8);
-  canvas.setTextSize(2);
+  canvas.drawRightString(buf, canvas.width() - 6, 12 - smallH() / 2);  // centred in the title bar
+  useFont(Text::Large);
   canvas.setTextColor(ACCENT);
-  canvas.drawString(c.title, 6, 32);
-  canvas.setTextSize(1);
+  canvas.drawString(tr(c.title), 6, 32);
+  useFont(Text::Small);
   int y = 58;
   for (const Control& r : c.rows) {
     canvas.setTextColor(ACCENT);
-    canvas.drawString(r.keys, 6, y);
+    canvas.drawString(tr(r.keys), 6, y);
     canvas.setTextColor(TFT_WHITE);
-    canvas.drawString(r.does, 12, y + 11);
+    canvas.drawString(tr(r.does), 12, y + smallH() + 3);
     y += 30;
   }
 }
@@ -229,6 +235,7 @@ static void piece(int x, int y, const char* digits, bool sel) {
 
 static void drawEditor() {
   char buf[8];
+  canvas.setFont(&fonts::Font0);  // digits in either language
   canvas.setTextSize(3);  // HH:MM, 90 px wide. The font is fixed-width
   int unit = canvas.textWidth("0");
   int x = (canvas.width() - 5 * unit) / 2;
@@ -250,10 +257,10 @@ static void drawEditor() {
   snprintf(buf, sizeof(buf), "%02u", draft.day);
   piece(x + 8 * unit, 100, buf, field == DAY);
 
-  canvas.setTextSize(1);
+  useFont(Text::Small);
   if (clockSource() == ClockSource::Millis) {
     canvas.setTextColor(TFT_YELLOW);
-    canvas.drawCenterString(text::NO_RTC, canvas.width() / 2, 140);
+    canvas.drawCenterString(tr(Str::ClockNoRtc), canvas.width() / 2, 140);
   }
 }
 
@@ -261,7 +268,7 @@ static void drawEditor() {
 static void answerBoxes(int y) {
   const int w = 52, h = 24, gap = 11;
   const int x0 = (canvas.width() - 2 * w - gap) / 2;
-  canvas.setTextSize(2);
+  useFont(Text::Large);
   for (int i = 0; i < 2; i++) {
     const bool sel = (i == 1) == confirm.onYes;
     const int x = x0 + i * (w + gap);
@@ -271,7 +278,7 @@ static void answerBoxes(int y) {
       canvas.drawRoundRect(x, y, w, h, 4, DIM);
     }
     canvas.setTextColor(sel ? TFT_BLACK : TFT_WHITE);
-    canvas.drawCenterString(i ? text::YES : text::NO, x + w / 2, y + 5);
+    canvas.drawCenterString(tr(i ? Str::Yes : Str::No), x + w / 2, y + 5);
   }
 }
 
@@ -284,7 +291,7 @@ static void drawOver() {
   if (over == Over::Asking) {
     const text::Question& q = question(asked);
     titleBar(q.title);
-    const int y = centred(40, q.ask, 3, TFT_WHITE);
+    const int y = centred(40, q.ask, q.asks, TFT_WHITE);
     centred(y + 8, q.warn, 2, DIM);
     answerBoxes(150);
     help(text::HELP_CONFIRM);
@@ -294,14 +301,14 @@ static void drawOver() {
     help(text::HELP_ANY);
   } else {
     titleBar(text::NEW_PASS.title);
-    canvas.setTextSize(1);
+    useFont(Text::Small);
     canvas.setTextColor(DIM);
-    canvas.drawCenterString(text::NEW_PASS_JOIN, mid, 44);
+    canvas.drawCenterString(tr(Str::PassJoin), mid, 44);
     canvas.setTextColor(TFT_WHITE);
     canvas.drawCenterString(netName(), mid, 58);
     canvas.setTextColor(DIM);
-    canvas.drawCenterString(text::NEW_PASS_WITH, mid, 80);
-    canvas.setTextSize(2);
+    canvas.drawCenterString(tr(Str::PassWith), mid, 80);
+    useFont(Text::Large);
     canvas.setTextColor(TFT_YELLOW);
     canvas.drawCenterString(netPassword(), mid, 96);
     help(text::HELP_DONE);
@@ -457,6 +464,9 @@ static void pick(const Entry& e) {
         settings.volumeLevel = (settings.volumeLevel + 1) % NUM_VOLUME;
       } else if (e.item == Item::Net) {
         settings.wifi = nextWifiMode(netMode());
+      } else if (e.item == Item::Language) {
+        settings.lang = nextLang(settings.lang);
+        Serial.printf("Settings: lang=%s\n", LANG_NAMES[static_cast<uint8_t>(settings.lang)]);
       }
       applySettings();
       break;

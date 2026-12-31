@@ -7,6 +7,7 @@
 #include "messages.h"
 #include "pet.h"
 #include "screen.h"
+#include "settings.h"
 #include "sound.h"
 #include "sprites.h"
 #include "voice.h"
@@ -136,6 +137,21 @@ static const char* itemName(int i) {
   return "?";
 }
 
+// The name the bar shows, in the Settings' language. Serial and [state] keep itemName()'s English.
+constexpr Str ACTION_LABELS[] = {Str::BarFeed,  Str::BarSnack, Str::BarPlay,    Str::BarClean,
+                                 Str::BarSleep, Str::BarWake,  Str::BarMedicine};
+static_assert(sizeof(ACTION_LABELS) / sizeof(ACTION_LABELS[0]) == static_cast<int>(Action::Medicine) + 1,
+              "one label per Action");
+
+static const char* itemLabel(int i) {
+  switch (BAR[i].item) {
+    case Item::Act:    return tr(ACTION_LABELS[static_cast<uint8_t>(*itemAction(i))]);
+    case Item::Listen: return tr(Str::BarListen);
+    case Item::Stats:  return tr(Str::BarStats);
+  }
+  return "?";
+}
+
 static bool itemShown(int i) {
   if (BAR[i].item == Item::Listen) return voicesKept() != 0;
   return BAR[i].item != Item::Act || BAR[i].action != Action::Medicine || pet.sick;
@@ -208,17 +224,21 @@ static void drawBar() {
   const int cellW = canvas.width() / cells;     // 27 for five icons, 22 for six
   int x = (canvas.width() - cellW * cells) / 2;
   canvas.fillRect(0, top, canvas.width(), BAR_H, BAR_BG);
-  canvas.setTextSize(1);
+  useFont(Text::Small);
   canvas.setTextColor(ACCENT);
-  canvas.drawCenterString(itemName(selected), canvas.width() / 2, top + 3);
+  // The 12 px Chinese label takes the 2 px above it and the 2 px under the icons too
+  const int taller = smallH() - 8;
+  canvas.drawCenterString(itemLabel(selected), canvas.width() / 2, top + 3 - taller / 2);
+  const int iconTop = top + 14 + taller / 2;
+  static_assert(BAR_H >= 14 + ICON_PX + 2 + 2, "the selected box, 2 px around an icon, fits a Chinese label's bar");
   for (int k = first; k < first + cells; k++) {
     const int i = shown[k];
     const int iconX = x + (cellW - ICON_PX) / 2;
     if (i == selected) {
-      canvas.fillRoundRect(iconX - 2, top + 12, ICON_PX + 4, ICON_PX + 4, 3, SEL_BG);
-      canvas.drawRoundRect(iconX - 2, top + 12, ICON_PX + 4, ICON_PX + 4, 3, ACCENT);
+      canvas.fillRoundRect(iconX - 2, iconTop - 2, ICON_PX + 4, ICON_PX + 4, 3, SEL_BG);
+      canvas.drawRoundRect(iconX - 2, iconTop - 2, ICON_PX + 4, ICON_PX + 4, 3, ACCENT);
     }
-    drawIcon(BAR[i].icon, iconX, top + 14);
+    drawIcon(BAR[i].icon, iconX, iconTop);
     x += cellW;
   }
 }

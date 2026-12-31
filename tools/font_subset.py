@@ -11,7 +11,8 @@ which `pio run` fetches into .pio/libdeps. Each glyph's bytes are copied as they
 draws exactly as fonts::efontTW_12 and _16 do. The output depends only on the table and efont.
 
 The table is checked first: an English string must be ASCII (Font0 draws it), both columns must have
-the same printf conversions, and efont must have every character, so a row never draws a box.
+the same printf conversions, efont must have every character, so a row never draws a box, and the
+firmware (src/, include/) must name every row as Str::<Id>, so no unused row adds glyphs.
 """
 import argparse
 import re
@@ -60,6 +61,15 @@ def read_table():
     if not rows:
         fail("no rows in strings.def")
     return rows
+
+
+def check_used(rows):
+    code = "\n".join(p.read_text(encoding="utf-8") for d in ("src", "include") for p in (ROOT / d).rglob("*")
+                     if p.suffix in (".cpp", ".h") and p != OUT)
+    used = set(re.findall(r"\bStr::(\w+)", code))
+    unused = [key for key, _, _ in rows if key not in used]
+    if unused:
+        fail(f"strings.def rows nothing in src/ or include/ names as Str::<Id>: {', '.join(unused)}")
 
 
 def read_c_array(src, name):
@@ -166,6 +176,7 @@ def main():
         fail(f"{args.efont} is missing: run `pio run` once to fetch M5GFX, or pass --efont")
 
     rows = read_table()
+    check_used(rows)
     cps = set(range(0x20, 0x7F))
     for _, en, zh in rows:
         cps |= {ord(c) for c in en + zh}

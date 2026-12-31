@@ -44,10 +44,11 @@ const Scene* petScene(uint32_t nowMs);
 // away (the test hook's y and n too). src/screens/setup_prompt.cpp
 void setupPromptUpdate(const InputEvents& in);
 
-// The Updating screen (ARCHITECTURE.md section 16): the pet asleep, `title`, and a bar at `percent`,
+// The Updating screen (ARCHITECTURE.md section 16): the pet asleep, `title` in the Settings'
+// language, and a bar at `percent`,
 // or no bar for -1. update_ota.cpp draws it while it downloads, at boot before the canvas exists,
 // so it draws straight onto the panel. src/screens/update_screen.cpp
-void updateScreenDraw(const char* title, int percent);
+void updateScreenDraw(Str title, int percent);
 // The pet asleep, its eyes shut, standing on `bottom`, drawn onto `to` (pet_screen.cpp)
 void petDrawAsleep(lgfx::LovyanGFX& to, int bottom);
 
