@@ -68,7 +68,7 @@ static void printState() {
 #ifdef TAMA_TEST_HOOK
   const Scene* scene = petScene(millis());
 #endif
-  Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s bar=%s stage=%s full=%u happy=%u"
+  Serial.printf("[state] mode=%s bright=%d%% vol=%s sel=%s page=%s bar=%s stage=%s full=%u happy=%u"
                 " hyg=%u energy=%u poops=%u asleep=%d sick=%d age=%lu mistakes=%u"
                 " epoch=%lu clock=%s last=%lu board=%d power=%s usb=%d usb_ma=%d bat_ma=%ld"
                 " form=%s sound=%d bob_ms=%lu loop_ms=%lu wifi=%s ip=%s sta=%d heap=%lu heap_min=%lu mqtt=%s heap_block=%lu"
@@ -79,7 +79,7 @@ static void printState() {
                 "\n",
                 entry(current).mode,
                 BRIGHTNESS_PCT[settings.brightnessLevel], VOLUME_NAMES[settings.volumeLevel],
-                settingsSelName(), petBarName(), stageName(pet.stage), pet.fullness,
+                settingsSelName(), settingsPageName(), petBarName(), stageName(pet.stage), pet.fullness,
                 pet.happiness, pet.hygiene, pet.energy, pet.poops, pet.asleep, pet.sick,
                 (unsigned long)pet.ageMinutes, pet.careMistakes, (unsigned long)clockNow(),
                 CLOCK_NAMES[static_cast<uint8_t>(clockSource())], (unsigned long)pet.lastTickEpoch,

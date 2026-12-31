@@ -1,6 +1,6 @@
 # Wi-Fi modes, home Wi-Fi setup, and the clock over NTP
 
-Settings' fourth item, **Net**, steps through three Wi-Fi modes: Off, Local, and Online. Only one runs at a time. Local is the Stick's own WPA2 network and its page at 192.168.4.1, as in M8 ([wifi.md](./wifi.md)). The local page has a setup form for the home Wi-Fi's name and password, a time zone, and the broker's host, user, and password (for 10b). `POST /api/setup` saves them in NVS. Online joins the saved home Wi-Fi as a station, shows the network, the status, and the address in Settings, and retries a failed join after 15 s, then 30 s, doubling up to 10 minutes. Once it has an address, it sets the clock over NTP in the saved time zone, and the pet's last tick moves by the same step, so the pet lives no jump. The mode is saved. M8's saved Wi-Fi on loads as Local.
+The **Net** entry on Settings' Network page steps through three Wi-Fi modes: Off, Local, and Online. Only one runs at a time. Local is the Stick's own WPA2 network and its page at 192.168.4.1, as in M8 ([wifi.md](./wifi.md)). The local page has a setup form for the home Wi-Fi's name and password, a time zone, and the broker's host, user, and password (for 10b). `POST /api/setup` saves them in NVS. Online joins the saved home Wi-Fi as a station, shows the network, the status, and the address in Settings, and retries a failed join after 15 s, then 30 s, doubling up to 10 minutes. Once it has an address, it sets the clock over NTP in the saved time zone, and the pet's last tick moves by the same step, so the pet lives no jump. The mode is saved. M8's saved Wi-Fi on loads as Local.
 
 ## Sub-features
 
@@ -15,9 +15,9 @@ Settings' fourth item, **Net**, steps through three Wi-Fi modes: Off, Local, and
 
 ## How to get to it (user POV)
 
-- Hold A for Settings, press B three times to reach Net, and press A to step Off, Local, Online.
+- Hold A for Settings, press B twice to reach Network, press A, then A again on Net to step Off, Local, Online.
 - In Local, join `Tamagotchi-XXXX` from a phone, open `http://192.168.4.1`, and open **Home Wi-Fi setup, for Online** at the bottom. Type the home Wi-Fi's name and password. The time zone fills in from the phone's zone when the page knows it. The broker fields can stay empty until 10b. Tap **Save on the Stick**.
-- Step Net to Online. The rows below show the network, its status (`joining`, `joined`, `retry in 25 s`, or `not set up`), and the address, or the problem when a join failed (`not found`, `bad password`, `no answer`, or `failed`). The date row shows the date NTP set.
+- Step Net to Online. The rows below show the network, its status (`joining`, `joined`, `retry in 25 s`, or `not set up`), and the address, or the problem when a join failed (`not found`, `bad password`, `no answer`, or `failed`). Settings' Clock shows the date NTP set.
 
 ## Driving it with drive.py
 
@@ -27,7 +27,7 @@ Preconditions:
 - `LOG=.claude/verify-evidence/wifi-modes-$(date +%Y%m%d-%H%M%S).log`
 - `h` replaces the user's saved home Wi-Fi. Copy the NVS first (SKILL.md, Cleanup).
 
-- **Modes.** Run `DRIVE --reset --timeout 25 --log $LOG 'send:h' 'expect:Setup: 202 waiting for A' 'send:y' 'expect:Setup: saved tama-test-nonexistent' 'send:A' 'send:bbb' 'send:a' 'expect:Wi-Fi: local' 'send:a' 'expect:Wi-Fi: online, joining tama-test-nonexistent' 'send:?' 'expect:wifi=online ip=none' 'expect:retry in 15 s' 'expect:try 2' 'expect:retry in 30 s' 'send:a' 'expect:Wi-Fi: off' 'send:p' 'expect:Close settings'`. Exit `0`.
+- **Modes.** Run `DRIVE --reset --timeout 25 --log $LOG 'send:h' 'expect:Setup: 202 waiting for A' 'send:y' 'expect:Setup: saved tama-test-nonexistent' 'send:A' 'send:bba' 'expect:Settings: page network' 'send:a' 'expect:Wi-Fi: local' 'send:a' 'expect:Wi-Fi: online, joining tama-test-nonexistent' 'send:?' 'expect:wifi=online ip=none' 'expect:retry in 15 s' 'expect:try 2' 'expect:retry in 30 s' 'send:a' 'expect:Wi-Fi: off' 'send:p' 'expect:Settings: menu' 'send:p' 'expect:Close settings'`. Exit `0`.
 - **Everything.** `regress.py --only wifi-modes,ntp` runs both recipes with the NVS copy and write-back. `web_check.py --join` runs `web-setup` and `online-fails-safely`.
 - **NTP, live.** On the operator's home Wi-Fi only: run setup from a phone with the real network and the time zone this Mac uses, then `regress.py --only ntp`. Its line reads `PASS ntp joined ...` with the step and the offset from this Mac. `PASS ntp offline only` means the Stick had no home Wi-Fi of the user's.
 

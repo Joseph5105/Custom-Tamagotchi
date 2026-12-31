@@ -10,7 +10,7 @@ For diagrams of how the system works and the full hardware specs, see **[ARCHITE
 
 ## How it works at a glance
 
-The Stick runs the pet. A phone shows the same pet on a web page and sends care actions to it. Settings' **Net** item picks one of three modes: **Off**, **Local**, or **Online**. Only one mode runs at a time.
+The Stick runs the pet. A phone shows the same pet on a web page and sends care actions to it. The **Net** entry on Settings' **Network** page picks one of three modes: **Off**, **Local**, or **Online**. Only one mode runs at a time.
 
 ```mermaid
 flowchart LR
@@ -93,13 +93,15 @@ This part is for whoever holds the Stick. The Stick has three buttons: **A** on 
 | 🐱 Pet, bar shown | **A** | Do the selected action and hide the bar. On Stats, open 📊 Stats. On Listen, play the voice message again |
 | 🐱 Pet, bar shown | **PWR** | Hide the bar |
 | 📊 Stats | **A**, **hold A**, or **PWR** | Return to the kitten |
-| ⚙️ Settings | **B** | Move to the next item: Bright, Volume, Time, Net, New pass |
-| ⚙️ Settings | **A** | Change the selected item (brightness 20–100%, volume Off/Low/Med/High, 📡 Net Off/Local/Online). On Time, open 🕐 Set clock. On New pass, ask for a new Wi-Fi password |
-| 🔑 New pass | **Hold A** | In Local, make a new password for the Stick's Wi-Fi and show it. Every phone must join again. **B** or **PWR** backs out |
-| ⚙️ Settings | **Hold A** or click **PWR** | Save and return to the kitten |
-| 🕐 Set clock | **B** | Move to the next field: hour, minute, year, month, day |
-| 🕐 Set clock | **A** | Add 1 to the field (it wraps) |
-| 🕐 Set clock | **Hold A** or click **PWR** | Set the clock and return to Settings |
+| ⚙️ Settings menu | **B** | Move to the next entry: Bright, Volume, Network, Clock, About |
+| ⚙️ Settings menu | **A** | Change Bright (20–100%) or Volume (Off/Low/Med/High), or open the entry's page |
+| ⚙️ Settings menu | **Hold A** or click **PWR** | Save and return to the kitten |
+| ⚙️ A Settings page | **Hold A** or click **PWR** | Back to the menu |
+| 📡 Network | **B** / **A** | Move between Net and New pass / step Net Off, Local, Online, or ask about a new password |
+| ❓ A question (New pass) | **B**, then **A** | It starts on **No**. B moves to Yes, A picks. A on No, **hold A** or **PWR** answer No |
+| 🕐 Clock (Set clock) | **B** | Move to the next field: hour, minute, year, month, day |
+| 🕐 Clock (Set clock) | **A** | Add 1 to the field (it wraps) |
+| 🕐 Clock (Set clock) | **Hold A** or click **PWR** | Set the clock and return to the menu |
 | Any, "Save Wi-Fi setup?" showing | **A** / **B** | Save the setup the page just sent, or throw it away. With no answer it goes after 60 s |
 | Any, screen dim or dark | **Any button** | Light the screen. That press does nothing else |
 | Asleep (dark, on battery) | **A** | Wake the Stick. B and PWR don't wake it |
@@ -128,7 +130,7 @@ A sleeping pet refuses everything but Wake. A refused action buzzes instead of h
 Leave a stat at 0, or 3 poops, for 15 minutes and that counts as a care mistake. A pet left dirty that long also gets sick.
 The icons at the top of the pet screen show what the pet needs. Poops sit along the bottom.
 Neglect the pet for 12 hours in a row (a stat stuck at 0, or 3 poops) and it gets sick, whatever it needs. It never dies. Any care that fixes the need ends the streak, and Medicine cures it.
-The pet is saved to flash. Turn the Stick off and on and it comes back as you left it, and it lives the time it was off (up to 7 days), so set the clock first: hold A, B twice to Time, A. Without a set clock, the pet simply picks up where it stopped.
+The pet is saved to flash. Turn the Stick off and on and it comes back as you left it, and it lives the time it was off (up to 7 days), so set the clock first: hold A, B three times to Clock, A. Without a set clock, the pet simply picks up where it stopped.
 
 ### Growing up
 
@@ -146,15 +148,15 @@ An egg takes no care: it refuses every action, and nothing decays. Hatching and 
 
 The Stick can run its own Wi-Fi network, so a phone can look after the pet:
 
-1. Hold A for Settings, press B three times to reach **Net**, and press A. It reads **Local**.
-2. Settings now shows the network's name (`Tamagotchi-XXXX`), its **password**, the address to open, and how many devices joined.
+1. Hold A for Settings, press B twice to reach **Network**, and press A. On **Net**, press A. It reads **Local**.
+2. The Network page now shows the network's name (`Tamagotchi-XXXX`), its **password**, the address to open, and how many devices joined.
 3. On your phone, join that network with that password, then open **http://192.168.4.1**.
 
 The page shows the pet's stats, stage, and age, and refreshes every 3 seconds. Its buttons (Feed, Snack, Play, Clean, Sleep, Wake, Medicine) act as if you pressed them on the Stick, with the same jingle. Buttons the pet can't take right now are grey. Snack is only on the page: +10 fullness and +10 happiness.
 
-The network is WPA2/WPA3, never open: a phone that speaks WPA3 uses it, and a WPA2-only device joins with the same password. Each Stick makes its own password the first time Wi-Fi turns on and keeps it. Wi-Fi is off until you turn it on, and the setting is saved. The radio drains the battery: while a phone is joined, the Stick stays awake, and a full battery lasts roughly an hour. With no phone joined, it sleeps after 5 idle minutes as usual and turns Wi-Fi back on when it wakes. Only Settings shows that Wi-Fi is on. Turn it off there when you're done.
+The network is WPA2/WPA3, never open: a phone that speaks WPA3 uses it, and a WPA2-only device joins with the same password. Each Stick makes its own password the first time Wi-Fi turns on and keeps it. Wi-Fi is off until you turn it on, and the setting is saved. The radio drains the battery: while a phone is joined, the Stick stays awake, and a full battery lasts roughly an hour. With no phone joined, it sleeps after 5 idle minutes as usual and turns Wi-Fi back on when it wakes. Only Settings' Network page shows that Wi-Fi is on. Turn it off there when you're done.
 
-The Settings screen also shows live **battery %/voltage, charging state, date, uptime, free RAM and chip model**. While Wi-Fi is on, the network's name, password, address, and joined count take the place of charging, date, uptime, and chip.
+Settings' **About** page shows live **battery %/voltage, charging state, firmware version, uptime, chip model and free RAM**. The **Network** page shows the running network under its entries: in Local the network's name, password, address, and joined count, in Online the home network, its status, and the address or the problem.
 The same info prints once a second to `pio device monitor` while Settings is open.
 Brightness and volume are saved to flash and come back after a power-off.
 
@@ -298,7 +300,7 @@ Custom-Tamagotchi/
 │       ├── stats_screen.cpp     # The Stats screen
 │       ├── setup_prompt.cpp     # "Save Wi-Fi setup?" over any screen (11b)
 │       ├── update_screen.cpp    # "Updating 47 %", drawn straight onto the panel (12b)
-│       └── settings_screen.cpp  # The Settings screen and Set clock
+│       └── settings_screen.cpp  # The Settings menu, its pages, and Set clock
 ├── include/
 │   ├── pet.h          # The pet model: PetState, petNew, petTick, petCatchUp, petApply, petGrowUp
 │   ├── storage.h      # loadSettings/saveSettings, loadPet/savePet
@@ -324,6 +326,7 @@ Custom-Tamagotchi/
 │   ├── broker_ca.h    # The root certificate the broker's chain ends at
 │   ├── pages_ca.h     # The root certificates GitHub Pages' chain ends at, for updates
 │   ├── watched_tls.h  # The TLS client that feeds the loop watchdog while it connects
+│   ├── settings_menu.h # The Settings menu as a table, and its yes/no question
 │   └── settings.h     # Settings values + apply
 ├── data/              # The web page (index.html, app.js), built into the firmware and published to GitHub Pages
 ├── web/               # mqtt.min.js (MQTT.js 5.18.0), for the page on GitHub Pages only

@@ -167,7 +167,7 @@ flowchart LR
 
 **In one sentence:** you write C++ in `src/`, PlatformIO compiles it into `firmware.bin`, esptool sends it over USB into the Stick's flash memory, and the ESP32 runs it every time it powers on.
 
-**Running.** Settings' Net item picks the mode, and only one runs at a time. Off uses no radio. Local makes the Stick its own Wi-Fi network, and the phone opens the page the Stick serves (§ 12). Online joins the home Wi-Fi: the page comes from GitHub Pages, and the phone and the Stick meet at an EMQX broker (§ 14). Firmware updates come from GitHub Pages too, signed by the release workflow (§ 16).
+**Running.** The Net entry on Settings' Network page picks the mode, and only one runs at a time. Off uses no radio. Local makes the Stick its own Wi-Fi network, and the phone opens the page the Stick serves (§ 12). Online joins the home Wi-Fi: the page comes from GitHub Pages, and the phone and the Stick meet at an EMQX broker (§ 14). Firmware updates come from GitHub Pages too, signed by the release workflow (§ 16).
 
 ```mermaid
 flowchart LR
@@ -272,7 +272,7 @@ flowchart TD
         LT["petCatchUp(pet, clockNow()): a minute at a time<br/>(test build: t = petTick(pet, 60), m = 1 min, n = new pet)"]
         LP{"powerUpdate(): idle 30 s dim · 60 s off<br/>5 min sleep (not on USB, not with a phone joined)<br/>a press that wakes the screen is dropped"}
         LZ(["exit() · save · Wi-Fi off · deep sleep<br/>until A or the hourly timer"])
-        L3["next = current screen's update(in, now)<br/>Pet: bob · blink · hop · squeak · condition · action bar → petApply(), Stats item → Stats, hold A → Settings<br/>Stats: A / hold A / PWR → Pet<br/>Settings: B next · A change · Time → Set clock, hold A / PWR → Pet"]
+        L3["next = current screen's update(in, now)<br/>Pet: bob · blink · hop · squeak · condition · action bar → petApply(), Stats item → Stats, hold A → Settings<br/>Stats: A / hold A / PWR → Pet<br/>Settings: B next · A change or open a page · hold A / PWR back to the menu, then → Pet"]
         LW["NTP synced? → setClock(), the last tick moves too<br/>a web action queued? → petAct(): petApply()<br/>· its jingle · a hop, as A on the bar"]
         LS["pet changed? → save<br/>stage changed? → Stage line · jingle · save<br/>5 min since a save? → save"]
         L4{"next ≠ current?"}
@@ -302,7 +302,8 @@ flowchart TD
 | `include/screen.h` | `ScreenId` and `Screen {enter, update, exit}` |
 | `src/screens/pet_screen.cpp` | The pet screen: each form's look (sprite, palette, scale), its animation timers, the pet's condition cues, the action bar and its jingles, `petAct()` (an action with its jingle, from the bar or the web), and the `bar=` and `bob_ms=` fields of `[state]` |
 | `src/screens/stats_screen.cpp` | The Stats screen: the four stats as bars, then stage (and an adult's form), age, poops, sleep, health, and care mistakes |
-| `src/screens/settings_screen.cpp` | The Settings screen, its cursor, the Set clock editor, the Net item (Off, Local, Online), the rows each mode shows, and the `[settings]` info line |
+| `include/settings_menu.h` | The Settings menu as one table of entries (page, kind, label), the cursor's moves, and the yes/no question (`confirmStep()`). Pure, tested by `test_settings_menu` |
+| `src/screens/settings_screen.cpp` | Draws the Settings menu and its pages (Network, Clock, About), the Set clock editor, the question, every phrase it shows (its `text` block), and the `[settings]` info line |
 | `include/settings.h`, `src/settings.cpp` | The brightness, volume and Wi-Fi mode (`WifiMode`). The volume goes to `sound`, the brightness through `power`, the Wi-Fi mode to `net` |
 | `include/net.h`, `src/net.cpp` | Wi-Fi: one mode at a time. Local is the WPA2/WPA3 access point (WPA3 since 11c), its name and password, the web server and its routes, and the action queue. Online joins the home Wi-Fi, retries with backoff, and starts NTP. Since 10b it also runs the MQTT link to the broker, and since 13b the `msg` topic. The only code that uses the radio |
 | `include/web_api.h`, `src/web_api.cpp` | The web app's rules: the action body parser, the setup form parser, the action queue, the answers, and the pet as JSON. Plain C++ |
@@ -689,7 +690,7 @@ stateDiagram-v2
     Pet --> Stats: action bar → Stats, A
     Pet --> Settings: hold A (kept from today)
     Stats --> Pet: A / PWR
-    Settings --> Pet: hold A / PWR (saves)
+    Settings --> Pet: hold A / PWR on the menu (saves)
 
     state Pet {
         direction LR
@@ -714,6 +715,15 @@ stateDiagram-v2
 | Any | **Hold A** | Settings (kept) |
 
 Blinking moved from button B to an idle animation that runs every 3 to 7 s, at random. This controls change was chosen during the autonomous build run, following this section's proposal. The operator has not confirmed it yet. It is easy to change in `src/screens/pet_screen.cpp`.
+
+**Settings is a menu of sections** (2026-12-30, from the operator's report that Settings was clumped and New pass easy to hit). `include/settings_menu.h` holds one table, `ENTRIES`. Each entry names the page that lists it, its kind, and its label. A Value entry steps in place (Bright, Volume, Net). An Open entry opens a page (Network, Clock, About). A Confirm entry asks first (New pass).
+
+- **The menu** lists Bright, Volume, Network, Clock and About. The two everyday knobs stay one press away, and nothing live shows there. **Network** lists Net and New pass, with the running network's rows under them. **Clock** is the Set clock editor. **About** shows battery, charging, firmware, uptime, chip and free RAM.
+- **Buttons.** B moves down the page and wraps. A picks. Hold A or PWR goes back one level: from a page to the menu, on the entry that opened it (`Settings: menu`), and from the menu to the pet, which saves. A opening a page prints `Settings: page <name>`.
+- **`[state]`** reports `page=` and `sel=`, the entry's name, or `none` on a page with no entries.
+- **Words.** Every phrase `settings_screen.cpp` draws is in its `text` block, and the labels are in `ENTRIES`, so the translation changes those two places. A row at text size 2 holds 10 characters, label and value together, and `test_settings_menu` checks each entry against its widest value. The old list started labels at x = 18, so `Bright` ran into `100%` and `Volume` into `High` (by the font's width, not seen on the Stick).
+
+**Decision: one yes/no question for a step that can't be undone.** It starts on No. B moves between No and Yes, A picks the one shown, and hold A or PWR answer No. Before, New pass took a hold of A as yes, the same hold that leaves Settings, so the habit of leaving made a new password and cut every phone off. A 3 s hold with a countdown was the other choice. It keeps a hold of A meaning yes on one screen and back on every other. Serial prints `Settings: newpass asks`, `Settings: newpass on yes`, then `Settings: newpass, yes` or `Settings: newpass, no`. `test_settings_menu` checks that a hold of A or PWR never says yes, Yes picked or not.
 
 **Decision: one shared screen canvas, owned by `display`.** Before 3a the pet screen kept a 128×240 canvas (~61 KB), and Settings allocated another full-screen canvas (~65 KB) each time it opened. With one shared canvas, peak RAM stays flat and the heap doesn't fragment. That matters once Wi-Fi needs its 50–80 KB. Measured in 3a: free heap with Settings open went from 167 KB to 229 KB.
 
@@ -1019,7 +1029,7 @@ sequenceDiagram
 | A tunnel (Cloudflare Tunnel, ngrok) to the Stick's page | It needs a computer running at home to host the tunnel. The Stick can't run one |
 | Vercel and Supabase | The extra parts described above |
 
-**Wi-Fi modes.** The Settings Wi-Fi item cycles **Off → Local → Online**. As built in 10a, the item reads Net, because "Wi-Fi" runs into "Online" at text size 2.
+**Wi-Fi modes.** The Net entry on Settings' Network page cycles **Off → Local → Online**. As built in 10a, the item reads Net, because "Wi-Fi" runs into "Online" at text size 2.
 
 - **Local** is M8 as it is: the Stick's own WPA2 network and its page at `192.168.4.1`.
 - **Online** joins your home Wi-Fi as a normal device (station mode) and connects to the broker. Only one mode runs at a time.
@@ -1419,7 +1429,7 @@ The Stick is going to someone far away. After that, nobody can plug it into this
 2. On the Stick's own page, set up the broker with the `stick` login and any Wi-Fi. Then in Settings, set Quiet hours, then New egg.
 3. Charge it to 100 %.
 4. In the EMQX console, add the user `her` and the rules for it. Send her the Pages link and her login.
-5. When she has it: she holds the side button to turn it on, sets Net to Local, joins `Tamagotchi-XXXX` with the password on the Settings screen, types her Wi-Fi on `http://192.168.4.1`, presses A, and sets Net to Online.
+5. When she has it: she holds the side button to turn it on, sets Net to Local, joins `Tamagotchi-XXXX` with the password on Settings' Network page, types her Wi-Fi on `http://192.168.4.1`, presses A, and sets Net to Online.
 
 **Not in M14.** "Thinking of you" taps, a countdown to the next visit, special days, and doodles. Each of them can come later as an update over the internet, since M12 makes that possible.
 

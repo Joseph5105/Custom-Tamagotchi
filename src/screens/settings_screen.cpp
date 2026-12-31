@@ -7,11 +7,54 @@
 #include "net.h"
 #include "screen.h"
 #include "settings.h"
+#include "settings_menu.h"
 #include "sound.h"
 #include "storage.h"
 
-enum Item { ITEM_BRIGHTNESS, ITEM_VOLUME, ITEM_TIME, ITEM_WIFI, ITEM_NEW_PASSWORD, NUM_ITEMS };
-static constexpr const char* ITEM_NAMES[] = {"bright", "volume", "time", "wifi", "newpass"};  // for [state] sel=
+// Every phrase this screen draws, apart from the menu's labels (settings_menu.h), so a translation
+// changes this block and the table only.
+namespace text {
+constexpr const char* HELP_LIST[] = {"B: next   A: pick", "hold A / PWR: back"};
+constexpr const char* HELP_INFO[] = {"", "hold A / PWR: back"};
+constexpr const char* HELP_EDITOR[] = {"B: next   A: +1", "hold A / PWR: done"};
+constexpr const char* HELP_CONFIRM[] = {"B: No / Yes   A: pick", "hold A / PWR: back"};
+constexpr const char* HELP_DONE[] = {"", "A / PWR: done"};
+constexpr const char* HELP_ANY[] = {"", "any button: back"};
+constexpr const char* NO = "No";
+constexpr const char* YES = "Yes";
+constexpr const char* OPENS = ">";
+constexpr const char* NO_RTC = "no RTC: kept until power-off";
+
+// A question before a step that can't be undone: `ask` in white, `warn` in grey under it
+struct Question {
+  const char* title;
+  const char* ask[3];
+  const char* warn[2];
+};
+constexpr Question NEW_PASS = {"NEW PASS", {"Make a new Wi-Fi", "password for the", "Stick's network?"},
+                               {"Every phone must", "join it again."}};
+constexpr const char* NEW_PASS_LOCAL_ONLY[] = {"Set Net to Local", "first."};
+constexpr const char* NEW_PASS_JOIN = "Join";
+constexpr const char* NEW_PASS_WITH = "with the password";
+
+constexpr const char* WIFI_OFF = "Wi-Fi is off.";
+constexpr const char* WIFI_NAME = "Wi-Fi";
+constexpr const char* PASSWORD = "Password";
+constexpr const char* OPEN = "Open";
+constexpr const char* JOINED = "Joined";
+constexpr const char* NETWORK = "Network";
+constexpr const char* NONE = "none";
+constexpr const char* STATUS = "Status";
+constexpr const char* ADDRESS = "Address";
+constexpr const char* PROBLEM = "Problem";
+
+constexpr const char* BATTERY = "Battery";
+constexpr const char* CHARGING = "Charging";
+constexpr const char* FIRMWARE = "Firmware";
+constexpr const char* UPTIME = "Uptime";
+constexpr const char* CHIP = "Chip";
+constexpr const char* FREE_RAM = "Free RAM";
+}  // namespace text
 
 // Set clock edits these fields, in this order: B moves to the next one, A adds 1.
 enum Field { HOUR, MINUTE, YEAR, MONTH, DAY, NUM_FIELDS };
@@ -21,20 +64,22 @@ static constexpr uint16_t MIN_YEAR = 2025, MAX_YEAR = 2099;  // the RTC stores u
 static constexpr uint16_t ACCENT = lgfx::color565(255, 140, 0);
 static constexpr uint16_t DIM    = lgfx::color565(150, 150, 170);
 static constexpr uint16_t BG     = lgfx::color565(20, 22, 35);
+static constexpr uint16_t SEL_BG = lgfx::color565(70, 55, 30);
 
-static int selected = ITEM_BRIGHTNESS;
+static MenuCursor cursor = menuStart();
 static uint32_t lastRefresh = 0;
 
-// The Set clock editor, open over the Settings list while `editing`
-static bool editing = false;
-static DateTime opened;  // the time when the editor opened
-static DateTime draft;   // that time, as the player has changed it
+// The Set clock editor is the Clock page. It edits a draft of the time it opened at.
+static DateTime opened;
+static DateTime draft;
 static Field field = HOUR;
 
-// New Wi-Fi password, open over the Settings list: it asks first (a hold of A makes the new
-// password), then shows the new one.
-enum Password { PASSWORD_CLOSED, PASSWORD_ASKING, PASSWORD_SHOWN };
-static Password password = PASSWORD_CLOSED;
+// What shows over the page: nothing, the question for the entry `asked`, New pass's notice that
+// it needs Local, or the new password.
+enum class Over : uint8_t { None, Asking, LocalOnly, PassShown };
+static Over over = Over::None;
+static Item asked = Item::NewPass;
+static Confirm confirm = confirmStart();
 
 static void row(int y, const char* label, const char* value, uint16_t valueColor) {
   canvas.setTextColor(DIM);
@@ -51,114 +96,114 @@ static void titleBar(const char* title) {
   canvas.drawString(title, 6, 4);
 }
 
-static void help(const char* line1, const char* line2) {
+static void help(const char* const (&two)[2]) {
   canvas.setTextSize(1);
   canvas.setTextColor(DIM);
-  canvas.drawCenterString(line1, canvas.width() / 2, canvas.height() - 26);
-  canvas.drawCenterString(line2, canvas.width() / 2, canvas.height() - 14);
+  canvas.drawCenterString(two[0], canvas.width() / 2, canvas.height() - 26);
+  canvas.drawCenterString(two[1], canvas.width() / 2, canvas.height() - 14);
 }
 
-static void date(int y, const DateTime& now) {
-  if (clockSource() == ClockSource::Millis) {
-    row(y, "Date", "no RTC", TFT_YELLOW);
-    return;
-  }
-  char buf[16];
-  snprintf(buf, sizeof(buf), "%04u-%02u-%02u", now.year, now.month, now.day);
-  row(y, "Date", buf, TFT_WHITE);
-}
-
-static void drawList() {
-  char buf[32];
-  titleBar("SETTINGS");
-  DateTime now = fromEpoch(clockNow());
-
-  // Editable items
-  int y = 32;
-  for (int i = 0; i < NUM_ITEMS; i++) {  // 20 px apart, so five items and six rows fit over the help
-    bool sel = (i == selected);
-    if (sel) canvas.fillRoundRect(2, y - 3, canvas.width() - 4, 20, 4, M5.Display.color565(70, 55, 30));
-    canvas.setTextColor(sel ? ACCENT : TFT_WHITE);
-    canvas.drawString(sel ? ">" : " ", 4, y);
-    canvas.setTextColor(TFT_WHITE);
-    if (i == ITEM_BRIGHTNESS) {
-      canvas.drawString("Bright", 18, y);
-      snprintf(buf, sizeof(buf), "%d%%", BRIGHTNESS_PCT[settings.brightnessLevel]);
-    } else if (i == ITEM_VOLUME) {
-      canvas.drawString("Volume", 18, y);
-      snprintf(buf, sizeof(buf), "%s", VOLUME_NAMES[settings.volumeLevel]);
-    } else if (i == ITEM_WIFI) {
-      canvas.drawString("Net", 18, y);
-      snprintf(buf, sizeof(buf), "%s", WIFI_MODE_LABELS[static_cast<uint8_t>(netMode())]);
-    } else if (i == ITEM_NEW_PASSWORD) {
-      canvas.drawString("New pass", 18, y);
-      buf[0] = '\0';
-    } else {
-      canvas.drawString("Time", 18, y);
-      snprintf(buf, sizeof(buf), "%02u:%02u", now.hour, now.minute);
-    }
-    canvas.setTextColor(sel ? ACCENT : TFT_WHITE);
-    canvas.drawRightString(buf, canvas.width() - 6, y);
-    y += 20;
-  }
-
-  canvas.drawFastHLine(6, y, canvas.width() - 12, DIM);
-  y += 6;
-
+// Lines centred at text size 1, 14 px apart. Returns the y under the last.
+static int centred(int y, const char* const* each, int n, uint16_t color) {
   canvas.setTextSize(1);
-  const int step = 12;
+  canvas.setTextColor(color);
+  for (int i = 0; i < n; i++, y += 14) canvas.drawCenterString(each[i], canvas.width() / 2, y);
+  return y;
+}
 
-  int level = M5.Power.getBatteryLevel();
-  int mv = M5.Power.getBatteryVoltage();
-  snprintf(buf, sizeof(buf), "%d%%  %.2fV", level, mv / 1000.0f);
-  row(y, "Battery", buf, level < 20 ? TFT_RED : TFT_GREEN); y += step;
+// What an entry shows on the right of its row
+static const char* valueText(const Entry& e, char (&buf)[8]) {
+  switch (e.item) {
+    case Item::Bright:
+      snprintf(buf, sizeof(buf), "%d%%", BRIGHTNESS_PCT[settings.brightnessLevel]);
+      return buf;
+    case Item::Volume: return VOLUME_NAMES[settings.volumeLevel];
+    case Item::Net:    return WIFI_MODE_LABELS[static_cast<uint8_t>(netMode())];
+    default:           return e.kind == Kind::Open ? text::OPENS : "";
+  }
+}
 
+// The page's entries at text size 2, the cursor's on a highlight. Returns the y under the last.
+static int entryRows(Page page) {
+  char buf[8];
+  int y = 32;
+  canvas.setTextSize(2);
+  for (uint8_t at = 0; at < entryCount(page); at++, y += 22) {
+    const Entry& e = *selectedEntry({page, at});
+    const bool sel = cursor == MenuCursor{page, at};
+    if (sel) canvas.fillRoundRect(2, y - 3, canvas.width() - 4, 20, 4, SEL_BG);
+    canvas.setTextColor(sel ? ACCENT : TFT_WHITE);
+    canvas.drawString(e.label, 6, y);
+    canvas.setTextColor(sel ? ACCENT : e.kind == Kind::Open ? DIM : TFT_WHITE);
+    canvas.drawRightString(valueText(e, buf), canvas.width() - 6, y);
+  }
+  return y;
+}
+
+static constexpr int INFO_STEP = 12;
+
+// The network that runs now, under Network's entries
+static void networkRows(int y) {
+  char buf[8];
+  canvas.drawFastHLine(6, y, canvas.width() - 12, DIM);
+  y += 8;
+  canvas.setTextSize(1);
   if (netMode() == WifiMode::Local) {
-    row(y, "Wi-Fi", netName(), TFT_GREEN); y += step;
-    row(y, "Password", netPassword(), TFT_YELLOW); y += step;
-    row(y, "Open", netIp(), TFT_WHITE); y += step;
+    row(y, text::WIFI_NAME, netName(), TFT_GREEN); y += INFO_STEP;
+    row(y, text::PASSWORD, netPassword(), TFT_YELLOW); y += INFO_STEP;
+    row(y, text::OPEN, netIp(), TFT_WHITE); y += INFO_STEP;
     snprintf(buf, sizeof(buf), "%d", netStations());
-    row(y, "Joined", buf, TFT_WHITE); y += step;
+    row(y, text::JOINED, buf, TFT_WHITE);
   } else if (netMode() == WifiMode::Online) {
     const bool joined = strcmp(netIp(), "none") != 0;
-    row(y, "Network", netHome()[0] ? netHome() : "none", TFT_WHITE); y += step;
-    row(y, "Status", netStatus(), joined ? TFT_GREEN : TFT_YELLOW); y += step;
+    row(y, text::NETWORK, netHome()[0] ? netHome() : text::NONE, TFT_WHITE); y += INFO_STEP;
+    row(y, text::STATUS, netStatus(), joined ? TFT_GREEN : TFT_YELLOW); y += INFO_STEP;
     if (joined || !netProblem()[0]) {
-      row(y, "Address", netIp(), TFT_WHITE); y += step;
+      row(y, text::ADDRESS, netIp(), TFT_WHITE);
     } else {
-      row(y, "Problem", netProblem(), TFT_RED); y += step;
+      row(y, text::PROBLEM, netProblem(), TFT_RED);
     }
-    date(y, now); y += step;
   } else {
-    bool chg = M5.Power.isCharging();
-    row(y, "Charging", chg ? "Yes" : "No", chg ? TFT_YELLOW : TFT_WHITE); y += step;
-
-    date(y, now); y += step;
-
-    uint32_t s = millis() / 1000;
-    snprintf(buf, sizeof(buf), "%02lu:%02lu:%02lu", (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60), (unsigned long)(s % 60));
-    row(y, "Uptime", buf, TFT_WHITE); y += step;
-
-    row(y, "Chip", ESP.getChipModel(), TFT_WHITE); y += step;
+    canvas.setTextColor(DIM);
+    canvas.drawCenterString(text::WIFI_OFF, canvas.width() / 2, y);
   }
+}
+
+static void drawAbout() {
+  char buf[24];
+  canvas.setTextSize(1);
+  int y = 34;
+  const int step = 16;
+
+  const int level = M5.Power.getBatteryLevel();
+  snprintf(buf, sizeof(buf), "%d%%  %.2fV", level, M5.Power.getBatteryVoltage() / 1000.0f);
+  row(y, text::BATTERY, buf, level < 20 ? TFT_RED : TFT_GREEN); y += step;
+
+  const bool chg = M5.Power.isCharging();
+  row(y, text::CHARGING, chg ? text::YES : text::NO, chg ? TFT_YELLOW : TFT_WHITE); y += step;
+
+  row(y, text::FIRMWARE, FW_VERSION_NAME, TFT_WHITE); y += step;
+
+  const uint32_t s = millis() / 1000;
+  snprintf(buf, sizeof(buf), "%02lu:%02lu:%02lu", (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60),
+           (unsigned long)(s % 60));
+  row(y, text::UPTIME, buf, TFT_WHITE); y += step;
+
+  row(y, text::CHIP, ESP.getChipModel(), TFT_WHITE); y += step;
 
   snprintf(buf, sizeof(buf), "%lu KB", (unsigned long)(ESP.getFreeHeap() / 1024));
-  row(y, "Free RAM", buf, TFT_WHITE); y += step;
-
-  help("B: next   A: change", "hold A / PWR: back");
+  row(y, text::FREE_RAM, buf, TFT_WHITE);
 }
 
 // One field of the editor: orange and underlined when it is the one A changes
-static void piece(int x, int y, const char* text, bool sel) {
+static void piece(int x, int y, const char* digits, bool sel) {
   canvas.setTextColor(sel ? ACCENT : TFT_WHITE);
-  canvas.drawString(text, x, y);
-  if (sel) canvas.fillRect(x, y + canvas.fontHeight() + 2, canvas.textWidth(text), 2, ACCENT);
+  canvas.drawString(digits, x, y);
+  if (sel) canvas.fillRect(x, y + canvas.fontHeight() + 2, canvas.textWidth(digits), 2, ACCENT);
 }
 
 static void drawEditor() {
   char buf[8];
-  titleBar("SET CLOCK");
-
   canvas.setTextSize(3);  // HH:MM, 90 px wide. The font is fixed-width
   int unit = canvas.textWidth("0");
   int x = (canvas.width() - 5 * unit) / 2;
@@ -183,51 +228,70 @@ static void drawEditor() {
   canvas.setTextSize(1);
   if (clockSource() == ClockSource::Millis) {
     canvas.setTextColor(TFT_YELLOW);
-    canvas.drawCenterString("no RTC: kept until power-off", canvas.width() / 2, 140);
+    canvas.drawCenterString(text::NO_RTC, canvas.width() / 2, 140);
   }
-  help("B: next   A: +1", "hold A / PWR: done");
 }
 
-static void drawPassword() {
-  titleBar("NEW PASS");
-  canvas.setTextSize(1);
+// A No and a Yes box side by side, the cursor's filled
+static void answerBoxes(int y) {
+  const int w = 52, h = 24, gap = 11;
+  const int x0 = (canvas.width() - 2 * w - gap) / 2;
+  canvas.setTextSize(2);
+  for (int i = 0; i < 2; i++) {
+    const bool sel = (i == 1) == confirm.onYes;
+    const int x = x0 + i * (w + gap);
+    if (sel) {
+      canvas.fillRoundRect(x, y, w, h, 4, ACCENT);
+    } else {
+      canvas.drawRoundRect(x, y, w, h, 4, DIM);
+    }
+    canvas.setTextColor(sel ? TFT_BLACK : TFT_WHITE);
+    canvas.drawCenterString(i ? text::YES : text::NO, x + w / 2, y + 5);
+  }
+}
+
+static const text::Question& question(Item) { return text::NEW_PASS; }
+
+static void drawOver() {
   const int mid = canvas.width() / 2;
-  if (password == PASSWORD_SHOWN) {
+  if (over == Over::Asking) {
+    const text::Question& q = question(asked);
+    titleBar(q.title);
+    const int y = centred(40, q.ask, 3, TFT_WHITE);
+    centred(y + 8, q.warn, 2, DIM);
+    answerBoxes(150);
+    help(text::HELP_CONFIRM);
+  } else if (over == Over::LocalOnly) {
+    titleBar(text::NEW_PASS.title);
+    centred(60, text::NEW_PASS_LOCAL_ONLY, 2, TFT_YELLOW);
+    help(text::HELP_ANY);
+  } else {
+    titleBar(text::NEW_PASS.title);
+    canvas.setTextSize(1);
     canvas.setTextColor(DIM);
-    canvas.drawCenterString("Join", mid, 44);
+    canvas.drawCenterString(text::NEW_PASS_JOIN, mid, 44);
     canvas.setTextColor(TFT_WHITE);
     canvas.drawCenterString(netName(), mid, 58);
     canvas.setTextColor(DIM);
-    canvas.drawCenterString("with the password", mid, 80);
+    canvas.drawCenterString(text::NEW_PASS_WITH, mid, 80);
     canvas.setTextSize(2);
     canvas.setTextColor(TFT_YELLOW);
     canvas.drawCenterString(netPassword(), mid, 96);
-    help("", "A / PWR: done");
-    return;
-  }
-  canvas.setTextColor(TFT_WHITE);
-  canvas.drawCenterString("Make a new Wi-Fi", mid, 44);
-  canvas.drawCenterString("password for the", mid, 58);
-  canvas.drawCenterString("Stick's network?", mid, 72);
-  canvas.setTextColor(DIM);
-  canvas.drawCenterString("Every phone must", mid, 96);
-  canvas.drawCenterString("join it again.", mid, 110);
-  if (netMode() != WifiMode::Local) {
-    canvas.setTextColor(TFT_YELLOW);
-    canvas.drawCenterString("Set Net to Local.", mid, 134);
-    help("", "B / PWR: back");
-  } else {
-    help("hold A: make it", "B / PWR: back");
+    help(text::HELP_DONE);
   }
 }
 
 static void drawSettings() {
-  if (editing) {
-    drawEditor();
-  } else if (password != PASSWORD_CLOSED) {
-    drawPassword();
+  if (over != Over::None) {
+    drawOver();
   } else {
-    drawList();
+    titleBar(PAGE_TITLES[static_cast<uint8_t>(cursor.page)]);
+    switch (cursor.page) {
+      case Page::Menu:    entryRows(Page::Menu); help(text::HELP_LIST); break;
+      case Page::Network: networkRows(entryRows(Page::Network)); help(text::HELP_LIST); break;
+      case Page::Clock:   drawEditor(); help(text::HELP_EDITOR); break;
+      case Page::About:   drawAbout(); help(text::HELP_INFO); break;
+    }
   }
   displayPush();
 }
@@ -245,9 +309,8 @@ static void printInfo() {
                 (unsigned long)(ESP.getFreeHeap() / 1024), WIFI_MODE_NAMES[static_cast<uint8_t>(netMode())]);
 }
 
-const char* settingsSelName() {
-  return ITEM_NAMES[selected];
-}
+const char* settingsSelName() { return menuSelName(cursor); }
+const char* settingsPageName() { return PAGE_NAMES[static_cast<uint8_t>(cursor.page)]; }
 
 static void printDraft(const char* what) {
   Serial.printf("Clock: %s%04u-%02u-%02u %02u:%02u\n", what, draft.year, draft.month, draft.day,
@@ -267,7 +330,6 @@ static void addOne(Field f) {
 }
 
 static void openEditor() {
-  editing = true;
   opened = draft = fromEpoch(clockNow());
   field = HOUR;
   printDraft("edit ");
@@ -276,7 +338,6 @@ static void openEditor() {
 // Applies what the player changed as a step from the clock's time now, so the seconds and
 // the time spent editing are kept.
 static void closeEditor() {
-  editing = false;
   int64_t delta = int64_t(toEpoch(draft)) - toEpoch(opened);
   if (delta == 0) {
     Serial.println("Clock: unchanged");
@@ -287,19 +348,25 @@ static void closeEditor() {
 }
 
 static void settingsEnter() {
-  selected = ITEM_BRIGHTNESS;
-  editing = false;
-  password = PASSWORD_CLOSED;
+  cursor = menuStart();
+  over = Over::None;
   lastRefresh = millis();
   drawSettings();
   printInfo();
   Serial.println("Open settings");
 }
 
+// Hold A or PWR on a page: back to the menu
+static void backToMenu() {
+  cursor = *menuBack(cursor);
+  Serial.println("Settings: menu");
+}
+
 // The editor's buttons. Returns true when the screen needs a redraw.
 static bool editorUpdate(const InputEvents& in) {
   if (in.aHold || in.pwrClick) {
     closeEditor();
+    backToMenu();
     soundTone(2000, 60);
   } else if (in.bPress) {
     field = Field((field + 1) % NUM_FIELDS);
@@ -315,50 +382,88 @@ static bool editorUpdate(const InputEvents& in) {
   return true;
 }
 
-// New Wi-Fi password's buttons. Returns true when the screen needs a redraw.
-static bool passwordUpdate(const InputEvents& in) {
-  if (password == PASSWORD_SHOWN) {
-    if (!in.aClick && !in.aHold && !in.pwrClick) return false;
-    password = PASSWORD_CLOSED;
-  } else if (in.bPress || in.pwrClick) {
-    password = PASSWORD_CLOSED;
-    soundTone(800, 40);
-  } else if (in.aHold && netNewPassword()) {
-    password = PASSWORD_SHOWN;
+// The question's buttons. Returns true when the screen needs a redraw.
+static bool askedUpdate(const InputEvents& in) {
+  const Answer answer = confirmStep(confirm, in);
+  const char* name = menuSelName(cursor);
+  if (answer == Answer::Waiting) {
+    if (!in.bPress) return false;
+    soundTone(1200, 30);
+    Serial.printf("Settings: %s on %s\n", name, confirm.onYes ? "yes" : "no");
+    return true;
+  }
+  over = Over::None;
+  Serial.printf("Settings: %s, %s\n", name, answer == Answer::Yes ? "yes" : "no");
+  if (answer == Answer::Yes && asked == Item::NewPass && netNewPassword()) {
+    over = Over::PassShown;
     soundTone(2000, 60);
   } else {
-    return false;
+    soundTone(800, 40);
   }
   return true;
+}
+
+// The notice and the new password: any of A, B or PWR closes them.
+static bool noticeUpdate(const InputEvents& in) {
+  if (!in.aClick && !in.aHold && !in.bPress && !in.pwrClick) return false;
+  over = Over::None;
+  soundTone(800, 40);
+  return true;
+}
+
+// A on the entry under the cursor
+static void pick(const Entry& e) {
+  switch (e.kind) {
+    case Kind::Value:
+      if (e.item == Item::Bright) {
+        settings.brightnessLevel = (settings.brightnessLevel + 1) % NUM_BRIGHTNESS;
+      } else if (e.item == Item::Volume) {
+        settings.volumeLevel = (settings.volumeLevel + 1) % NUM_VOLUME;
+      } else if (e.item == Item::Net) {
+        settings.wifi = nextWifiMode(netMode());
+      }
+      applySettings();
+      break;
+    case Kind::Open:
+      cursor = menuOpen(e.opens);
+      Serial.printf("Settings: page %s\n", PAGE_NAMES[static_cast<uint8_t>(cursor.page)]);
+      if (cursor.page == Page::Clock) openEditor();
+      break;
+    case Kind::Confirm:
+      asked = e.item;
+      if (e.item == Item::NewPass && netMode() != WifiMode::Local) {
+        over = Over::LocalOnly;
+        Serial.printf("Settings: %s needs local\n", e.name);
+      } else {
+        over = Over::Asking;
+        confirm = confirmStart();
+        Serial.printf("Settings: %s asks\n", e.name);
+      }
+      break;
+  }
+  soundTone(2000, 60);  // after applySettings(), so a volume change plays at the new volume
 }
 
 static ScreenId settingsUpdate(const InputEvents& in, uint32_t now) {
   bool dirty = false;
 
-  if (editing) {
+  if (over == Over::Asking) {
+    dirty = askedUpdate(in);
+  } else if (over != Over::None) {
+    dirty = noticeUpdate(in);
+  } else if (cursor.page == Page::Clock) {
     dirty = editorUpdate(in);
-  } else if (password != PASSWORD_CLOSED) {
-    dirty = passwordUpdate(in);
   } else if (in.aHold || in.pwrClick) {
-    return ScreenId::Pet;  // settingsExit() saves
-  } else if (in.bPress) {  // next item
-    selected = (selected + 1) % NUM_ITEMS;
+    if (cursor.page == Page::Menu) return ScreenId::Pet;  // settingsExit() saves
+    backToMenu();
+    soundTone(800, 40);
+    dirty = true;
+  } else if (in.bPress && entryCount(cursor.page)) {
+    cursor = menuNext(cursor);
     soundTone(1200, 30);
     dirty = true;
-  } else if (in.aClick) {  // change value
-    if (selected == ITEM_BRIGHTNESS) {
-      settings.brightnessLevel = (settings.brightnessLevel + 1) % NUM_BRIGHTNESS;
-    } else if (selected == ITEM_VOLUME) {
-      settings.volumeLevel = (settings.volumeLevel + 1) % NUM_VOLUME;
-    } else if (selected == ITEM_WIFI) {
-      settings.wifi = nextWifiMode(netMode());
-    } else if (selected == ITEM_NEW_PASSWORD) {
-      password = PASSWORD_ASKING;
-    } else {
-      openEditor();
-    }
-    applySettings();
-    soundTone(2000, 60);  // plays at the new volume, so you can hear it
+  } else if (in.aClick && selectedEntry(cursor)) {
+    pick(*selectedEntry(cursor));
     dirty = true;
   }
 
