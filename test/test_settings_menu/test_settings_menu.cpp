@@ -37,8 +37,8 @@ static void test_settings_opens_on_the_menu_at_bright() {
 }
 
 static void test_b_walks_the_menu_in_order_and_wraps() {
-  const char* names[] = {"bright", "volume", "network", "clock", "pet", "about"};
-  assertWalk(menuStart(), names, 6);
+  const char* names[] = {"bright", "volume", "network", "clock", "pet", "controls", "about"};
+  assertWalk(menuStart(), names, 7);
 }
 
 static void test_the_menu_shows_no_live_info_only_two_values_and_sections() {
@@ -86,7 +86,7 @@ static void test_back_from_the_menu_leaves_settings() {
 }
 
 static void test_a_page_with_no_entries_has_nothing_under_the_cursor_and_b_stays() {
-  for (Page p : {Page::Clock, Page::About}) {
+  for (Page p : {Page::Clock, Page::Controls, Page::About}) {
     const MenuCursor c = menuOpen(p);
     TEST_ASSERT_NULL(selectedEntry(c));
     TEST_ASSERT_EQUAL_STRING("none", menuSelName(c));
@@ -111,6 +111,16 @@ static void test_every_label_fits_beside_its_widest_value() {
       default:           value = e.kind == Kind::Open ? 1 : 0; break;
     }
     TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(ROW_CHARS, strlen(e.label) + value, e.label);
+  }
+}
+
+static void test_every_control_card_fits_the_screen() {
+  for (const ControlCard& card : CONTROL_CARDS) {
+    TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(ROW_CHARS, strlen(card.title), card.title);  // at text size 2
+    for (const Control& c : card.rows) {
+      TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(KEYS_CHARS, strlen(c.keys), c.keys);
+      TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(DOES_CHARS, strlen(c.does), c.does);
+    }
   }
 }
 
@@ -161,6 +171,7 @@ int main() {
   RUN_TEST(test_back_from_the_menu_leaves_settings);
   RUN_TEST(test_a_page_with_no_entries_has_nothing_under_the_cursor_and_b_stays);
   RUN_TEST(test_every_label_fits_beside_its_widest_value);
+  RUN_TEST(test_every_control_card_fits_the_screen);
   RUN_TEST(test_the_question_starts_on_no);
   RUN_TEST(test_b_then_a_says_yes);
   RUN_TEST(test_b_twice_then_a_says_no);

@@ -939,6 +939,11 @@ def settings_cycle(s, start):
         press(s, "b")
     press(s, "p", "Settings: menu", never=["Close settings"])
     is_state(s, mode="settings", page="menu", sel="network")
+    to_entry(s, "controls")
+    press(s, "a", "Settings: page controls")
+    for n in (2, 3, 4, 1):
+        press(s, "b", f"Controls: card {n}")
+    press(s, "A", "Settings: menu", never=["Close settings"])
     s.send("p")
     need(s, "Close settings")
     if state(s)["mode"] != "pet":
@@ -1107,7 +1112,7 @@ def neglect_recovers(s):
     is_state(s, stage="Child", sick=0, mistakes=well["mistakes"])
 
 
-MENU = ("bright", "volume", "network", "clock", "pet", "about")  # Settings' menu, in order (settings_menu.h)
+MENU = ("bright", "volume", "network", "clock", "pet", "controls", "about")  # Settings' menu, in order (settings_menu.h)
 
 
 def to_entry(s, name):

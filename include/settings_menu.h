@@ -8,11 +8,11 @@
 // in order, and what A does on each entry. Plain C++ with no M5 include, so pio test -e native
 // tests it (test_settings_menu). src/screens/settings_screen.cpp draws it and acts on it.
 
-enum class Page : uint8_t { Menu, Network, Clock, Pet, About };
-constexpr const char* PAGE_NAMES[] = {"menu", "network", "clock", "pet", "about"};  // [state] page=, serial
-constexpr const char* PAGE_TITLES[] = {"SETTINGS", "NETWORK", "SET CLOCK", "PET", "ABOUT"};  // the title bar
+enum class Page : uint8_t { Menu, Network, Clock, Pet, Controls, About };
+constexpr const char* PAGE_NAMES[] = {"menu", "network", "clock", "pet", "controls", "about"};  // [state] page=
+constexpr const char* PAGE_TITLES[] = {"SETTINGS", "NETWORK", "SET CLOCK", "PET", "CONTROLS", "ABOUT"};  // title bar
 
-enum class Item : uint8_t { Bright, Volume, Network, Clock, Pet, About, Net, NewPass, NewEgg };
+enum class Item : uint8_t { Bright, Volume, Network, Clock, Pet, Controls, About, Net, NewPass, NewEgg };
 
 enum class Kind : uint8_t {
   Value,    // A steps the value in place
@@ -36,6 +36,7 @@ constexpr Entry ENTRIES[] = {
     {Page::Menu, Item::Network, Kind::Open, Page::Network, "Network", "network"},
     {Page::Menu, Item::Clock, Kind::Open, Page::Clock, "Clock", "clock"},
     {Page::Menu, Item::Pet, Kind::Open, Page::Pet, "Pet", "pet"},
+    {Page::Menu, Item::Controls, Kind::Open, Page::Controls, "Controls", "controls"},
     {Page::Menu, Item::About, Kind::Open, Page::About, "About", "about"},
     {Page::Network, Item::Net, Kind::Value, Page::Network, "Net", "wifi"},
     {Page::Network, Item::NewPass, Kind::Confirm, Page::Network, "New pass", "newpass"},
@@ -47,6 +48,33 @@ constexpr uint8_t NUM_ENTRIES = sizeof(ENTRIES) / sizeof(ENTRIES[0]);
 // screen: 10 characters for the label and the value together. test_settings_menu checks each
 // entry against its longest value.
 constexpr uint8_t ROW_CHARS = 10;
+
+// The Controls page: a card per place on the Stick, B for the next. The title is at text size 2
+// (ROW_CHARS). Each row is the buttons, then what they do, indented under them, at text size 1,
+// 6 px a character: `keys` from x = 6 has room for 20, `does` from x = 12 for 19.
+// test_settings_menu checks all three.
+struct Control {
+  const char* keys;
+  const char* does;
+};
+struct ControlCard {
+  const char* title;
+  Control rows[4];
+};
+constexpr uint8_t KEYS_CHARS = 20, DOES_CHARS = 19;
+constexpr ControlCard CONTROL_CARDS[] = {
+    {"On the pet",
+     {{"A", "Hop / play a voice"}, {"B", "Show the care bar"}, {"Hold A", "Open Settings"}, {"PWR", "Squeak"}}},
+    {"Care bar",
+     {{"B", "Next icon"}, {"A", "Do it"}, {"PWR", "Hide the bar"}, {"On Stats: A or PWR", "Back to the pet"}}},
+    {"Settings",
+     {{"B", "Next entry"}, {"A", "Change or open it"}, {"Hold A or PWR", "Back"},
+      {"A question", "B to Yes, then A"}}},
+    {"Any time",
+     {{"Any button", "Lights the screen"}, {"A", "Wakes it from sleep"}, {"Hold PWR 6 s", "Turns it off"},
+      {"Save Wi-Fi setup?", "A: yes   B: no"}}},
+};
+constexpr uint8_t NUM_CONTROL_CARDS = sizeof(CONTROL_CARDS) / sizeof(CONTROL_CARDS[0]);
 
 // Where the cursor is: on `page`, the entry `at` in that page's list. A page with no entries
 // (Clock, About) draws its own content, and `at` is 0.
