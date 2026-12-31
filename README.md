@@ -93,12 +93,13 @@ This part is for whoever holds the Stick. The Stick has three buttons: **A** on 
 | 🐱 Pet, bar shown | **A** | Do the selected action and hide the bar. On Stats, open 📊 Stats. On Listen, play the voice message again |
 | 🐱 Pet, bar shown | **PWR** | Hide the bar |
 | 📊 Stats | **A**, **hold A**, or **PWR** | Return to the kitten |
-| ⚙️ Settings menu | **B** | Move to the next entry: Bright, Volume, Network, Clock, About |
+| ⚙️ Settings menu | **B** | Move to the next entry: Bright, Volume, Network, Clock, Pet, About |
 | ⚙️ Settings menu | **A** | Change Bright (20–100%) or Volume (Off/Low/Med/High), or open the entry's page |
 | ⚙️ Settings menu | **Hold A** or click **PWR** | Save and return to the kitten |
 | ⚙️ A Settings page | **Hold A** or click **PWR** | Back to the menu |
 | 📡 Network | **B** / **A** | Move between Net and New pass / step Net Off, Local, Online, or ask about a new password |
-| ❓ A question (New pass) | **B**, then **A** | It starts on **No**. B moves to Yes, A picks. A on No, **hold A** or **PWR** answer No |
+| 🥚 Pet | **A** on New egg | Ask whether to replace the pet with a new egg. Yes starts the egg and shows it on the pet screen |
+| ❓ A question (New pass, New egg) | **B**, then **A** | It starts on **No**. B moves to Yes, A picks. A on No, **hold A** or **PWR** answer No |
 | 🕐 Clock (Set clock) | **B** | Move to the next field: hour, minute, year, month, day |
 | 🕐 Clock (Set clock) | **A** | Add 1 to the field (it wraps) |
 | 🕐 Clock (Set clock) | **Hold A** or click **PWR** | Set the clock and return to the menu |
@@ -141,6 +142,8 @@ A new pet is an egg, and it waits in its box: it doesn't age until the first pre
 | 24 or fewer | Golden |
 | 25 to 72 | Tabby |
 | 73 or more | Scruffy |
+
+To start over, open Settings, then **Pet**, then **New egg**, press B to move to **Yes**, and press A. The pet you have now is replaced and can't come back. The new egg waits in its box like any new pet.
 
 An egg takes no care: it refuses every action, and nothing decays. Hatching and growing up each play a jingle. An Elder stays an Elder. The Stats screen shows the stage and, for an adult, its form.
 

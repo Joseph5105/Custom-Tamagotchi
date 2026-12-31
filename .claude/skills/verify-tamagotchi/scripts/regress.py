@@ -1107,7 +1107,7 @@ def neglect_recovers(s):
     is_state(s, stage="Child", sick=0, mistakes=well["mistakes"])
 
 
-MENU = ("bright", "volume", "network", "clock", "about")  # Settings' menu, in order (settings_menu.h)
+MENU = ("bright", "volume", "network", "clock", "pet", "about")  # Settings' menu, in order (settings_menu.h)
 
 
 def to_entry(s, name):
@@ -1342,6 +1342,34 @@ def new_password(s):
     close_from_page(s)
     return ("Local: the question starts on No; A on No, hold A and PWR (on Yes too) make nothing; B then A"
             " makes a different password and restarts the access point; Off: only a notice")
+
+
+def new_egg(s):
+    """Settings' New egg: the question starts on No, and A on No, hold A and PWR (on Yes too) keep
+    the pet. B then A starts a new egg through main's path: held, saved at once, and the pet screen
+    shows it. A reset brings back the held egg."""
+    boot(s)
+    press(s, "b", "Pet: released by a press")
+    press(s, "t", "[hook] t")
+    baby = is_state(s, stage="Baby", age=HATCH + 60, held=0)
+    press(s, "A", "Open settings")
+    to_entry(s, "pet")
+    press(s, "a", "Settings: page pet")
+    is_state(s, mode="settings", page="pet", sel="newegg")
+    for keys in ("a", "A", "bp", "bA"):
+        press(s, "a", "Settings: newegg asks")
+        for c in keys[:-1]:
+            press(s, c, "Settings: newegg on yes")
+        press(s, keys[-1], "Settings: newegg, no", never=["Pet: new", "Close settings", "Settings: menu"])
+    is_state(s, mode="settings", page="pet", stage="Baby", age=baby["age"], held=0)
+    press(s, "a", "Settings: newegg asks")
+    press(s, "b", "Settings: newegg on yes")
+    press(s, "a", "Settings: newegg, yes", "Pet: new, held", "Saved: change", "Close settings")
+    is_state(s, mode="pet", stage="Egg", age=0, held=1)
+    lines = boot(s, new_pet=False)
+    check(any("Pet: loaded, held" in line for line in lines), f"boot printed {lines}")
+    is_state(s, stage="Egg", age=0, held=1)
+    return "A on No, hold A, PWR on Yes and hold A on Yes keep the pet; B then A makes a held egg, saved"
 
 
 def online_fails(s, ssid):
@@ -1649,6 +1677,7 @@ def main():
                    ("checkin-offline", lambda: checkin_offline(s)),
                    ("setup-confirm", lambda: setup_confirm(s)),
                    ("new-password", lambda: new_password(s)),
+                   ("new-egg", lambda: new_egg(s)),
                    ("settings", lambda: settings_cycle(s, start)),
                    ("settings-persistence", lambda: persistence(s, start)),
                    ("settings-hold-a-closes", lambda: hold_a_closes(s)))

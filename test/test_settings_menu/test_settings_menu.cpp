@@ -37,8 +37,8 @@ static void test_settings_opens_on_the_menu_at_bright() {
 }
 
 static void test_b_walks_the_menu_in_order_and_wraps() {
-  const char* names[] = {"bright", "volume", "network", "clock", "about"};
-  assertWalk(menuStart(), names, 5);
+  const char* names[] = {"bright", "volume", "network", "clock", "pet", "about"};
+  assertWalk(menuStart(), names, 6);
 }
 
 static void test_the_menu_shows_no_live_info_only_two_values_and_sections() {
@@ -58,6 +58,14 @@ static void test_network_lists_net_and_new_pass() {
   const char* names[] = {"wifi", "newpass"};
   assertWalk(net, names, 2);
   TEST_ASSERT_TRUE(selectedEntry(menuNext(net))->kind == Kind::Confirm);
+}
+
+static void test_pet_lists_new_egg_behind_the_question() {
+  const MenuCursor pet = open(moveTo(menuStart(), "pet"));
+  TEST_ASSERT_EQUAL_STRING("pet", pageName(pet));
+  TEST_ASSERT_EQUAL_STRING("newegg", menuSelName(pet));
+  TEST_ASSERT_TRUE(selectedEntry(pet)->kind == Kind::Confirm);
+  TEST_ASSERT_TRUE(menuNext(pet) == pet);
 }
 
 static void test_back_from_a_page_lands_on_the_entry_that_opened_it() {
@@ -148,6 +156,7 @@ int main() {
   RUN_TEST(test_b_walks_the_menu_in_order_and_wraps);
   RUN_TEST(test_the_menu_shows_no_live_info_only_two_values_and_sections);
   RUN_TEST(test_network_lists_net_and_new_pass);
+  RUN_TEST(test_pet_lists_new_egg_behind_the_question);
   RUN_TEST(test_back_from_a_page_lands_on_the_entry_that_opened_it);
   RUN_TEST(test_back_from_the_menu_leaves_settings);
   RUN_TEST(test_a_page_with_no_entries_has_nothing_under_the_cursor_and_b_stays);

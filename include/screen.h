@@ -51,6 +51,10 @@ void updateScreenDraw(const char* title, int percent);
 // The pet asleep, its eyes shut, standing on `bottom`, drawn onto `to` (pet_screen.cpp)
 void petDrawAsleep(lgfx::LovyanGFX& to, int bottom);
 
+// A new pet: an egg, held in its box until the first press or phone action (ARCHITECTURE.md
+// section 10). Settings' New egg and the test hook's n. main saves it in the same loop, as any change.
+void petNewEgg();
+
 // The pet's last tick moves with the clock, so setting it passes no time.
 void setClock(uint32_t epoch, ClockSetBy by);
 

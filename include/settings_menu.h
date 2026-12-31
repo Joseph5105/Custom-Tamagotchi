@@ -8,11 +8,11 @@
 // in order, and what A does on each entry. Plain C++ with no M5 include, so pio test -e native
 // tests it (test_settings_menu). src/screens/settings_screen.cpp draws it and acts on it.
 
-enum class Page : uint8_t { Menu, Network, Clock, About };
-constexpr const char* PAGE_NAMES[] = {"menu", "network", "clock", "about"};  // [state] page=, serial
-constexpr const char* PAGE_TITLES[] = {"SETTINGS", "NETWORK", "SET CLOCK", "ABOUT"};  // the title bar
+enum class Page : uint8_t { Menu, Network, Clock, Pet, About };
+constexpr const char* PAGE_NAMES[] = {"menu", "network", "clock", "pet", "about"};  // [state] page=, serial
+constexpr const char* PAGE_TITLES[] = {"SETTINGS", "NETWORK", "SET CLOCK", "PET", "ABOUT"};  // the title bar
 
-enum class Item : uint8_t { Bright, Volume, Network, Clock, About, Net, NewPass };
+enum class Item : uint8_t { Bright, Volume, Network, Clock, Pet, About, Net, NewPass, NewEgg };
 
 enum class Kind : uint8_t {
   Value,    // A steps the value in place
@@ -35,9 +35,11 @@ constexpr Entry ENTRIES[] = {
     {Page::Menu, Item::Volume, Kind::Value, Page::Menu, "Volume", "volume"},
     {Page::Menu, Item::Network, Kind::Open, Page::Network, "Network", "network"},
     {Page::Menu, Item::Clock, Kind::Open, Page::Clock, "Clock", "clock"},
+    {Page::Menu, Item::Pet, Kind::Open, Page::Pet, "Pet", "pet"},
     {Page::Menu, Item::About, Kind::Open, Page::About, "About", "about"},
     {Page::Network, Item::Net, Kind::Value, Page::Network, "Net", "wifi"},
     {Page::Network, Item::NewPass, Kind::Confirm, Page::Network, "New pass", "newpass"},
+    {Page::Pet, Item::NewEgg, Kind::Confirm, Page::Pet, "New egg", "newegg"},
 };
 constexpr uint8_t NUM_ENTRIES = sizeof(ENTRIES) / sizeof(ENTRIES[0]);
 

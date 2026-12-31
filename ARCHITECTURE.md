@@ -716,14 +716,16 @@ stateDiagram-v2
 
 Blinking moved from button B to an idle animation that runs every 3 to 7 s, at random. This controls change was chosen during the autonomous build run, following this section's proposal. The operator has not confirmed it yet. It is easy to change in `src/screens/pet_screen.cpp`.
 
-**Settings is a menu of sections** (2026-12-30, from the operator's report that Settings was clumped and New pass easy to hit). `include/settings_menu.h` holds one table, `ENTRIES`. Each entry names the page that lists it, its kind, and its label. A Value entry steps in place (Bright, Volume, Net). An Open entry opens a page (Network, Clock, About). A Confirm entry asks first (New pass).
+**Settings is a menu of sections** (2026-12-30, from the operator's report that Settings was clumped and New pass easy to hit). `include/settings_menu.h` holds one table, `ENTRIES`. Each entry names the page that lists it, its kind, and its label. A Value entry steps in place (Bright, Volume, Net). An Open entry opens a page (Network, Clock, About). A Confirm entry asks first (New pass, New egg).
 
-- **The menu** lists Bright, Volume, Network, Clock and About. The two everyday knobs stay one press away, and nothing live shows there. **Network** lists Net and New pass, with the running network's rows under them. **Clock** is the Set clock editor. **About** shows battery, charging, firmware, uptime, chip and free RAM.
+- **The menu** lists Bright, Volume, Network, Clock, Pet and About. The two everyday knobs stay one press away, and nothing live shows there. **Network** lists Net and New pass, with the running network's rows under them. **Clock** is the Set clock editor. **Pet** lists New egg. **About** shows battery, charging, firmware, uptime, chip and free RAM.
 - **Buttons.** B moves down the page and wraps. A picks. Hold A or PWR goes back one level: from a page to the menu, on the entry that opened it (`Settings: menu`), and from the menu to the pet, which saves. A opening a page prints `Settings: page <name>`.
 - **`[state]`** reports `page=` and `sel=`, the entry's name, or `none` on a page with no entries.
 - **Words.** Every phrase `settings_screen.cpp` draws is in its `text` block, and the labels are in `ENTRIES`, so the translation changes those two places. A row at text size 2 holds 10 characters, label and value together, and `test_settings_menu` checks each entry against its widest value. The old list started labels at x = 18, so `Bright` ran into `100%` and `Volume` into `High` (by the font's width, not seen on the Stick).
 
 **Decision: one yes/no question for a step that can't be undone.** It starts on No. B moves between No and Yes, A picks the one shown, and hold A or PWR answer No. Before, New pass took a hold of A as yes, the same hold that leaves Settings, so the habit of leaving made a new password and cut every phone off. A 3 s hold with a countdown was the other choice. It keeps a hold of A meaning yes on one screen and back on every other. Serial prints `Settings: newpass asks`, `Settings: newpass on yes`, then `Settings: newpass, yes` or `Settings: newpass, no`. `test_settings_menu` checks that a hold of A or PWR never says yes, Yes picked or not.
+
+**New egg** asks "Replace your pet with a new egg? The pet you have now can't come back." Yes calls `petNewEgg()` in `main`, the same path as the test hook's `n`: the egg is held (§ 10), and `main`'s check for a changed pet saves it in that loop (`Saved: change`), which writes the save mirror too. Settings then returns to the pet screen, so the new egg shows at once. Serial prints `Settings: newegg, yes` and `Pet: new, held`.
 
 **Decision: one shared screen canvas, owned by `display`.** Before 3a the pet screen kept a 128×240 canvas (~61 KB), and Settings allocated another full-screen canvas (~65 KB) each time it opened. With one shared canvas, peak RAM stays flat and the heap doesn't fragment. That matters once Wi-Fi needs its 50–80 KB. Measured in 3a: free heap with Settings open went from 167 KB to 229 KB.
 
@@ -1420,13 +1422,13 @@ The Stick is going to someone far away. After that, nobody can plug it into this
 | 1 | **Quiet hours.** Settings gains `Quiet 22–8` (off, or start and end hours in her local time; 22 to 8 by default). During quiet hours nothing plays by itself: no care beep at the hourly wake, no jingles on hatching or growing, no chime when a message arrives. A sound she asks for still plays (a button press, Listen) | The hourly care check would otherwise beep at 3 am her time |
 | 2 | **`at` in UTC.** The state's `at` becomes Unix seconds in UTC, and the state adds `tz` (her POSIX zone). The page works out "last seen" in UTC and shows her local time beside it: "Last seen 5 min ago (11:42 pm her time)" | Today `at` is her local clock, and the page assumes the viewer shares her time zone (§ 14, Notes from 10c). Across time zones, "last seen" would be off by hours |
 | 3 | **Setup with only her Wi-Fi.** On the Stick's own page, the broker fields become "Keep the saved broker (recommended)" and stay empty. Empty broker fields keep what the Stick already has. Her time zone comes from her phone, as it does today | The giver sets up the broker before wrapping it. She types only her Wi-Fi name and password, then presses A on the Stick (11b) |
-| 4 | **New egg.** Settings gains `New egg`, held for 3 s, which starts a new pet: stage Egg, a new hatch. It keeps the settings, the Wi-Fi, and the broker | She unwraps an egg that hatches for her, not the test pet |
+| 4 | **New egg.** ✅ Built ahead of 14b, in Settings' Pet page behind the yes/no question (§ 9): `New egg`, then B to Yes and A. It starts a new pet through `main`'s `petNewEgg()`, the hook's `n` path: stage Egg, a new hatch. It keeps the settings, the Wi-Fi, and the broker | She unwraps an egg that hatches for her, not the test pet |
 | 5 | **Her own login.** The giver adds the user `her` in the EMQX console, with the same rules as `phone` (§ 15). The page already takes any login and finds the Stick by itself | Either login can be changed without touching the other, and nobody has to share a password |
 | 6 | **A first-run card on her page.** The first time a login connects, the page shows three lines: what the buttons do, that notes show a 💌, and that it checks in hourly on battery | She has no README |
 
 **The handoff, in order (the giver's checklist, kept in `README.md`).**
 1. Flash the last release over USB. It is the last USB flash, so the version on the Stick must already have M12. Flash the release's `firmware.bin`, not a local build: only the release is built with the real key and checked by `release.yml`.
-2. On the Stick's own page, set up the broker with the `stick` login and any Wi-Fi. Then in Settings, set Quiet hours, then New egg.
+2. On the Stick's own page, set up the broker with the `stick` login and any Wi-Fi. Then in Settings, set Quiet hours, then Pet, New egg, B to Yes, A. The pet screen shows the egg in its box, and the next press lets it out, so turn the Stick off next.
 3. Charge it to 100 %.
 4. In the EMQX console, add the user `her` and the rules for it. Send her the Pages link and her login.
 5. When she has it: she holds the side button to turn it on, sets Net to Local, joins `Tamagotchi-XXXX` with the password on Settings' Network page, types her Wi-Fi on `http://192.168.4.1`, presses A, and sets Net to Online.
@@ -2048,7 +2050,7 @@ Optional, and stronger. These two keep the key away from anything but a release 
 
 - [ ] Depends on: 14a.
 - [ ] Security: `tools/security-check.py --secrets` passes, and the seven questions in verify-tamagotchi's `features/security.md` are answered with evidence in the PR.
-- [ ] Edits: `web_api` (empty broker fields keep the saved ones), `net`, `data/index.html` and `data/app.js` (the setup form's wording, the first-run card), `screens/settings_screen` (New egg, held 3 s), `pet` (`petNew()` reachable from Settings), `README.md` (the handoff checklist).
+- [ ] Edits: `web_api` (empty broker fields keep the saved ones), `net`, `data/index.html` and `data/app.js` (the setup form's wording, the first-run card), `screens/settings_screen` (New egg: built, behind the yes/no question, through `petNewEgg()`), `README.md` (the handoff checklist).
 - [ ] You do: add the user `her` and its rules in the EMQX console.
 - [ ] Device: `web_check.py` sends a setup with only `ssid`, `pass`, and `tz`, and the Stick reaches the broker with the saved login. New egg is held, and the `[state]` after it shows `stage=Egg` with the same `wifi=`.
 - [ ] Live: `online_check.py` logs in as `her`.
