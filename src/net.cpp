@@ -73,7 +73,7 @@ static char tz[TZ_MAX + 1] = "";
 static uint8_t failures = 0;
 static uint32_t triedAtMs = 0;
 static uint32_t retryAtMs = 0;
-static const char* problem = "";
+static NetProblem problem = NetProblem::None;
 static std::atomic<uint8_t> disconnectReason{0};
 static std::optional<uint32_t> ntpTime;
 
@@ -208,20 +208,20 @@ static void onDisconnect(void*, esp_event_base_t, int32_t, void* data) {
   disconnectReason = static_cast<wifi_event_sta_disconnected_t*>(data)->reason;
 }
 
-static const char* problemName(uint8_t reason) {
+static NetProblem problemOf(uint8_t reason) {
   switch (reason) {
     case WIFI_REASON_NO_AP_FOUND:
     case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
     case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
     case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
-      return "not found";
+      return NetProblem::NotFound;
     case WIFI_REASON_AUTH_EXPIRE:
     case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
     case WIFI_REASON_AUTH_FAIL:
     case WIFI_REASON_HANDSHAKE_TIMEOUT:
-      return "bad password";
+      return NetProblem::BadPassword;
     default:
-      return "failed";
+      return NetProblem::Failed;
   }
 }
 
@@ -465,13 +465,14 @@ static void startLocal() {
 #endif
 }
 
-static void retryLater(const char* why, const char* what) {
+static void retryLater(NetProblem why, const char* what) {
   problem = why;
   if (failures < UINT8_MAX) failures++;
   const uint32_t wait = retryDelayMs(failures);
   retryAtMs = millis() + wait;
   radio = Radio::Waiting;
-  Serial.printf("Wi-Fi: %s %s: %s, retry in %lu s\n", what, home, why, (unsigned long)(wait / 1000));
+  Serial.printf("Wi-Fi: %s %s: %s, retry in %lu s\n", what, home, NET_PROBLEM_NAMES[static_cast<uint8_t>(why)],
+                (unsigned long)(wait / 1000));
 }
 
 #ifdef TAMA_TEST_HOOK
@@ -494,7 +495,7 @@ static void tryJoin() {
     return;
   }
 #endif
-  if (esp_wifi_connect() != ESP_OK) retryLater("failed", "can't join");
+  if (esp_wifi_connect() != ESP_OK) retryLater(NetProblem::Failed, "can't join");
 }
 
 static void startOnline() {
@@ -518,7 +519,7 @@ static void startOnline() {
   if (failedToStart(err)) return;
   loadDeviceId();
   failures = 0;
-  problem = "";
+  problem = NetProblem::None;
   Serial.printf("Wi-Fi: online, joining %s\n", home);
   tryJoin();
 }
@@ -530,7 +531,7 @@ static void joining() {
     snprintf(ip, sizeof(ip), IPSTR, IP2STR(&info.ip));
     radio = Radio::Joined;
     failures = 0;
-    problem = "";
+    problem = NetProblem::None;
     Serial.printf("Wi-Fi: joined %s as %s in %lu ms\n", home, ip, (unsigned long)(millis() - triedAtMs));
     configTzTime(tz, NTP_SERVER);  // sets TZ, so localtime_r() gives the home's local time
     // The certificate's dates aren't checked (CONFIG_MBEDTLS_HAVE_TIME_DATE is off in this
@@ -539,10 +540,10 @@ static void joining() {
     linkFailures = 0;
     linkRetryAtMs = millis();
   } else if (const uint8_t reason = disconnectReason.exchange(0)) {
-    retryLater(problemName(reason), "can't join");
+    retryLater(problemOf(reason), "can't join");
   } else if (millis() - triedAtMs >= JOIN_TIMEOUT_MS) {
     esp_wifi_disconnect();
-    retryLater("no answer", "can't join");
+    retryLater(NetProblem::NoAnswer, "can't join");
   }
 }
 
@@ -552,7 +553,7 @@ static void joined() {
     esp_sntp_stop();
     strcpy(ip, "none");
     failures = 0;
-    retryLater(problemName(reason), "lost");
+    retryLater(problemOf(reason), "lost");
   } else if (esp_sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED) {  // reading it resets it
     ntpTime = localEpoch(time(nullptr));
   }
@@ -686,21 +687,28 @@ int netStations() {
 
 const char* netHome() { return home; }
 
-const char* netStatus() {
-  static char retry[20];
+NetStatus netStatus() {
   switch (radio) {
-    case Radio::NoSetup: return "not set up";
-    case Radio::Joining: return "joining";
-    case Radio::Joined:  return "joined";
-    case Radio::Waiting:
-      snprintf(retry, sizeof(retry), "retry in %lu s",
-               (unsigned long)(std::max(int32_t(retryAtMs - millis()), int32_t(0)) / 1000 + 1));
-      return retry;
-    default: return "";
+    case Radio::NoSetup: return NetStatus::NotSetUp;
+    case Radio::Joining: return NetStatus::Joining;
+    case Radio::Joined:  return NetStatus::Joined;
+    case Radio::Waiting: return NetStatus::Retry;
+    default:             return NetStatus::None;
   }
 }
 
-const char* netProblem() { return problem; }
+uint32_t netRetryS() { return std::max(int32_t(retryAtMs - millis()), int32_t(0)) / 1000 + 1; }
+
+const char* netStatusText() {
+  static constexpr const char* NAMES[] = {"", "not set up", "joining", "joined"};
+  static char retry[20];
+  const NetStatus s = netStatus();
+  if (s != NetStatus::Retry) return NAMES[static_cast<uint8_t>(s)];
+  snprintf(retry, sizeof(retry), "retry in %lu s", (unsigned long)netRetryS());
+  return retry;
+}
+
+NetProblem netProblem() { return problem; }
 
 const char* netLink() { return LINK_NAMES[static_cast<uint8_t>(broker)]; }
 

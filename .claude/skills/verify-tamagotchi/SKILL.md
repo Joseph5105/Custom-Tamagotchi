@@ -13,7 +13,7 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 | `A` | A hold | front button held 1 s |
 | `b` | B press | right-side button |
 | `p` | PWR click | left-side button, short press |
-| `?` | print state | prints `[state] mode=<pet\|stats\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume\|network\|clock\|about\|wifi\|newpass\|none> page=<menu\|network\|clock\|about> bar=<hidden\|Feed\|Play\|Clean\|Sleep\|Wake\|Medicine\|Stats> stage=<Egg\|Baby\|Child\|Teen\|Adult\|Elder> full=<0-100> happy=<0-100> hyg=<0-100> energy=<0-100> poops=<0-4> asleep=<0\|1> sick=<0\|1> age=<minutes> mistakes=<N> epoch=<Unix s> clock=<rtc\|millis\|ntp> last=<Unix s> board=<N>` |
+| `?` | print state | prints `[state] mode=<pet\|stats\|settings> bright=<N>% vol=<Off\|Low\|Med\|High> sel=<bright\|volume\|network\|clock\|pet\|controls\|about\|wifi\|newpass\|newegg\|none> page=<menu\|network\|clock\|pet\|controls\|about> bar=<hidden\|Feed\|Play\|Clean\|Sleep\|Wake\|Medicine\|Stats> stage=<Egg\|Baby\|Child\|Teen\|Adult\|Elder> full=<0-100> happy=<0-100> hyg=<0-100> energy=<0-100> poops=<0-4> asleep=<0\|1> sick=<0\|1> age=<minutes> mistakes=<N> epoch=<Unix s> clock=<rtc\|millis\|ntp> last=<Unix s> board=<N>` |
 | `t` | time warp | the pet lives one hour at once, the same `petTick(pet, 60)` that 60 real minutes run. No button does this |
 | `m` | minute warp | the pet lives one minute, `petTick(pet, 1)`. Five of them hatch a new egg. No button does this |
 | `n` | new pet | `petNew(now)`, as a first boot with no save does, and saves it: an egg from M7, held in its box since the 2026-12-22 scan (`Pet: new, held`), so it lives no real time until the first `a`, `A`, `b` or `p`, or a phone action (`w`, `q`). Recipes use it to start from a known pet, then `mmmmm` to hatch it: the warps tick a held egg. While the setup question shows (11b) it is B there instead, and starts no new pet |
@@ -57,6 +57,8 @@ The firmware runs on a physical M5StickC Plus SE over USB serial. An agent can't
 `[state]` fields added in 13b: `notes=` (unread notes kept) and `read=` (the newest read note's id, 8 hex digits, `00000000` for none), after `upkey=`. Both builds print them. Boot prints `Notes: <k> kept, <u> unread, loaded in <ms> ms`, and each chunk on `tama/<id>/msg` a `Msg:` line. See [`features/messages.md`](features/messages.md).
 
 `[state]` field added by the 2026-12-22 scan: `held=<0|1>`, after `read=`. 1 while the pet is a new egg still in its box, which lives no real time. Both builds print it.
+
+`[state]` field added with the Language setting: `lang=<en|zh>`, after `heard=`. Both builds print it. A on Settings' Language entry prints `Settings: lang=<en|zh>`, and every screen draws in that language. See [`features/settings.md`](features/settings.md).
 
 `[state]` fields added in 15b: `voice=` (the kept voice message's id, 8 hex digits, `00000000` for none) and `heard=` (the same id once she has listened, else `00000000`), after `held=`. Both builds print them, and `scene=talk` while a voice plays. Boot prints `Voice: kept <id>, heard|unheard, <n> B, loaded in <ms> ms` or `Voice: none kept, ...`. See [`features/voice.md`](features/voice.md).
 

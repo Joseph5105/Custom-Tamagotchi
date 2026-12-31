@@ -48,8 +48,10 @@ void loadSettings() {
   settings.volumeLevel     = prefs.getUChar("volume", settings.volumeLevel);
   const std::optional<uint8_t> wifimodeKey = prefs.isKey("wifimode") ? std::optional(prefs.getUChar("wifimode")) : std::nullopt;
   const std::optional<bool> m8WifiKey = prefs.isKey("wifi") ? std::optional(prefs.getBool("wifi")) : std::nullopt;
+  const std::optional<uint8_t> langKey = prefs.isKey("lang") ? std::optional(prefs.getUChar("lang")) : std::nullopt;
   prefs.end();
   settings.wifi = savedWifiMode(wifimodeKey, m8WifiKey);
+  settings.lang = savedLang(langKey);
   // Guard against bad saved values
   if (settings.brightnessLevel >= NUM_BRIGHTNESS) settings.brightnessLevel = DEFAULT_SETTINGS.brightnessLevel;
   if (settings.volumeLevel >= NUM_VOLUME) settings.volumeLevel = DEFAULT_SETTINGS.volumeLevel;
@@ -61,6 +63,7 @@ void saveSettings() {
   prefs.putUChar("bright", settings.brightnessLevel);
   prefs.putUChar("volume", settings.volumeLevel);
   prefs.putUChar("wifimode", static_cast<uint8_t>(settings.wifi));
+  prefs.putUChar("lang", static_cast<uint8_t>(settings.lang));
   prefs.end();
 }
 

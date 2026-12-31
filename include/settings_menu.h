@@ -1,18 +1,20 @@
 #pragma once
 #include <stdint.h>
 #include <optional>
+#include "i18n.h"
 #include "input.h"
 
 // Settings is a short menu of entries, and some entries open a page of their own
-// (ARCHITECTURE.md section 3, "Settings"). This table is the whole shape: what each page lists,
+// (ARCHITECTURE.md section 9, "Settings"). This table is the whole shape: what each page lists,
 // in order, and what A does on each entry. Plain C++ with no M5 include, so pio test -e native
 // tests it (test_settings_menu). src/screens/settings_screen.cpp draws it and acts on it.
 
-enum class Page : uint8_t { Menu, Network, Clock, About };
-constexpr const char* PAGE_NAMES[] = {"menu", "network", "clock", "about"};  // [state] page=, serial
-constexpr const char* PAGE_TITLES[] = {"SETTINGS", "NETWORK", "SET CLOCK", "ABOUT"};  // the title bar
+enum class Page : uint8_t { Menu, Network, Clock, Pet, Controls, About };
+constexpr const char* PAGE_NAMES[] = {"menu", "network", "clock", "pet", "controls", "about"};  // [state] page=
+constexpr Str PAGE_TITLES[] = {Str::TitleSettings, Str::TitleNetwork, Str::TitleClock,  // title bar
+                               Str::TitlePet, Str::TitleControls, Str::TitleAbout};
 
-enum class Item : uint8_t { Bright, Volume, Network, Clock, About, Net, NewPass };
+enum class Item : uint8_t { Bright, Volume, Network, Clock, Pet, Controls, About, Language, Net, NewPass, NewEgg };
 
 enum class Kind : uint8_t {
   Value,    // A steps the value in place
@@ -25,26 +27,59 @@ struct Entry {
   Item item;
   Kind kind;
   Page opens;         // for Open, the page A opens
-  const char* label;  // drawn at text size 2
+  Str label;          // drawn Large (display.h)
   const char* name;   // [state] sel=
 };
 
-// In the order each page lists them
+// In the order each page lists them. Language is last on the menu, a value A switches at once, and
+// its row is drawn its own way (settings_screen.cpp's entryRows()): the language's own name, and the
+// word for "language" in the other language, so a reader of either finds it in either.
 constexpr Entry ENTRIES[] = {
-    {Page::Menu, Item::Bright, Kind::Value, Page::Menu, "Bright", "bright"},
-    {Page::Menu, Item::Volume, Kind::Value, Page::Menu, "Volume", "volume"},
-    {Page::Menu, Item::Network, Kind::Open, Page::Network, "Network", "network"},
-    {Page::Menu, Item::Clock, Kind::Open, Page::Clock, "Clock", "clock"},
-    {Page::Menu, Item::About, Kind::Open, Page::About, "About", "about"},
-    {Page::Network, Item::Net, Kind::Value, Page::Network, "Net", "wifi"},
-    {Page::Network, Item::NewPass, Kind::Confirm, Page::Network, "New pass", "newpass"},
+    {Page::Menu, Item::Bright, Kind::Value, Page::Menu, Str::MenuBright, "bright"},
+    {Page::Menu, Item::Volume, Kind::Value, Page::Menu, Str::MenuVolume, "volume"},
+    {Page::Menu, Item::Network, Kind::Open, Page::Network, Str::MenuNetwork, "network"},
+    {Page::Menu, Item::Clock, Kind::Open, Page::Clock, Str::MenuClock, "clock"},
+    {Page::Menu, Item::Pet, Kind::Open, Page::Pet, Str::MenuPet, "pet"},
+    {Page::Menu, Item::Controls, Kind::Open, Page::Controls, Str::MenuControls, "controls"},
+    {Page::Menu, Item::About, Kind::Open, Page::About, Str::MenuAbout, "about"},
+    {Page::Menu, Item::Language, Kind::Value, Page::Menu, Str::LangWord, "language"},
+    {Page::Network, Item::Net, Kind::Value, Page::Network, Str::MenuNet, "wifi"},
+    {Page::Network, Item::NewPass, Kind::Confirm, Page::Network, Str::MenuNewPass, "newpass"},
+    {Page::Pet, Item::NewEgg, Kind::Confirm, Page::Pet, Str::MenuNewEgg, "newegg"},
 };
 constexpr uint8_t NUM_ENTRIES = sizeof(ENTRIES) / sizeof(ENTRIES[0]);
 
-// A row at text size 2 is 12 px a character, from x = 6 to 6 px from the right edge of the 135 px
-// screen: 10 characters for the label and the value together. test_settings_menu checks each
-// entry against its longest value.
-constexpr uint8_t ROW_CHARS = 10;
+// Text runs from x = 6 to 6 px from the right edge of the 135 px screen: 123 px. A row's label and
+// its widest value share it, with a gap. test_settings_menu measures each in both languages.
+constexpr uint8_t ROW_PX = 123, ROW_GAP_PX = 3;
+
+// The Controls page: a card per place on the Stick, B for the next. The title is Large. Each row is
+// the buttons, then what they do, indented under them, Small: `keys` from x = 6 has ROW_PX,
+// `does` from x = 12 has DOES_PX. test_settings_menu checks all three in both languages.
+struct Control {
+  Str keys;
+  Str does;
+};
+struct ControlCard {
+  Str title;
+  Control rows[4];
+};
+constexpr uint8_t DOES_PX = ROW_PX - 6;
+constexpr ControlCard CONTROL_CARDS[] = {
+    {Str::CardPet,
+     {{Str::KeyA, Str::DoHop}, {Str::KeyB, Str::DoShowBar}, {Str::KeyHoldA, Str::DoOpenSettings},
+      {Str::KeyPwr, Str::DoSqueak}}},
+    {Str::CardBar,
+     {{Str::KeyB, Str::DoNextIcon}, {Str::KeyA, Str::DoDoIt}, {Str::KeyPwr, Str::DoHideBar},
+      {Str::KeyOnStats, Str::DoBackToPet}}},
+    {Str::CardSettings,
+     {{Str::KeyB, Str::DoNextEntry}, {Str::KeyA, Str::DoChangeOpen}, {Str::KeyHoldAPwr, Str::DoBack},
+      {Str::KeyQuestion, Str::DoYesThenA}}},
+    {Str::CardAnyTime,
+     {{Str::KeyAnyButton, Str::DoLights}, {Str::KeyA, Str::DoWakes}, {Str::KeyHoldPwr, Str::DoTurnsOff},
+      {Str::KeySaveSetup, Str::DoYesNo}}},
+};
+constexpr uint8_t NUM_CONTROL_CARDS = sizeof(CONTROL_CARDS) / sizeof(CONTROL_CARDS[0]);
 
 // Where the cursor is: on `page`, the entry `at` in that page's list. A page with no entries
 // (Clock, About) draws its own content, and `at` is 0.
