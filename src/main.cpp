@@ -133,6 +133,11 @@ static void release(const char* by) {
   Serial.printf("Pet: released by %s\n", by);
 }
 
+void petNewEgg() {
+  newEgg();
+  shownStage = static_cast<uint8_t>(pet.stage);
+}
+
 // The pet hatched or grew: say so, play its jingle, and save at once.
 static void grew(Stage was) {
   shownStage = static_cast<uint8_t>(pet.stage);
@@ -362,10 +367,7 @@ void loop() {
 
   // A change that isn't time passing (an action, Set clock, a new pet) is saved at once.
   const PetState before = pet;
-  if (in.newPet) {
-    newEgg();
-    shownStage = static_cast<uint8_t>(pet.stage);
-  }
+  if (in.newPet) petNewEgg();
   if (in.webFeed) {
     static const char FEED[] = "{\"action\":\"feed\"}";
     netPost(FEED, sizeof(FEED) - 1);

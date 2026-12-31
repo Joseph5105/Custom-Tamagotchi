@@ -34,6 +34,8 @@ struct Question {
 constexpr Question NEW_PASS = {"NEW PASS", {"Make a new Wi-Fi", "password for the", "Stick's network?"},
                                {"Every phone must", "join it again."}};
 constexpr const char* NEW_PASS_LOCAL_ONLY[] = {"Set Net to Local", "first."};
+constexpr Question NEW_EGG = {"NEW EGG", {"Replace your pet", "with a new egg?", ""},
+                              {"The pet you have now", "can't come back."}};
 constexpr const char* NEW_PASS_JOIN = "Join";
 constexpr const char* NEW_PASS_WITH = "with the password";
 
@@ -250,7 +252,9 @@ static void answerBoxes(int y) {
   }
 }
 
-static const text::Question& question(Item) { return text::NEW_PASS; }
+static const text::Question& question(Item item) {
+  return item == Item::NewEgg ? text::NEW_EGG : text::NEW_PASS;
+}
 
 static void drawOver() {
   const int mid = canvas.width() / 2;
@@ -289,6 +293,7 @@ static void drawSettings() {
     switch (cursor.page) {
       case Page::Menu:    entryRows(Page::Menu); help(text::HELP_LIST); break;
       case Page::Network: networkRows(entryRows(Page::Network)); help(text::HELP_LIST); break;
+      case Page::Pet:     entryRows(Page::Pet); help(text::HELP_LIST); break;
       case Page::Clock:   drawEditor(); help(text::HELP_EDITOR); break;
       case Page::About:   drawAbout(); help(text::HELP_INFO); break;
     }
@@ -382,25 +387,32 @@ static bool editorUpdate(const InputEvents& in) {
   return true;
 }
 
-// The question's buttons. Returns true when the screen needs a redraw.
-static bool askedUpdate(const InputEvents& in) {
+// The question's buttons. Sets `dirty` when the screen needs a redraw. A new egg goes to the pet
+// screen, to show it.
+static ScreenId askedUpdate(const InputEvents& in, bool& dirty) {
   const Answer answer = confirmStep(confirm, in);
   const char* name = menuSelName(cursor);
   if (answer == Answer::Waiting) {
-    if (!in.bPress) return false;
+    if (!in.bPress) return ScreenId::Settings;
     soundTone(1200, 30);
     Serial.printf("Settings: %s on %s\n", name, confirm.onYes ? "yes" : "no");
-    return true;
+    dirty = true;
+    return ScreenId::Settings;
   }
   over = Over::None;
+  dirty = true;
   Serial.printf("Settings: %s, %s\n", name, answer == Answer::Yes ? "yes" : "no");
+  if (answer == Answer::Yes && asked == Item::NewEgg) {
+    petNewEgg();
+    return ScreenId::Pet;  // main saves the egg, then settingsExit() the settings
+  }
   if (answer == Answer::Yes && asked == Item::NewPass && netNewPassword()) {
     over = Over::PassShown;
     soundTone(2000, 60);
   } else {
     soundTone(800, 40);
   }
-  return true;
+  return ScreenId::Settings;
 }
 
 // The notice and the new password: any of A, B or PWR closes them.
@@ -448,7 +460,8 @@ static ScreenId settingsUpdate(const InputEvents& in, uint32_t now) {
   bool dirty = false;
 
   if (over == Over::Asking) {
-    dirty = askedUpdate(in);
+    const ScreenId next = askedUpdate(in, dirty);
+    if (next != ScreenId::Settings) return next;
   } else if (over != Over::None) {
     dirty = noticeUpdate(in);
   } else if (cursor.page == Page::Clock) {
