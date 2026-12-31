@@ -20,6 +20,7 @@ constexpr const char* HELP_EDITOR[] = {"B: next   A: +1", "hold A / PWR: done"};
 constexpr const char* HELP_CONFIRM[] = {"B: No / Yes   A: pick", "hold A / PWR: back"};
 constexpr const char* HELP_DONE[] = {"", "A / PWR: done"};
 constexpr const char* HELP_ANY[] = {"", "any button: back"};
+constexpr const char* HELP_CONTROLS[] = {"B: next card", "hold A / PWR: back"};
 constexpr const char* NO = "No";
 constexpr const char* YES = "Yes";
 constexpr const char* OPENS = ">";
@@ -69,6 +70,7 @@ static constexpr uint16_t BG     = lgfx::color565(20, 22, 35);
 static constexpr uint16_t SEL_BG = lgfx::color565(70, 55, 30);
 
 static MenuCursor cursor = menuStart();
+static uint8_t card = 0;  // the Controls card that shows
 static uint32_t lastRefresh = 0;
 
 // The Set clock editor is the Clock page. It edits a draft of the time it opened at.
@@ -197,6 +199,27 @@ static void drawAbout() {
   row(y, text::FREE_RAM, buf, TFT_WHITE);
 }
 
+static void drawControls() {
+  const ControlCard& c = CONTROL_CARDS[card];
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%d/%d", card + 1, NUM_CONTROL_CARDS);
+  canvas.setTextSize(1);
+  canvas.setTextColor(TFT_BLACK);
+  canvas.drawRightString(buf, canvas.width() - 6, 8);
+  canvas.setTextSize(2);
+  canvas.setTextColor(ACCENT);
+  canvas.drawString(c.title, 6, 32);
+  canvas.setTextSize(1);
+  int y = 58;
+  for (const Control& r : c.rows) {
+    canvas.setTextColor(ACCENT);
+    canvas.drawString(r.keys, 6, y);
+    canvas.setTextColor(TFT_WHITE);
+    canvas.drawString(r.does, 12, y + 11);
+    y += 30;
+  }
+}
+
 // One field of the editor: orange and underlined when it is the one A changes
 static void piece(int x, int y, const char* digits, bool sel) {
   canvas.setTextColor(sel ? ACCENT : TFT_WHITE);
@@ -294,6 +317,7 @@ static void drawSettings() {
       case Page::Menu:    entryRows(Page::Menu); help(text::HELP_LIST); break;
       case Page::Network: networkRows(entryRows(Page::Network)); help(text::HELP_LIST); break;
       case Page::Pet:     entryRows(Page::Pet); help(text::HELP_LIST); break;
+      case Page::Controls: drawControls(); help(text::HELP_CONTROLS); break;
       case Page::Clock:   drawEditor(); help(text::HELP_EDITOR); break;
       case Page::About:   drawAbout(); help(text::HELP_INFO); break;
     }
@@ -440,6 +464,7 @@ static void pick(const Entry& e) {
       cursor = menuOpen(e.opens);
       Serial.printf("Settings: page %s\n", PAGE_NAMES[static_cast<uint8_t>(cursor.page)]);
       if (cursor.page == Page::Clock) openEditor();
+      card = 0;
       break;
     case Kind::Confirm:
       asked = e.item;
@@ -470,6 +495,11 @@ static ScreenId settingsUpdate(const InputEvents& in, uint32_t now) {
     if (cursor.page == Page::Menu) return ScreenId::Pet;  // settingsExit() saves
     backToMenu();
     soundTone(800, 40);
+    dirty = true;
+  } else if (in.bPress && cursor.page == Page::Controls) {
+    card = (card + 1) % NUM_CONTROL_CARDS;
+    Serial.printf("Controls: card %d\n", card + 1);
+    soundTone(1200, 30);
     dirty = true;
   } else if (in.bPress && entryCount(cursor.page)) {
     cursor = menuNext(cursor);

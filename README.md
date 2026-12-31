@@ -93,11 +93,12 @@ This part is for whoever holds the Stick. The Stick has three buttons: **A** on 
 | 🐱 Pet, bar shown | **A** | Do the selected action and hide the bar. On Stats, open 📊 Stats. On Listen, play the voice message again |
 | 🐱 Pet, bar shown | **PWR** | Hide the bar |
 | 📊 Stats | **A**, **hold A**, or **PWR** | Return to the kitten |
-| ⚙️ Settings menu | **B** | Move to the next entry: Bright, Volume, Network, Clock, Pet, About |
+| ⚙️ Settings menu | **B** | Move to the next entry: Bright, Volume, Network, Clock, Pet, Controls, About |
 | ⚙️ Settings menu | **A** | Change Bright (20–100%) or Volume (Off/Low/Med/High), or open the entry's page |
 | ⚙️ Settings menu | **Hold A** or click **PWR** | Save and return to the kitten |
 | ⚙️ A Settings page | **Hold A** or click **PWR** | Back to the menu |
 | 📡 Network | **B** / **A** | Move between Net and New pass / step Net Off, Local, Online, or ask about a new password |
+| 🎮 Controls | **B** | The next card of what the buttons do: on the pet, on the care bar, in Settings, any time |
 | 🥚 Pet | **A** on New egg | Ask whether to replace the pet with a new egg. Yes starts the egg and shows it on the pet screen |
 | ❓ A question (New pass, New egg) | **B**, then **A** | It starts on **No**. B moves to Yes, A picks. A on No, **hold A** or **PWR** answer No |
 | 🕐 Clock (Set clock) | **B** | Move to the next field: hour, minute, year, month, day |
